@@ -194,6 +194,33 @@ rm -f -- "${MAC_OPS_HOME}/ignore"
 unset -f _i7_decide
 print ""
 
+# =============================================================================
+# Item 10: _mac_ops_orphan_terminate under ERR_EXIT, called as a plain
+# statement (its caller's "|| rc=$?" otherwise suspends ERR_EXIT inside it).
+# The refusal is logged only because "|| verify_rc=$?" keeps a non-zero
+# verify from ending the shell.
+# =============================================================================
+print "[TEST] item10_verify_rc_under_err_exit"
+for _vr in 5 1; do
+    : > "${SIGNALS}"
+    out=$( exec 2>&1
+        setopt ERR_EXIT
+        MAC_OPS_ORPHAN_ACTION=term MAC_OPS_DRY_RUN=false
+        _mac_ops_orphan_verify() { return ${_vr} }
+        _MAC_OPS_ORPHAN_REASON="test reason"
+        _mac_ops_orphan_terminate 9999952 "Sat Nov  7 10:00:00 2026" /opt/cz/bin/czgone
+        print -r -- "NOT_REACHED"
+    )
+    if [[ "${_vr}" == 5 ]]; then
+        assert_contains "${out}" "Orphan process candidate PID 9999952 (/opt/cz/bin/czgone): refused, it no longer qualifies on a fresh process table row: test reason" "item 10: verify 5 under ERR_EXIT: the refusal is logged"
+    else
+        assert_contains "${out}" "Orphan process candidate PID 9999952 (/opt/cz/bin/czgone): refused, it is gone or no longer the listed process" "item 10: verify 1 under ERR_EXIT: the refusal is logged"
+    fi
+    assert_eq "$(cat "${SIGNALS}")" "" "item 10: verify ${_vr}: no signal"
+done
+unset _vr
+print ""
+
 # --- Teardown ---
 mkdir -p "/tmp${TEST_TMPDIR:h}"
 command mv "${TEST_TMPDIR}" "/tmp${TEST_TMPDIR}" 2>/dev/null
