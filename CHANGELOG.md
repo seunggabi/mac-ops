@@ -37,8 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `uninstall.sh` removes both launchd agents through `mac-ops uninstall`
   and `mac-ops monitor unsetup` (it used to unload and delete only the
   cleanup agent with its own `launchctl unload`, leaving the monitor agent
-  running). When `bin/mac-ops` is missing, or either command fails, it
-  names what was not removed and exits 1. `~/.mac-ops` is still kept (#68)
+  running). Both run with `MAC_OPS_DRY_RUN=false`, so a `DryRun` setting
+  (config or environment) does not leave the agents installed behind a
+  success message; afterwards each agent's plist must be gone. When
+  `bin/mac-ops` is missing, either command fails or a plist is still there,
+  it names what was not removed and exits 1. `~/.mac-ops` is still kept (#68)
 - `status`: an agent plist whose program exists but is not executable is
   reported as "points at a file that is not executable" instead of "a file
   that does not exist" (still BROKEN, same fix command) (#68)

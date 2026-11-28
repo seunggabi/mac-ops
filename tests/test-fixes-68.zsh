@@ -451,7 +451,8 @@ test_schedule_program_problem
 # child shell checks all of that and aborts otherwise. The repository's
 # uninstall.sh and the real mac-ops are never executed. (The script writes,
 # deletes or unloads no absolute path outside HOME.)
-# Usage: _uninstall_fx <pkg_dir> <bin: ok|fail-monitor|none>
+# Usage: _uninstall_fx <pkg_dir>
+#            <bin: ok|fail-monitor|none|dryrun-config|dryrun-env|keep-plist>
 # Leaves <pkg>.home (path of the fake HOME), <pkg>/bin.log, <pkg>/tools.log
 # =============================================================================
 # Parent directory that mktemp -d uses (the fixture was made the same way)
@@ -473,9 +474,26 @@ _uninstall_fx() {
         printf '#!/bin/sh\necho "%s $*" >> "%s"\nexit 0\n' "${tool}" "${pkg}/tools.log" > "${stubs}/${tool}"
         chmod 755 "${stubs}/${tool}"
     done
+    [[ "${mode}" == dryrun-config ]] && print -r -- "<plist>DryRunTrue</plist>" > "${fhome}/.mac-ops/config.plist"
     if [[ "${mode}" != none ]]; then
-        printf '#!/bin/sh\necho "mac-ops $*" >> "%s"\n[ "%s" = fail-monitor ] && [ "$1" = monitor ] && exit 3\nexit 0\n' \
-            "${pkg}/bin.log" "${mode}" > "${pkg}/bin/mac-ops"
+        # Fake mac-ops: records MAC_OPS_DRY_RUN and its arguments, honours a
+        # dry run (env true, or env unset and the config marker) like the
+        # real one, otherwise deletes the fixture plist of that agent with
+        # an absolute /bin/rm inside the fake HOME (rm on PATH is a stub)
+        cat > "${pkg}/bin/mac-ops" <<FAKE
+#!/bin/sh
+echo "MAC_OPS_DRY_RUN=\${MAC_OPS_DRY_RUN-unset} mac-ops \$*" >> "${pkg}/bin.log"
+[ "${mode}" = fail-monitor ] && [ "\$1" = monitor ] && exit 3
+dry="\${MAC_OPS_DRY_RUN:-}"
+if [ -z "\${dry}" ] && grep -q DryRunTrue "\${HOME}/.mac-ops/config.plist" 2>/dev/null; then dry=true; fi
+if [ "\${dry}" = true ]; then echo "[DRY_RUN] Will unload and remove"; exit 0; fi
+[ "${mode}" = keep-plist ] && exit 0
+case "\$1" in
+    uninstall) /bin/rm -f "\${HOME}/Library/LaunchAgents/com.mac-ops.cleanup.plist" ;;
+    monitor) /bin/rm -f "\${HOME}/Library/LaunchAgents/com.mac-ops.monitor.plist" ;;
+esac
+exit 0
+FAKE
         chmod 755 "${pkg}/bin/mac-ops"
     fi
     HOME="${fhome}" PATH="${stubs}:/usr/bin:/bin" zsh -f -c '
@@ -490,6 +508,7 @@ _uninstall_fx() {
         if [[ "${mode}" != none ]]; then
             [[ -x "${pkg}/bin/mac-ops" ]] && grep -q "bin.log" "${pkg}/bin/mac-ops" || { print "GUARD: fake bin/mac-ops"; exit 9; }
         fi
+        if [[ "${mode}" == dryrun-env ]]; then export MAC_OPS_DRY_RUN=true; else unset MAC_OPS_DRY_RUN; fi
         exec zsh "${pkg}/uninstall.sh"
     ' _ "${pkg}" "${stubs}" "${TEST_TMPDIR}" "${mode}" "${_UNINST_TMP_ROOT}" 2>&1
 }
@@ -497,10 +516,12 @@ _uninstall_fx() {
 test_uninstall_script() {
     print "[TEST] test_uninstall_script"
     local fx="${TEST_TMPDIR}/uninstfx" out rc mode fhome
-    for mode in ok fail-monitor none; do
+    local la
+    for mode in ok fail-monitor none dryrun-config dryrun-env keep-plist; do
         mkdir -p "${fx}/${mode}"
         out=$(_uninstall_fx "${fx}/${mode}" "${mode}"); rc=$?
         fhome=$(cat "${fx}/${mode}.home")
+        la="${fhome}/Library/LaunchAgents"
         assert_output_not_contains "${out}" "GUARD:" "${mode}: isolation guards hold before the copy starts"
         assert_eq "$(grep -v '^crontab -l' "${fx}/${mode}/tools.log")" "" "${mode}: no launchctl, rm, brew or PATH mac-ops call (only crontab -l)"
         assert_eq "$(cat "${fhome}/.mac-ops/data" "${fhome}/.mac-ops/.trash/item" 2>/dev/null)" "keep
@@ -508,12 +529,25 @@ keep" "${mode}: nothing under ~/.mac-ops removed"
         case "${mode}" in
             ok)
                 assert_eq "${rc}" "0" "ok: exits 0"
-                assert_eq "$(cat "${fx}/ok/bin.log")" "mac-ops uninstall
-mac-ops monitor unsetup" "ok: exactly mac-ops uninstall and mac-ops monitor unsetup" ;;
+                assert_eq "$(cat "${fx}/ok/bin.log")" "MAC_OPS_DRY_RUN=false mac-ops uninstall
+MAC_OPS_DRY_RUN=false mac-ops monitor unsetup" "ok: exactly mac-ops uninstall and mac-ops monitor unsetup, dry run off"
+                assert_eq "$(print -l "${la}"/*(N))" "" "ok: both agent plists removed" ;;
+            dryrun-config|dryrun-env)
+                assert_eq "${rc}" "0" "${mode}: exits 0"
+                assert_eq "$(cat "${fx}/${mode}/bin.log")" "MAC_OPS_DRY_RUN=false mac-ops uninstall
+MAC_OPS_DRY_RUN=false mac-ops monitor unsetup" "${mode}: both commands run with MAC_OPS_DRY_RUN=false"
+                assert_eq "$(print -l "${la}"/*(N))" "" "${mode}: both agent plists really removed"
+                assert_output_not_contains "${out}" "[DRY_RUN]" "${mode}: no dry-run preview" ;;
+            keep-plist)
+                assert_eq "${rc}" "1" "plist still there after exit 0: exits 1"
+                assert_output_contains "${out}" "NOT removed: cleanup agent com.mac-ops.cleanup (${la}/com.mac-ops.cleanup.plist is still there)" "plist still there: cleanup named"
+                assert_output_contains "${out}" "NOT removed: monitor agent com.mac-ops.monitor (${la}/com.mac-ops.monitor.plist is still there)" "plist still there: monitor named"
+                assert_output_not_contains "${out}" "mac-ops uninstalled" "plist still there: no success banner" ;;
             fail-monitor)
                 assert_eq "${rc}" "1" "monitor unsetup fails: exits 1"
                 assert_output_contains "${out}" "NOT removed: monitor agent com.mac-ops.monitor" "monitor unsetup fails: says what was not removed"
-                assert_eq "$(grep -c . "${fx}/fail-monitor/bin.log")" "2" "monitor unsetup fails: both commands still ran" ;;
+                assert_eq "$(grep -c . "${fx}/fail-monitor/bin.log")" "2" "monitor unsetup fails: both commands still ran"
+                assert_eq "$(print -l "${la}"/*(N:t))" "com.mac-ops.monitor.plist" "monitor unsetup fails: cleanup plist removed, monitor plist kept" ;;
             none)
                 assert_eq "${rc}" "1" "no mac-ops binary: exits 1"
                 assert_output_contains "${out}" "NOT removed: launchd agents com.mac-ops.cleanup and com.mac-ops.monitor" "no mac-ops binary: says what was not removed" ;;
