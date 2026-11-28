@@ -6,7 +6,7 @@ Thank you for your interest in contributing to mac-ops! This guide will help you
 
 1. **Clone the repo**
    ```bash
-   git clone https://github.com/yourusername/mac-ops.git
+   git clone https://github.com/seunggabi/mac-ops.git   # or your fork
    cd mac-ops
    ```
 
@@ -39,6 +39,8 @@ mac-ops uses only macOS built-in tools to ensure:
 - Fast execution with minimal startup time
 - Maximum portability and system safety
 
+The language is zsh because it ships with macOS: Python is no longer part of macOS, Go or Rust would need a build and a binary per architecture, and the macOS Bash (3.2) has no associative arrays.
+
 ## Project Structure
 
 ```
@@ -62,17 +64,17 @@ mac-ops/
 - **lib/core/**: Configuration, logging, locking, the trash and its index, safety checks, run lifecycle and module dispatch
 - **lib/modules/**: Individual cleanup modules (each handles one cleanup task)
 - **lib/utils/**: Shared helpers: size formatting and colors, notifications, running-app detection, security keywords
-- **config/**: Default configuration via plist (module settings, exclusions, paths)
+- **config/**: `default.plist` lists every setting with its default, as a template to copy to `~/.mac-ops/config.plist` (the defaults themselves live in the settings registry in `lib/core/config.zsh`); `ignore.example` is a template for `~/.mac-ops/ignore`
 - **tests/**: Comprehensive test suites using custom assertions
 
 ## Coding Conventions
 
 ### Strict Shell Options
-All scripts use the following options for safety:
+The entry point `bin/mac-ops` sets these options, and every library file is sourced into it, so all code runs under them:
 ```bash
 setopt ERR_EXIT PIPE_FAIL
 ```
-This ensures the script exits on any error and catches pipe failures.
+A command that fails outside a condition ends the run, and a failure anywhere in a pipe counts. Guard commands that may fail on purpose (`|| true`, or test them in an `if`).
 
 ### Variable Declaration
 - All variables must be declared with `local` inside functions
@@ -81,9 +83,9 @@ This ensures the script exits on any error and catches pipe failures.
 - Use descriptive names in lowercase with underscores
 
 ### Naming Conventions
-- **Public functions**: Prefix with `mac_ops_` (e.g., `mac_ops_cleanup_cache`)
-- **Private/internal functions**: Prefix with `_mac_ops_` (e.g., `_mac_ops_parse_args`)
-- **Module main function**: `mac_ops_<module_name>()` (e.g., `mac_ops_cleanup_cache`)
+- **Public functions**: Prefix with `mac_ops_` (e.g., `mac_ops_trash_move`)
+- **Private/internal functions**: Prefix with `_mac_ops_` (e.g., `_mac_ops_cache_manager_of`)
+- **Module entry point**: named after the module file, e.g. `mac_ops_cache_cleanup` in `lib/modules/cache-cleanup.zsh`
 
 ### Logging
 All log messages must use the centralized logging utilities:
@@ -105,95 +107,34 @@ All log messages must use the centralized logging utilities:
 
 ## Adding a New Cleanup Module
 
-Creating a new cleanup module is the primary way to extend mac-ops.
+Creating a new cleanup module is the primary way to extend mac-ops. Use an existing module of the same kind as the model (`log-cleanup.zsh` for files, `zombie-killer.zsh` for processes).
 
-### Step-by-Step Guide
+### The module contract
 
-#### 1. Create the module file
-Create `lib/modules/my-cleanup.zsh` with the main function:
+1. **Entry point**: one function in `lib/modules/<name>.zsh` (for example `mac_ops_my_cleanup`) that takes no arguments. Its return value is ignored; report problems through the log.
+2. **Registration**:
+   - `lib/core/dispatch.zsh`: a row in `MAC_OPS_MODULE_MAP` (CLI name to function) and in `MAC_OPS_MODULE_CONFIG_NAME` (CLI name to config name), and the CLI name in `MAC_OPS_FILE_MODULES` (run in parallel subshells) or `MAC_OPS_PROCESS_MODULES` (run one after another, after the file modules)
+   - `lib/core/config.zsh`: a settings-registry row `MAC_OPS_MODULE_<CFG>_ENABLED|Modules.<cfg>.Enabled|<default>|enable`, plus one row per module setting. A new module that moves, deletes or signals anything should default to `false`
+   - a `source` line in `bin/mac-ops` and in each test file that loads the modules
+3. **Counters**: add to `MAC_OPS_CLEANED_COUNT` and `MAC_OPS_CLEANED_BYTES` for what you moved (process modules: `MAC_OPS_KILLED_COUNT`). `MAC_OPS_DATA_MOVED_COUNT` changes only through `mac_ops_trash_move`.
+4. **Dry-run**: read `MAC_OPS_DRY_RUN`, or rely on `mac_ops_trash_move`, which only reports in dry-run. A dry-run must list exactly what a real run would act on.
+5. **Errors**: `mac_ops_log_error`. Any ERROR line marks the run as failed and triggers the failure notification, so use `mac_ops_log_warn` for a skip that is expected (an item in use, an item over the size limit).
+6. **Removal**: files leave their place only through `mac_ops_trash_move`, never `rm`, so they can be restored. It applies the protected-path, size, open-file and ignore checks.
 
-```bash
-#!/bin/zsh
-# My cleanup module description
+### Settings and documentation
 
-mac_ops_my_cleanup() {
-    local dry_run="${1:-false}"
+- Add the module's keys to `config/default.plist` and to the settings table in README.md (`mac-ops config` prints every registry row with its effective value)
+- Add the module to the module table and the "Available modules" lists in README.md and in the help text in `bin/mac-ops`
+- Say in README.md what the module moves, what it skips, and what it never touches
 
-    mac_ops_log_info "Cleaning up my resources..."
+### Tests
 
-    # Your cleanup logic here
-
-    if [[ "$dry_run" == "true" ]]; then
-        mac_ops_log_info "Would clean up X files (dry-run mode)"
-    else
-        # Perform actual cleanup
-        mac_ops_log_info "Cleaned up X files"
-    fi
-}
-```
-
-#### 2. Source the module in `bin/mac-ops`
-Add a source line in the module loading section:
-```bash
-source "$SCRIPT_DIR/../lib/modules/my-cleanup.zsh"
-```
-
-#### 3. Register in the module map
-Add your module to the module discovery in `bin/mac-ops`:
-```bash
-mac_ops["my-cleanup"]="mac_ops_my_cleanup"
-```
-
-#### 4. Parallel execution (if applicable)
-If your module performs file-based operations that don't block each other, add it to the parallel execution array:
-```bash
-PARALLEL_MODULES+=(mac_ops_my_cleanup)
-```
-
-#### 5. Add configuration (if needed)
-Update `config/default.plist` with any module-specific settings:
-```xml
-<key>my-cleanup</key>
-<dict>
-    <key>enabled</key>
-    <true/>
-    <key>exclude-paths</key>
-    <array>
-        <string>/path/to/exclude</string>
-    </array>
-</dict>
-```
-
-#### 6. Write tests
-Add test cases to `tests/test-modules.zsh`:
-```bash
-test_my_cleanup_basic() {
-    local temp_dir=$(mktemp -d)
-    # Setup test data
-
-    mac_ops_my_cleanup false
-
-    # Verify results
-    assert_eq "expected" "actual" "Test description"
-
-    rm -rf "$temp_dir"
-}
-```
-
-#### 7. Document the module
-Update README.md with:
-- What the module cleans up
-- What it safely skips
-- Any important notes or warnings
+Add cases to `tests/test-modules.zsh` or a focused test file. Every scan root must point at a fixture (see "Test Safety" below).
 
 ## Testing
 
 ### Test Framework
-mac-ops uses a custom lightweight test framework with these assertion functions:
-- `assert_eq "expected" "actual" "message"` - Equality check
-- `assert_true "condition" "message"` - Boolean assertion
-- `assert_exit_code "expected" "command" "message"` - Exit code check
-- `assert_file_exists "path" "message"` - File existence check
+There is no shared framework: each test file defines the small `assert_*` helpers it uses at its top (for example `assert_eq`, `assert_exit_code`, `assert_file_exists`, `assert_output_contains`) and exits non-zero when any assertion fails.
 
 ### Running Tests
 
@@ -205,15 +146,15 @@ done
 ```
 `test-trash.zsh`, `test-modules.zsh` and `test-e2e.zsh` run in CI (see `.github/workflows/ci.yml`).
 
-Run a specific test file:
+Run a specific unit test file:
 ```bash
-zsh tests/test-modules.zsh
+HOME=$(mktemp -d) zsh tests/test-safety.zsh
 ```
 
 ### Test Safety
 - Tests use temporary directories created with `mktemp -d`
-- Tests never touch real system directories
-- Cleanup is automatic; no manual intervention needed
+- A test that runs a module must point every scan root at a fixture (`HOME`, `MAC_OPS_HOME`, `MAC_OPS_TMP_DIR`, `MAC_OPS_VAR_FOLDERS_DIR`, ...) or stub the module. Roots outside `HOME`, such as `/private/var/folders`, are not covered by a temporary `HOME`; a module run against a real root performs a real cleanup
+- Never run a test that does not do this on your own machine
 
 ### Writing Good Tests
 - Use temporary directories for all file operations
@@ -226,28 +167,23 @@ zsh tests/test-modules.zsh
 
 1. **Fork the repository** on GitHub
 
-2. **Create a feature branch** with a descriptive name
+2. **Open an issue, then create a branch** named `<type>/#<issue>_<slug>`
    ```bash
-   git checkout -b feature/add-new-module
+   git checkout -b 'feat/#123_my-cleanup-module'
    ```
 
 3. **Write tests first** (or alongside your code)
    - Add test cases to `tests/test-modules.zsh`
    - Ensure tests pass before submitting
 
-4. **Ensure all tests pass**
-   ```bash
-   zsh tests/test-trash.zsh && zsh tests/test-safety.zsh && zsh tests/test-modules.zsh
-   ```
+4. **Ensure all tests pass**: run the unit tests as shown in [Running Tests](#running-tests); CI runs every test file on the pull request
 
-5. **Make commits with clear messages**
-   - Use present tense ("Add feature" not "Added feature")
-   - Reference issues if applicable
+5. **Make commits with clear messages**: `(#<issue>) <type>: <summary>` in the present tense, for example `(#123) feat: add my-cleanup module` (types: feat, fix, docs, refactor, chore)
 
 6. **Submit a pull request** with:
    - Clear title describing what you've done
    - Description of the changes and why they're needed
-   - Reference to any related issues
+   - `Closes #<issue>`
    - Confirmation that all tests pass
 
 ## Code of Conduct

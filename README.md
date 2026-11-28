@@ -45,7 +45,7 @@ mac-ops run              # Execute cleanup
 
 ### 72-Hour Safety Net
 
-Every file mac-ops cleans is moved to `~/.mac-ops/.trash/` instead of being permanently deleted. You have **72 hours** to restore anything with a single command. No other CLI cleanup tool offers this level of protection.
+Every file the default modules clean is moved to `~/.mac-ops/.trash/` instead of being permanently deleted. You have **72 hours** (`TrashRetentionHours`) to restore anything with a single command. The opt-in `brew` module and Docker `prune` delete permanently; they are off by default. No other CLI cleanup tool offers this level of protection.
 
 ```bash
 mac-ops restore ~/Library/Caches/com.important.app   # Undo a mistake instantly
@@ -145,7 +145,7 @@ mac-ops monitor --hours
 # Show top N processes by memory usage (default: 10)
 mac-ops monitor top 20
 
-# Kill processes using more than M MB (default: 500)
+# List processes using more than M MB (default: 500) and send SIGTERM to the PIDs you enter
 mac-ops monitor kill 1000
 
 # Record a memory/CPU snapshot manually
@@ -276,7 +276,7 @@ You can customize cleanup behavior by setting environment variables:
 
 ```bash
 # Cache cleanup settings
-export MAC_OPS_CACHE_MAX_AGE_DAYS=30   # Delete caches older than N days (default: 30)
+export MAC_OPS_CACHE_MAX_AGE_DAYS=30   # Move caches older than N days to the trash (default: 30)
 export MAC_OPS_CACHE_RECENT_DAYS=7     # Protect caches used within N days (default: 7)
 
 # Orphan process settings
@@ -284,7 +284,7 @@ export MAC_OPS_ORPHAN_ACTION=report          # report (default): list candidates
 export MAC_OPS_ORPHAN_MIN_RUNNING_HOURS=24   # Only consider processes running N hours or more (whole number >= 1, default: 24)
 
 # Example: More aggressive cache cleanup
-MAC_OPS_CACHE_MAX_AGE_DAYS=30 mac-ops run --module=cache
+MAC_OPS_CACHE_MAX_AGE_DAYS=14 mac-ops run --module=cache
 
 # Example: Protect only very recent caches
 MAC_OPS_CACHE_RECENT_DAYS=1 mac-ops run --module=cache
@@ -351,7 +351,7 @@ Copy `config/ignore.example` as a starting template.
 The cache cleanup module includes **smart protection** to prevent accidental deletion of active application data:
 
 1. ✅ **Apple system caches** (`com.apple.*`) - Always protected
-2. ✅ **Installed applications** - Caches from apps in `/Applications` are protected
+2. ✅ **Installed applications** - Caches from apps in `/Applications` and `~/Applications` are protected
 3. ✅ **Running applications** - Caches from currently running apps are protected
 4. ✅ **Recently used caches** - Caches accessed within `MAC_OPS_CACHE_RECENT_DAYS` (default: 7 days) are protected
 5. ✅ **Orphan caches only** - Only caches from uninstalled/inactive apps older than `MAC_OPS_CACHE_MAX_AGE_DAYS` (default: 30 days) are cleaned
@@ -385,11 +385,11 @@ crontab -e
 Add the following content:
 
 ```cron
-# Run mac-ops every hour
-0 * * * * mac-ops run --scheduled 2>&1 >> ~/.mac-ops/.logs/cron.log
+# Run mac-ops every hour (cron's PATH has no Homebrew directory: use the full path, see `command -v mac-ops`)
+0 * * * * /opt/homebrew/bin/mac-ops run --scheduled >> ~/.mac-ops/.logs/cron.log 2>&1
 
 # Or run daily at 3 AM
-0 3 * * * mac-ops run --scheduled 2>&1 >> ~/.mac-ops/.logs/cron.log
+0 3 * * * /opt/homebrew/bin/mac-ops run --scheduled >> ~/.mac-ops/.logs/cron.log 2>&1
 ```
 
 ### Method 3: Monitor Collection (launchd)
@@ -404,7 +404,7 @@ mac-ops monitor unsetup  # Uninstall
 Or via crontab:
 
 ```cron
-*/5 * * * * mac-ops monitor collect >> ~/.mac-ops/.logs/monitor.log 2>&1
+*/5 * * * * /opt/homebrew/bin/mac-ops monitor collect >> ~/.mac-ops/.logs/monitor.log 2>&1
 ```
 
 ## Cautions
@@ -451,8 +451,8 @@ mac-ops run --dry-run
 
 ### 72-hour Grace Period
 
-- All cleanup targets are moved to `~/.mac-ops/.trash/` and automatically purged **after 72 hours**
-- You can restore with `mac-ops restore <path>` within 72 hours
+- Items the default modules clean are moved to `~/.mac-ops/.trash/` and purged **after 72 hours** (`TrashRetentionHours`) by the next run or `mac-ops purge`
+- You can restore with `mac-ops restore <path>`, or a whole run with `mac-ops restore --run <run-id>`, until then
 - Running `mac-ops purge` immediately purges expired items
 
 ### Paths Never Touched
@@ -480,7 +480,8 @@ Report-only by default: logs `docker system df`, the number of stopped container
 
 ```bash
 export MAC_OPS_DOCKER_ACTION=report             # report (default) or prune; only the exact value "prune" acts
-export MAC_OPS_DOCKER_PRUNE_UNTIL_HOURS=720     # prune: only images/build cache older than N hours (default 720 = 30 days)
+export MAC_OPS_DOCKER_PRUNE_UNTIL_HOURS=720     # prune: only images/build cache created more than N hours ago (default 720 = 30 days)
+# "created" is the image's build date, not the pull date: an old image pulled today is pruned too
 # prune runs exactly: docker image prune -a --filter "until=<N>h" -f
 #                     docker builder prune --filter "until=<N>h" -f
 ```
@@ -491,7 +492,7 @@ Report-only by default: each zombie is logged with its PID, parent PID, parent e
 
 ### Size Guard
 
-Single files exceeding 2GB are automatically skipped. Can be overridden with `--force` option.
+An item larger than `MaxSingleFileBytes` (default 2 GB) is skipped with a WARN. Can be overridden with `--force`.
 
 ## Project Structure
 
