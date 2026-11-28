@@ -237,6 +237,31 @@ assert_eq "$(in_trash "${SIM}/cx_held")" "no" "dev xcode: nothing was moved"
 print ""
 
 # =============================================================================
+# dev-cleanup, npm with the real trash: dry-run reaches mac_ops_trash_move
+# item by item (#71) and must leave every item in place; real mode moves the
+# old item and counts it once
+# =============================================================================
+NPM_CACHE="${HOME}/.npm/_cacache"
+build_npm() {
+    char_discard "${HOME}/.npm"
+    make_file "${NPM_CACHE}/cx_old/f" 8
+    make_old "${NPM_CACHE}"
+    NPM_BYTES=$(char_du_bytes "${NPM_CACHE}/cx_old")
+}
+case_npm() { _mac_ops_dev_npm }
+
+print "[TEST] dev_npm_counters"
+build_npm
+MAC_OPS_DRY_RUN=true char_case case_npm
+assert_eq "${CASE_RC}:${CASE_UNEXPECTED}" "0:" "dev npm dry-run: no unexpected external call"
+assert_contains "${CASE_OUT}" "[DRY_RUN] Will move to trash: ${NPM_CACHE}/cx_old " "dev npm dry-run: the item is reported"
+assert_eq "$([[ -e "${NPM_CACHE}/cx_old/f" ]] && print yes || print no)$(in_trash "${NPM_CACHE}/cx_old")" "yesno" "dev npm dry-run: the item stays in place, nothing in the trash"
+run_both build_npm case_npm
+assert_counters "dev npm" "0 0 0 0" "1 ${NPM_BYTES} 0 0"
+assert_eq "$(in_trash "${NPM_CACHE}/cx_old")" "yes" "dev npm: real run moved the item"
+print ""
+
+# =============================================================================
 # orphan-app-cleanup: 1 per moved entry; Application Support is a data area;
 # the real trash move refuses an open entry, so it is not counted
 # =============================================================================

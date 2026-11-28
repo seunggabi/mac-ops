@@ -147,11 +147,6 @@ _mac_ops_dev_npm() {
     return 0
   fi
 
-  if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
-    mac_ops_log_info "[DRY_RUN] Will clean npm cache: ${npm_cache} ($(mac_ops_format_bytes ${cache_size}))"
-    return 0
-  fi
-
   mac_ops_log_info "Cleaning npm cache..."
 
   local _dev_cutoff _dev_cleaned=0
@@ -162,7 +157,11 @@ _mac_ops_dev_npm() {
   _mac_ops_dev_trash_items "${npm_cache}" "npm cache cleanup" "${_dev_cutoff}"
   _dev_cleaned="${REPLY}"
 
-  if [[ ${_dev_cleaned} -gt 0 ]]; then
+  # Dry-run takes the same per-item path (mac_ops_trash_move only reports)
+  # and states the size of the items that would move, not of the directory
+  if [[ ${_dev_cleaned} -gt 0 && "${MAC_OPS_DRY_RUN}" == "true" ]]; then
+    mac_ops_log_info "[DRY_RUN] Will clean npm cache: ${npm_cache} ($(mac_ops_format_bytes ${_dev_cleaned}))"
+  elif [[ ${_dev_cleaned} -gt 0 ]]; then
     MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
     MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
     mac_ops_log_info "npm cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
@@ -201,11 +200,6 @@ _mac_ops_dev_yarn() {
     return 0
   fi
 
-  if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
-    mac_ops_log_info "[DRY_RUN] Will clean yarn cache: ${yarn_cache} ($(mac_ops_format_bytes ${cache_size}))"
-    return 0
-  fi
-
   mac_ops_log_info "Cleaning yarn cache..."
 
   local _dev_cutoff _dev_cleaned=0
@@ -216,7 +210,11 @@ _mac_ops_dev_yarn() {
   _mac_ops_dev_trash_items "${yarn_cache}" "yarn cache cleanup" "${_dev_cutoff}"
   _dev_cleaned="${REPLY}"
 
-  if [[ ${_dev_cleaned} -gt 0 ]]; then
+  # Dry-run takes the same per-item path (mac_ops_trash_move only reports)
+  # and states the size of the items that would move, not of the directory
+  if [[ ${_dev_cleaned} -gt 0 && "${MAC_OPS_DRY_RUN}" == "true" ]]; then
+    mac_ops_log_info "[DRY_RUN] Will clean yarn cache: ${yarn_cache} ($(mac_ops_format_bytes ${_dev_cleaned}))"
+  elif [[ ${_dev_cleaned} -gt 0 ]]; then
     MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
     MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
     mac_ops_log_info "yarn cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
@@ -255,11 +253,6 @@ _mac_ops_dev_pnpm() {
     return 0
   fi
 
-  if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
-    mac_ops_log_info "[DRY_RUN] Will clean pnpm store: ${pnpm_store} ($(mac_ops_format_bytes ${store_size}))"
-    return 0
-  fi
-
   mac_ops_log_info "Cleaning pnpm store..."
 
   local _dev_cutoff _dev_cleaned=0
@@ -270,7 +263,11 @@ _mac_ops_dev_pnpm() {
   _mac_ops_dev_trash_items "${pnpm_store}" "pnpm store cleanup" "${_dev_cutoff}"
   _dev_cleaned="${REPLY}"
 
-  if [[ ${_dev_cleaned} -gt 0 ]]; then
+  # Dry-run takes the same per-item path (mac_ops_trash_move only reports)
+  # and states the size of the items that would move, not of the directory
+  if [[ ${_dev_cleaned} -gt 0 && "${MAC_OPS_DRY_RUN}" == "true" ]]; then
+    mac_ops_log_info "[DRY_RUN] Will clean pnpm store: ${pnpm_store} ($(mac_ops_format_bytes ${_dev_cleaned}))"
+  elif [[ ${_dev_cleaned} -gt 0 ]]; then
     MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
     MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
     mac_ops_log_info "pnpm store cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
@@ -309,11 +306,6 @@ _mac_ops_dev_pip() {
     return 0
   fi
 
-  if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
-    mac_ops_log_info "[DRY_RUN] Will clean pip cache: ${pip_cache} ($(mac_ops_format_bytes ${cache_size}))"
-    return 0
-  fi
-
   mac_ops_log_info "Cleaning pip cache..."
 
   local _dev_cutoff _dev_cleaned=0
@@ -324,7 +316,11 @@ _mac_ops_dev_pip() {
   _mac_ops_dev_trash_items "${pip_cache}" "pip cache cleanup" "${_dev_cutoff}"
   _dev_cleaned="${REPLY}"
 
-  if [[ ${_dev_cleaned} -gt 0 ]]; then
+  # Dry-run takes the same per-item path (mac_ops_trash_move only reports)
+  # and states the size of the items that would move, not of the directory
+  if [[ ${_dev_cleaned} -gt 0 && "${MAC_OPS_DRY_RUN}" == "true" ]]; then
+    mac_ops_log_info "[DRY_RUN] Will clean pip cache: ${pip_cache} ($(mac_ops_format_bytes ${_dev_cleaned}))"
+  elif [[ ${_dev_cleaned} -gt 0 ]]; then
     MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
     MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
     mac_ops_log_info "pip cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
@@ -364,11 +360,6 @@ _mac_ops_dev_gradle() {
     return 0
   fi
 
-  if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
-    mac_ops_log_info "[DRY_RUN] Will clean gradle cache: ${gradle_cache} ($(mac_ops_format_bytes ${cache_size}))"
-    return 0
-  fi
-
   mac_ops_log_info "Cleaning gradle cache..."
 
   local _dev_cutoff _dev_sz _dev_item_name _dev_cleaned=0
@@ -403,7 +394,11 @@ _mac_ops_dev_gradle() {
     fi
   done
 
-  if [[ ${_dev_cleaned} -gt 0 ]]; then
+  # Dry-run takes the same per-item path (mac_ops_trash_move only reports)
+  # and states the size of the items that would move, not of the directory
+  if [[ ${_dev_cleaned} -gt 0 && "${MAC_OPS_DRY_RUN}" == "true" ]]; then
+    mac_ops_log_info "[DRY_RUN] Will clean gradle cache: ${gradle_cache} ($(mac_ops_format_bytes ${_dev_cleaned}))"
+  elif [[ ${_dev_cleaned} -gt 0 ]]; then
     MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
     MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
     mac_ops_log_info "gradle cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
