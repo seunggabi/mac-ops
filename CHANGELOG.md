@@ -54,6 +54,14 @@ trash (both only keep items longer), stricter process-kill checks, and safer
 agent install and uninstall.
 
 ### Changed
+- cache: the installed-app check now uses the shared collector of the
+  orphan-app module (adds `/System/Applications`, Spotlight, Homebrew
+  Caskroom, launchd labels and nested helper bundles) on top of the
+  `/Applications` and `~/Applications` scan, and protects sub-identifiers and
+  same-vendor caches, case-insensitively. The running-app check is the shared
+  one (sub-identifiers, vendor, app name) instead of an exact bundle-ID match.
+  Both can only keep more caches: a fixture differential against the previous
+  version moved a subset of what it moved (#60)
 - browser: cache items have an age limit. An item with anything inside
   modified or read within `MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS` days
   (default 7; a value that is not a whole number >= 1 uses 7) is kept; before,

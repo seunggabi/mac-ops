@@ -290,6 +290,83 @@ assert_eq "${CASE_MOVES}" "" "log, running-app list unavailable: nothing handed 
 assert_contains "${CASE_OUT}" "reason: running-app list unavailable" "log, running-app list unavailable: reason logged"
 print ""
 
+# =============================================================================
+# Item: cache-cleanup uses the shared installed-app collector
+# (_mac_ops_collect_installed_bundles: Spotlight, Caskroom, launchd labels,
+# nested bundles) on top of its own app-directory scan, matches sub-identifiers
+# and vendors, and uses the shared running-app check (_mac_ops_fc_app_running:
+# case-insensitive, sub-identifiers, vendors, app names). Every change only
+# protects more; the expected moved set below is the subset of main's that a
+# fixture differential (main vs branch) produced.
+# =============================================================================
+CACHE_NAMES=(org.cxa.plain SomeTool org.cxmd.app org.cxmd.app.helper org.cxinst.installed
+    org.cxinst.installed.helper org.cxinst.other org.cxnesthelper.agent org.cxlaunch.agent
+    org.cxlaunch.other org.cxlink.app com.cxrun.app com.cxrun.app.helper com.cxrun.other
+    CxRunName cxrunname.data Org.CxInst.Upper org.cxinstalledx net.cxb.plain cx.single
+    org.cxmdnotinstalled)
+build_cache_installed() {
+    local n
+    char_discard "${CACHES}"; char_discard "${HOME}/Applications"; char_discard "${HOME}/Other"
+    char_discard "${HOME}/Elsewhere"; char_discard "${HOME}/Library/LaunchAgents"
+    for n in "${CACHE_NAMES[@]}"; do make_file "${CACHES}/${n}/a"; done
+    make_app "${HOME}/Applications/CxInst.app" org.cxinst.installed
+    make_app "${HOME}/Other/CxMd.app" org.cxmd.app                       # Spotlight only
+    make_app "${HOME}/Applications/CxNest.app" org.cxnest.main
+    make_app "${HOME}/Applications/CxNest.app/Contents/Library/LoginItems/CxNestHelper.app" org.cxnesthelper.agent
+    make_app "${HOME}/Elsewhere/CxLink.app" org.cxlink.app
+    ln -s "${HOME}/Elsewhere/CxLink.app" "${HOME}/Applications/CxLink.app"  # symlinked app
+    mkdir -p "${HOME}/Library/LaunchAgents"
+    print -r -- '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>org.cxlaunch.agent</string></dict></plist>' > "${HOME}/Library/LaunchAgents/org.cxlaunch.agent.plist"
+    make_old "${CACHES}"
+}
+case_cache_installed() {
+    char_record_trash
+    CHAR_BUNDLES="com.cxrun.app"
+    CHAR_EXECS="${CHAR_IDLE_EXECS}
+$(app_exec CxRunName)"
+    CHAR_DEFAULTS[${HOME}/Applications/CxInst.app]="org.cxinst.installed"
+    CHAR_DEFAULTS[${HOME}/Applications/CxLink.app]="org.cxlink.app"
+    CHAR_DEFAULTS[${HOME}/Applications/CxNest.app]="org.cxnest.main"
+    mdfind() { print -r -- "mdfind $*" >> "${CALLS}"; print -r -- "${HOME}/Other/CxMd.app"; return 0 }
+    mac_ops_cache_cleanup
+}
+CACHE_KEEP_MOVING="SomeTool cx.single cxrunname.data net.cxb.plain org.cxa.plain org.cxinstalledx org.cxmdnotinstalled"
+cache_expected_set() {
+    local n
+    for n in ${=CACHE_KEEP_MOVING}; do print -r -- "${CACHES}/${n}|cache-expired|cache-cleanup"; done
+}
+
+print "[TEST] cache_installed_running_shared"
+for mode in true false; do
+    build_cache_installed
+    MAC_OPS_DRY_RUN=${mode} char_case case_cache_installed
+    assert_no_unexpected "cache shared checks (dry-run=${mode})"
+    assert_set "${CASE_MOVES}" "$(cache_expected_set)" "cache shared checks (dry-run=${mode}): only caches of apps neither installed nor running move"
+    m="cache shared checks (dry-run=${mode})"
+    assert_reason org.cxmd.app "Installed app cache protected" "${m}: Spotlight-only app"
+    assert_reason org.cxmd.app.helper "Installed app cache protected" "${m}: sub-identifier of an installed app"
+    assert_reason org.cxinst.other "Installed app cache protected" "${m}: same vendor as an installed app"
+    assert_reason Org.CxInst.Upper "Installed app cache protected" "${m}: case-insensitive"
+    assert_reason org.cxnesthelper.agent "Installed app cache protected" "${m}: bundle nested in an installed app"
+    assert_reason org.cxlaunch.agent "Installed app cache protected" "${m}: launchd label"
+    assert_reason org.cxlink.app "Installed app cache protected" "${m}: symlinked app (app-directory scan, as on main)"
+    assert_reason org.cxinst.installed "Installed app cache protected" "${m}: installed app (as on main)"
+    assert_reason com.cxrun.app.helper "Running app cache protected" "${m}: sub-identifier of a running app"
+    assert_reason com.cxrun.other "Running app cache protected" "${m}: same vendor as a running app"
+    assert_reason CxRunName "Running app cache protected" "${m}: running app name"
+done
+
+# Without orphan-app-cleanup loaded the app-directory scan alone decides:
+# exactly main's installed set, the running check is still the shared one
+case_cache_no_collector() { unfunction _mac_ops_collect_installed_bundles; case_cache_installed }
+build_cache_installed
+char_case case_cache_no_collector
+assert_no_unexpected "cache, collector not loaded"
+CACHE_KEEP_MOVING="${CACHE_KEEP_MOVING} org.cxmd.app org.cxmd.app.helper org.cxnesthelper.agent org.cxlaunch.agent org.cxlaunch.other"
+assert_set "${CASE_MOVES}" "$(cache_expected_set)" "cache, collector not loaded: main's installed set, shared running check"
+assert_contains "${CASE_OUT}" "shared installed-app collector not loaded" "cache, collector not loaded: logged"
+print ""
+
 # --- end of cases ---
 char_summary
 [[ ${TESTS_FAILED} -eq 0 ]]

@@ -298,7 +298,7 @@ build_cache_fixture() {
     make_file "${CACHES}/cx_big/a" 200                   # over the size guard
     make_file "${CACHES}/cx_wl/a"                        # whitelisted path
     make_file "${CACHES}/com.example.running/a"          # running app
-    make_file "${CACHES}/com.example.installed/a"        # installed app
+    make_file "${CACHES}/org.cxinst.installed/a"         # installed app (own vendor, #60)
     make_file "${CACHES}/uv/a"                           # package manager running
     make_file "${CACHES}/pnpm/a"                         # package manager idle
     make_file "${CACHES}/JetBrains/a"                    # not a disposable cache
@@ -319,8 +319,10 @@ case_cache() {
     CHAR_BUNDLES="com.example.running"
     CHAR_EXECS="${CHAR_IDLE_EXECS}
 /opt/homebrew/bin/uv"
-    CHAR_DEFAULTS[${HOME}/Applications/CxInstalled.app]="com.example.installed"
+    CHAR_DEFAULTS[${HOME}/Applications/CxInstalled.app]="org.cxinst.installed"
     MAC_OPS_WHITELIST+=("${CACHES}/cx_wl" "${CACHES}/cx_topwl")
+    # The cache module also asks Spotlight for installed apps (#60): no answer here
+    mdfind() { print -r -- "mdfind $*" >> "${CALLS}"; return 0 }
     mac_ops_cache_cleanup
 }
 
@@ -335,7 +337,7 @@ check_cache_reasons() {
     assert_reason cx_wl "Protected path: ${CACHES}/cx_wl" "${m}: whitelisted bundle directory reason" WARN
     assert_reason cx_topwl "Protected path: ${CACHES}/cx_topwl" "${m}: whitelisted top-level file reason" WARN
     assert_reason com.example.running "Running app cache protected" "${m}: running app reason"
-    assert_reason com.example.installed "Installed app cache protected" "${m}: installed app reason"
+    assert_reason org.cxinst.installed "Installed app cache protected" "${m}: installed app reason"
     assert_reason uv "reason: uv is running" "${m}: running package manager reason"
     assert_reason JetBrains "reason: not a disposable cache" "${m}: protected name reason"
     assert_reason com.apple.cx "Apple cache skipped" "${m}: Apple cache reason"

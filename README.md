@@ -215,7 +215,7 @@ Enabled by default: `cache`, `tmp`, `log`, `orphan-app`. The others are off unti
 
 | Module | Description |
 |--------|-------------|
-| `cache` | Clean `~/Library/Caches` (Apple system caches excluded) |
+| `cache` | Clean `~/Library/Caches` (Apple system caches excluded; caches of installed or running apps are kept, see [Cache Protection Policy](#cache-protection-policy)) |
 | `tmp` | Clean `/private/var/folders` (files you own, up to 6 levels deep, in every area of your folder: `T`, `C`, `X` and `0`) and CrashReporter. `/tmp` itself is not scanned: the scan root `/tmp` is a symbolic link to `/private/tmp`, which `find` does not follow, so nothing in `/tmp` is ever moved (the log says so on every run) |
 | `log` | Clean `~/Library/Logs`, system diagnostic reports; the logs of a running app are kept (folder name, or a file name up to its first `.` or `_`, matched against running apps like the cache module does), and every log is kept in a run where the running-app list cannot be read |
 | `zombie` | Report zombie processes (opt-in: send SIGCHLD to eligible parents; never SIGTERM/SIGKILL) |
@@ -421,8 +421,8 @@ Copy `config/ignore.example` as a starting template.
 The cache cleanup module includes **smart protection** to prevent accidental deletion of active application data:
 
 1. ✅ **Apple system caches** (`com.apple.*`) - Always protected
-2. ✅ **Installed applications** - Caches from apps in `/Applications` and `~/Applications` are protected
-3. ✅ **Running applications** - Caches from currently running apps are protected
+2. ✅ **Installed applications** - Caches of installed apps are protected. "Installed" is the same set the orphan-app module uses (`/Applications`, `~/Applications`, `/System/Applications`, Spotlight, Homebrew Caskroom, launchd labels, and helpers/login items nested inside apps) plus every `*.app` (symbolic links included) in `/Applications` and `~/Applications`. A cache folder is protected when its name is an installed bundle ID, a sub-identifier of one (`com.example.app.helper`) or has the same vendor (`com.example.*`), compared case-insensitively
+3. ✅ **Running applications** - Caches of running apps are protected, with the check the tmp module uses: bundle ID, sub-identifier, vendor or app name (`Telegram`), case-insensitive; nothing is moved when the running-app list cannot be read
 4. ✅ **Recently used caches** - Caches accessed within `MAC_OPS_CACHE_RECENT_DAYS` (default: 7 days) are protected
 5. ✅ **Orphan caches only** - Only caches from uninstalled/inactive apps older than `MAC_OPS_CACHE_MAX_AGE_DAYS` (default: 30 days) are cleaned
 

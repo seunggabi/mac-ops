@@ -177,7 +177,8 @@ build_cache() {
     make_old "${CACHES}"
     CACHE_BYTES=$(char_du_bytes "${CACHES}/cx_three" "${CACHES}/cx_one" "${CACHES}/cx_topfile")
 }
-case_cache() { CHAR_BUNDLES="com.example.running"; mac_ops_cache_cleanup }
+# The cache module also asks Spotlight for installed apps (#60): no answer here
+case_cache() { CHAR_BUNDLES="com.example.running"; mdfind() { print -r -- "mdfind $*" >> "${CALLS}"; return 0 }; mac_ops_cache_cleanup }
 
 print "[TEST] cache_counters"
 run_both build_cache case_cache
