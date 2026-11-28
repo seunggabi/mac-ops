@@ -1,10 +1,10 @@
 #!/bin/zsh
 # =============================================================================
-# mac-ops: 모듈 통합 테스트 (dry-run 모드)
+# mac-ops: module integration tests (dry-run mode)
 # =============================================================================
 setopt NO_ERR_EXIT NO_PIPE_FAIL
 
-# --- 테스트 프레임워크 ---
+# --- Test framework ---
 TESTS_PASSED=0
 TESTS_FAILED=0
 TESTS_TOTAL=0
@@ -42,7 +42,7 @@ assert_output_contains() {
     fi
 }
 
-# --- 프로젝트 루트 ---
+# --- Project root ---
 MAC_OPS_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 # --- Test environment setup ---
@@ -112,11 +112,11 @@ mkdir -p "${HOME}/Library/Caches" "${HOME}/Library/Logs/DiagnosticReports" \
     "${HOME}/Library/Application Support/CrashReporter" \
     "${MAC_OPS_TMP_DIR}" "${MAC_OPS_VAR_FOLDERS_DIR}"
 
-print "=== mac-ops 모듈 통합 테스트 (dry-run) ==="
+print "=== mac-ops module integration tests (dry-run) ==="
 print ""
 
 # =============================================================================
-# 전체 모듈 로딩 테스트
+# Load every module
 # =============================================================================
 print "[TEST] module_loading"
 
@@ -147,10 +147,10 @@ source "${MAC_OPS_ROOT}/lib/utils/notify.zsh" 2>/dev/null || load_error=1
 
 assert_exit_code "${load_error}" "0" "all modules load without error"
 
-# 디렉토리 초기화
+# Initialize directories
 mac_ops_init_dirs
 
-# 전역 카운터 초기화
+# Reset global counters
 MAC_OPS_CLEANED_COUNT=0
 MAC_OPS_CLEANED_BYTES=0
 MAC_OPS_KILLED_COUNT=0
@@ -577,12 +577,12 @@ print ""
 # =============================================================================
 print "[TEST] test_notify"
 
-# scheduled 모드에서 notify_completion 호출 (정리 항목 0이면 알림 안 함)
+# notify_completion in scheduled mode (no notification when nothing was cleaned)
 MAC_OPS_SCHEDULED=true
 mac_ops_notify_completion "0" "0" "0" 2>/dev/null
 assert_exit_code "$?" "0" "notify_completion with zero items returns 0"
 
-# 정리 항목이 있으면 알림 시도 (osascript 실패해도 return 0)
+# With cleaned items it tries to notify (returns 0 even when osascript fails)
 mac_ops_notify_completion "5" "1048576" "2" 2>/dev/null
 assert_exit_code "$?" "0" "notify_completion with items returns 0"
 
@@ -644,13 +644,13 @@ assert_exit_code "${dryrun_exit}" "0" "bin/mac-ops run --dry-run exits 0"
 print ""
 
 # =============================================================================
-# 테스트 정리
+# Test cleanup
 # =============================================================================
 rm -rf "${TEST_TMPDIR}"
 
-# --- 결과 요약 ---
+# --- Summary ---
 print "========================================="
-print "테스트 결과: ${TESTS_PASSED}/${TESTS_TOTAL} passed, ${TESTS_FAILED} failed"
+print "Test results: ${TESTS_PASSED}/${TESTS_TOTAL} passed, ${TESTS_FAILED} failed"
 print "========================================="
 
 if [[ ${TESTS_FAILED} -gt 0 ]]; then
