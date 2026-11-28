@@ -24,8 +24,6 @@ typeset -g MAC_OPS_RUN_ID=""
 typeset -g MAC_OPS_RUN_STARTED=""
 typeset -g MAC_OPS_RUN_LOG_START=0
 typeset -g MAC_OPS_RUN_STATS_DIR=""
-# Per-run move list (one line per move, see _mac_ops_trash_note_run_move)
-typeset -g MAC_OPS_RUN_MOVES_FILE=""
 typeset -g MAC_OPS_RUN_FREE_KB_BEFORE=""
 # Newest manifests kept in ${MAC_OPS_HOME}/runs
 typeset -gi MAC_OPS_RUNS_KEEP=${MAC_OPS_RUNS_KEEP:-200}
@@ -46,16 +44,9 @@ mac_ops_run_start() {
   mac_ops_log_line_count; MAC_OPS_RUN_LOG_START="${REPLY}"
   mac_ops_trash_volume_free_kb; MAC_OPS_RUN_FREE_KB_BEFORE="${REPLY}"
 
-  # Dry-run: no move list and no manifest
-  MAC_OPS_RUN_MOVES_FILE=""
-  if [[ "${MAC_OPS_DRY_RUN}" != "true" ]]; then
-    local moves="${MAC_OPS_HOME}/.tmp/run_${MAC_OPS_RUN_ID}.moves"
-    if mkdir -p "${moves:h}" 2>/dev/null && : > "${moves}" 2>/dev/null; then
-      MAC_OPS_RUN_MOVES_FILE="${moves}"
-    else
-      mac_ops_log_warn "Cannot create the run move list, the manifest lists no moves: ${moves}"
-    fi
-  fi
+  # Index records carry the run ID; the trash lists the run's moves (not in
+  # dry-run: no move list and no manifest)
+  mac_ops_trash_run_begin "${MAC_OPS_RUN_ID}"
   return 0
 }
 
@@ -81,10 +72,7 @@ mac_ops_run_finish() {
   _mac_ops_run_write_manifest "${exit_status}"
   # The move list is removed whether or not a manifest was written (dry-run
   # set by the configuration after the run started, write failure)
-  if [[ -n "${MAC_OPS_RUN_MOVES_FILE}" && "${MAC_OPS_RUN_MOVES_FILE}" == *"/run_"*".moves" ]]; then
-    rm -f "${MAC_OPS_RUN_MOVES_FILE}" 2>/dev/null
-  fi
-  MAC_OPS_RUN_MOVES_FILE=""
+  mac_ops_trash_run_end
 
   if [[ "${_MAC_OPS_RUN_LOCKED}" == "true" ]]; then
     mac_ops_release_lock
@@ -103,10 +91,7 @@ mac_ops_run_discard() {
   setopt LOCAL_OPTIONS NO_ERR_EXIT
   [[ "${_MAC_OPS_RUN_STATE}" == "active" ]] || return 0
   _MAC_OPS_RUN_STATE="done"
-  if [[ -n "${MAC_OPS_RUN_MOVES_FILE}" && "${MAC_OPS_RUN_MOVES_FILE}" == *"/run_"*".moves" ]]; then
-    rm -f "${MAC_OPS_RUN_MOVES_FILE}" 2>/dev/null
-  fi
-  MAC_OPS_RUN_MOVES_FILE=""
+  mac_ops_trash_run_end
   return 0
 }
 
@@ -190,27 +175,26 @@ _mac_ops_run_write_manifest() {
   mac_ops_trash_volume_free_kb; free_after="${REPLY}"
   ended="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
-  # Moves and per-module counts from the move list
+  # Moves and per-module counts from the run's moves (see
+  # mac_ops_trash_run_moves for the fields)
   local -a move_lines
   local -A mod_items mod_bytes mod_data
   local line e_mod size data e_orig e_trash e_reason
   local items=0 data_items=0 bytes=0
   move_lines=()
-  if [[ -n "${MAC_OPS_RUN_MOVES_FILE}" && -f "${MAC_OPS_RUN_MOVES_FILE}" ]]; then
-    while IFS=$'\t' read -r e_mod size data e_orig e_trash e_reason; do
-      [[ -n "${e_trash}" ]] || continue
-      [[ "${size}" =~ ^[0-9]+$ ]] || size=0
-      [[ "${data}" == "1" ]] || data=0
-      items=$((items + 1))
-      bytes=$((bytes + size))
-      data_items=$((data_items + data))
-      mod_items[${e_mod}]=$(( ${mod_items[${e_mod}]:-0} + 1 ))
-      mod_bytes[${e_mod}]=$(( ${mod_bytes[${e_mod}]:-0} + size ))
-      mod_data[${e_mod}]=$(( ${mod_data[${e_mod}]:-0} + data ))
-      line="    {\"module\": \"${e_mod}\", \"original_path\": \"${e_orig}\", \"trash_path\": \"${e_trash}\", \"reason\": \"${e_reason}\", \"size_bytes\": ${size}, \"data\": $([[ ${data} -eq 1 ]] && print true || print false)}"
-      move_lines+=("${line}")
-    done < "${MAC_OPS_RUN_MOVES_FILE}"
-  fi
+  while IFS=$'\t' read -r e_mod size data e_orig e_trash e_reason; do
+    [[ -n "${e_trash}" ]] || continue
+    [[ "${size}" =~ ^[0-9]+$ ]] || size=0
+    [[ "${data}" == "1" ]] || data=0
+    items=$((items + 1))
+    bytes=$((bytes + size))
+    data_items=$((data_items + data))
+    mod_items[${e_mod}]=$(( ${mod_items[${e_mod}]:-0} + 1 ))
+    mod_bytes[${e_mod}]=$(( ${mod_bytes[${e_mod}]:-0} + size ))
+    mod_data[${e_mod}]=$(( ${mod_data[${e_mod}]:-0} + data ))
+    line="    {\"module\": \"${e_mod}\", \"original_path\": \"${e_orig}\", \"trash_path\": \"${e_trash}\", \"reason\": \"${e_reason}\", \"size_bytes\": ${size}, \"data\": $([[ ${data} -eq 1 ]] && print true || print false)}"
+    move_lines+=("${line}")
+  done < <(mac_ops_trash_run_moves)
 
   if ! mkdir -p "${runs_dir}" 2>/dev/null; then
     mac_ops_log_error "Run manifest not written (cannot create ${runs_dir})"

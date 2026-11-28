@@ -327,6 +327,70 @@ _mac_ops_index_unlock() {
   return 0
 }
 
+# =============================================================================
+# Run tagging (restore --run, run manifest)
+# =============================================================================
+
+# Run ID written into every index record added from mac_ops_trash_run_begin
+# on (also after mac_ops_trash_run_end, until the next begin)
+typeset -g _MAC_OPS_TRASH_RUN_ID="${_MAC_OPS_TRASH_RUN_ID:-}"
+# Per-run move list (one line per move, see _mac_ops_trash_note_run_move);
+# "" outside a run and in dry-run
+typeset -g MAC_OPS_RUN_MOVES_FILE="${MAC_OPS_RUN_MOVES_FILE:-}"
+
+# -----------------------------------------------------------------------------
+# Public: start tagging a run. Index records added from now on carry the run
+# ID; outside dry-run the run's move list is created
+# (${MAC_OPS_HOME}/.tmp/run_<run-id>.moves). When it cannot be created a WARN
+# is logged and the run's moves are not listed.
+# Usage: mac_ops_trash_run_begin <run-id>
+# -----------------------------------------------------------------------------
+mac_ops_trash_run_begin() {
+  _MAC_OPS_TRASH_RUN_ID="${1}"
+
+  # Dry-run: no move list
+  MAC_OPS_RUN_MOVES_FILE=""
+  if [[ "${MAC_OPS_DRY_RUN}" != "true" ]]; then
+    local moves="${MAC_OPS_HOME}/.tmp/run_${1}.moves"
+    if mkdir -p "${moves:h}" 2>/dev/null && : > "${moves}" 2>/dev/null; then
+      MAC_OPS_RUN_MOVES_FILE="${moves}"
+    else
+      mac_ops_log_warn "Cannot create the run move list, the manifest lists no moves: ${moves}"
+    fi
+  fi
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Public: print the moves of the current run, one line per completed move:
+# module, size_bytes, data (0/1), original path, trash path, reason;
+# tab-separated, every text field JSON-escaped (one valid JSON string, no
+# raw tab or newline). Prints nothing when the run has no move list.
+# Usage: mac_ops_trash_run_moves
+# -----------------------------------------------------------------------------
+mac_ops_trash_run_moves() {
+  [[ -n "${MAC_OPS_RUN_MOVES_FILE}" && -f "${MAC_OPS_RUN_MOVES_FILE}" ]] || return 0
+  local line
+  while IFS= read -r line; do
+    print -r -- "${line}"
+  done < "${MAC_OPS_RUN_MOVES_FILE}"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Public: drop the current run's move list (written into the manifest or
+# not). The run ID tag stays until the next mac_ops_trash_run_begin.
+# Usage: mac_ops_trash_run_end
+# -----------------------------------------------------------------------------
+mac_ops_trash_run_end() {
+  # Guard: only the expected move list pattern is removed
+  if [[ -n "${MAC_OPS_RUN_MOVES_FILE}" && "${MAC_OPS_RUN_MOVES_FILE}" == *"/run_"*".moves" ]]; then
+    rm -f "${MAC_OPS_RUN_MOVES_FILE}" 2>/dev/null
+  fi
+  MAC_OPS_RUN_MOVES_FILE=""
+  return 0
+}
+
 # -----------------------------------------------------------------------------
 # Record a completed move in the current run's move list (one line per move,
 # appended under the index lock, so parallel modules never interleave).
@@ -623,7 +687,7 @@ _mac_ops_index_add_locked() {
   _MAC_OPS_IDX_SOURCE[${key}]="${9:-}"
   _MAC_OPS_IDX_ORIGTIME[${key}]="${10:-}"
   # A record written during a run carries its run ID (restore --run)
-  _MAC_OPS_IDX_RUNID[${key}]="${MAC_OPS_RUN_ID:-}"
+  _MAC_OPS_IDX_RUNID[${key}]="${_MAC_OPS_TRASH_RUN_ID:-}"
 
   if ! mac_ops_index_write; then
     return 1
