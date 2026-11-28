@@ -139,6 +139,9 @@ agent install and uninstall.
   ignore file exists but cannot be read, no process is signalled (reason
   "user ignore rules not loaded"); an unreadable ignore file is logged as
   an ERROR. Before, every ignore check passed silently (#60)
+- zombie: an ignore rule given as the full executable path under
+  `[process]` now protects the parent, as it already did for orphan-killer
+  (#60)
 - `mac_ops_process_is_protected` (0 = protected) replaces the inverted
   `mac_ops_is_process_protected` in the process modules and `monitor
   kill`; the old name is kept for compatibility. `monitor kill` now refuses

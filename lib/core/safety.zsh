@@ -277,6 +277,7 @@ mac_ops_is_process_protected() {
 #
 # Profiles:
 #   zombie       complete: every name/path check for a zombie's parent
+#                (ignore rules on the parent's name and full executable path)
 #   orphan-path  PARTIAL STAGE: security only
 #   orphan-name  PARTIAL STAGE: protected and user ignore only
 # orphan-path and orphan-name are two halves of one decision, split so that
@@ -294,7 +295,7 @@ mac_ops_process_may_signal() {
 
   # orphan-path and orphan-name are partial stages: run both (see above)
   case "${profile}" in
-    zombie)      checks=(security:refuse protected:refuse ignore-name:refuse) ;;
+    zombie)      checks=(security:refuse protected:refuse ignore-name-or-path:refuse) ;;
     orphan-path) checks=(security:refuse) ;;
     orphan-name) checks=(protected:refuse ignore-name-or-path:refuse) ;;
     *)
