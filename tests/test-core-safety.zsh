@@ -1714,6 +1714,32 @@ test_run_manifest
 test_run_manifest_dry_run
 test_run_manifest_retention
 
+# The libraries find lib/utils/json.zsh from an install path with non-ASCII
+# bytes (0x80-0x9F after UTF-8 encoding) in the C locale: launchd gives the
+# hourly job no LANG
+test_install_path_non_ascii_c_locale() {
+    print "[TEST] test_install_path_non_ascii_c_locale"
+    local base root h out rc
+    base=$(mktemp -d) || return 1
+    root="${base}/맥옵스’s copy"
+    h="${base}/home"
+    mkdir -p "${root}/bin" "${h}"
+    cp -R "${MAC_OPS_ROOT}/lib" "${root}/lib"
+    cp "${MAC_OPS_ROOT}/bin/mac-ops" "${root}/bin/mac-ops"
+    cp "${MAC_OPS_ROOT}/VERSION" "${root}/VERSION" 2>/dev/null
+    rc=0
+    out=$(env -i HOME="${h}" MAC_OPS_HOME="${h}/.mac-ops" /bin/zsh -f -c '
+        source "$1/lib/core/trash.zsh" && source "$1/lib/core/run.zsh" || exit 1
+        whence -w _mac_ops_json_extract_string _mac_ops_iso_to_epoch' _ "${root}" 2>&1) || rc=$?
+    assert_eq "${rc}" "0" "C locale, non-ASCII install path: trash.zsh and run.zsh source"
+    assert_output_contains "${out}" "_mac_ops_json_extract_string: function" "C locale, non-ASCII install path: JSON helpers loaded"
+    rc=0
+    out=$(env -i HOME="${h}" MAC_OPS_HOME="${h}/.mac-ops" "${root}/bin/mac-ops" version 2>&1) || rc=$?
+    assert_eq "${rc}" "0" "C locale, non-ASCII install path: mac-ops version exits 0"
+    rm -rf -- "${base}"
+}
+test_install_path_non_ascii_c_locale
+
 # =============================================================================
 # Status health (item 9): fixture manifests, injected launchctl check
 # =============================================================================

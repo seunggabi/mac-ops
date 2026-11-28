@@ -15,10 +15,11 @@
 zmodload zsh/system 2>/dev/null || true
 
 # JSON line helpers and ISO 8601 times (manifest read, status health), found
-# next to this file
-print -v _MAC_OPS_LIB_FILE -rP -- '%x'
-source "${_MAC_OPS_LIB_FILE:A:h:h}/utils/json.zsh"
-unset _MAC_OPS_LIB_FILE
+# next to this file. $0 is this file while it is sourced (FUNCTION_ARGZERO,
+# on by default; not under POSIX_ARGZERO). Not prompt expansion (%x): in the
+# C locale launchd gives the hourly job it rewrites non-ASCII bytes of the
+# path and the source fails.
+source "${0:A:h:h}/utils/json.zsh"
 
 typeset -g MAC_OPS_RUN_ID=""
 typeset -g MAC_OPS_RUN_STARTED=""

@@ -4,10 +4,11 @@
 # =============================================================================
 
 # JSON line helpers and ISO 8601 times, found next to this file (this file
-# is also sourced on its own, without MAC_OPS_ROOT)
-print -v _MAC_OPS_LIB_FILE -rP -- '%x'
-source "${_MAC_OPS_LIB_FILE:A:h:h}/utils/json.zsh"
-unset _MAC_OPS_LIB_FILE
+# is also sourced on its own, without MAC_OPS_ROOT). $0 is this file while it
+# is sourced (FUNCTION_ARGZERO, on by default; not under POSIX_ARGZERO).
+# Not prompt expansion (%x): in the C locale launchd gives the hourly job it
+# rewrites non-ASCII bytes of the path and the source fails.
+source "${0:A:h:h}/utils/json.zsh"
 
 # Index file location (centralized JSON metadata)
 MAC_OPS_INDEX_FILE="${MAC_OPS_TRASH_DIR}/.index.json"
