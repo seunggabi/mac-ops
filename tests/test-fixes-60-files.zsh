@@ -159,6 +159,31 @@ assert_contains "$(print -r -- "${CASE_OUT}" | grep -F 'Temporary Files')" "$(ma
 print ""
 
 # =============================================================================
+# Item: a symlinked /tmp scan root is not followed (as on main) and the log
+# now says so; nothing below it is handed to the trash
+# =============================================================================
+TMP_LINK_TARGET="${TEST_TMPDIR}/private-tmp"
+build_tmp_link() {
+    char_discard "${TMP_LINK_TARGET}"; char_discard "${TEST_TMPDIR}/tmp-link"
+    make_file "${TMP_LINK_TARGET}/cx_old.tmp"
+    make_old "${TMP_LINK_TARGET}"
+    ln -s "${TMP_LINK_TARGET}" "${TEST_TMPDIR}/tmp-link"
+}
+case_tmp_link() {
+    char_record_trash
+    CHAR_BUNDLES="com.example.running"
+    _mac_ops_tmp_clean_path "${TEST_TMPDIR}/tmp-link" 3 "tmp-expired"
+}
+
+print "[TEST] tmp_symlink_root"
+build_tmp_link
+char_case case_tmp_link
+assert_no_unexpected "tmp symlinked root"
+assert_eq "${CASE_MOVES}" "" "tmp symlinked root: nothing handed to the trash (as on main)"
+assert_contains "${CASE_OUT}" "${TEST_TMPDIR}/tmp-link is a symbolic link" "tmp symlinked root: the log says the root is not followed"
+print ""
+
+# =============================================================================
 # Item: Docker's age limit is the image creation date; the log says so
 # =============================================================================
 case_docker_report() {

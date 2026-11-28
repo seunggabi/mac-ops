@@ -363,6 +363,12 @@ _mac_ops_tmp_clean_path() {
 
   mac_ops_log_info "${target_dir} cleanup started (threshold: ${max_age_days} days or older)"
 
+  # find does not follow a symlinked scan root (/tmp -> /private/tmp), so
+  # nothing below it is scanned; say so instead of reporting "no targets"
+  if [[ -L "${target_dir}" ]]; then
+    mac_ops_log_info "${target_dir} is a symbolic link (to ${target_dir:A}) and is not followed: nothing in it is scanned or moved"
+  fi
+
   # Search old files with find (based on modification time)
   # Prevent too deep search with -maxdepth limit
   file_list=$(find "${target_dir}" -maxdepth 5 -type f -mtime "+${max_age_days}" 2>/dev/null)

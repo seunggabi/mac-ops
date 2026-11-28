@@ -57,6 +57,10 @@ agent install and uninstall.
 - docker, README: the prune age limit is the image's creation (build) date,
   not its pull date (`until=<N>h` matches `Created`); the README, the module
   header and the module's log lines now say so. No behaviour change (#60)
+- tmp, README: a symlinked scan root such as `/tmp` is not followed (as
+  before); the log now says so on every run, and the README states that
+  nothing in `/tmp` is moved and `Modules.tmp-cleanup.MaxAgeDays` has no
+  effect today (#60)
 - cache, dev: the cleaned-item count is now one per item moved to the
   trash, as in the log, tmp and browser modules. cache counted every file
   inside a moved directory; dev added 1 per tool and counted nothing in
