@@ -124,6 +124,40 @@ ${DERIVED}/cx_e1|Xcode DerivedData cleanup|dev-cleanup" "DerivedData, with data 
 done
 print ""
 
+# =============================================================================
+# Item: analyze counts every byte once. The Chrome and Firefox caches live in
+# ~/Library/Caches and are already part of "System Cache"; the /tmp scan root
+# is not added on top of its own children.
+# =============================================================================
+build_analyze() {
+    char_discard "${CACHES}"; char_discard "${LOGS}"; char_discard "${MAC_OPS_TMP_DIR}"; char_discard "${HOME}/Library/Developer"
+    make_file "${CACHES}/Google/Chrome/Default/Cache/cx_c" 8
+    make_file "${CACHES}/Firefox/Profiles/cx.default/cache2/cx_f" 8
+    make_file "${CACHES}/cx_other/a" 8
+    make_file "${MAC_OPS_TMP_DIR}/cx_tmp" 8
+}
+case_analyze() {
+    brew() { return 1 }
+    docker() { return 1 }
+    mac_ops_analyze
+}
+
+print "[TEST] analyze_counts_once"
+build_analyze
+char_case case_analyze
+assert_no_unexpected "analyze"
+ANALYZE_WANT=0
+for _p in "${CACHES}/Google" "${CACHES}/Firefox" "${CACHES}/cx_other" "${MAC_OPS_TMP_DIR}/cx_tmp" \
+    "${MAC_OPS_VAR_FOLDERS_DIR}" "${MAC_OPS_TRASH_DIR}"; do
+    ANALYZE_WANT=$((ANALYZE_WANT + $(mac_ops_get_dir_size "${_p}")))
+done
+assert_contains "$(print -r -- "${CASE_OUT}" | grep -F 'Total Reclaimable Space')" "$(mac_ops_format_bytes ${ANALYZE_WANT})" \
+    "analyze: total counts the browser caches and /tmp once"
+assert_contains "$(print -r -- "${CASE_OUT}" | grep -F 'Chrome:')" "(included in System Cache)" "analyze: Chrome line says it is part of System Cache"
+assert_contains "$(print -r -- "${CASE_OUT}" | grep -F 'Firefox:')" "(included in System Cache)" "analyze: Firefox line says it is part of System Cache"
+assert_contains "$(print -r -- "${CASE_OUT}" | grep -F 'Temporary Files')" "$(mac_ops_format_bytes $(mac_ops_get_dir_size "${MAC_OPS_TMP_DIR}/cx_tmp"))" "analyze: /tmp figure is its children only"
+print ""
+
 # --- end of cases ---
 char_summary
 [[ ${TESTS_FAILED} -eq 0 ]]
