@@ -232,8 +232,14 @@ mac_ops_schedule_install() {
   mkdir -p "${home_path}/.logs" 2>/dev/null || true
 
   # 2. Render into a temp file and validate it. Nothing installed is touched
-  #    until the rendered plist passes plutil -lint.
-  local rendered tmp_plist
+  #    until the rendered plist passes plutil -lint. An interrupt (INT, TERM,
+  #    HUP) from here on removes the temp file; the trap is local to this
+  #    function.
+  local tmp_plist=""
+  setopt local_options local_traps
+  trap 'rm -f -- ${tmp_plist:+"${tmp_plist}"}; exit 130' INT
+  trap 'rm -f -- ${tmp_plist:+"${tmp_plist}"}; exit 143' TERM
+  trap 'rm -f -- ${tmp_plist:+"${tmp_plist}"}; exit 129' HUP
   if ! tmp_plist=$(mktemp "${TMPDIR:-/tmp}/mac-ops-plist.XXXXXX" 2>/dev/null); then
     mac_ops_log_error "cannot create a temp file to render ${plist_name}; ${plist_dst} not changed"
     return 1
@@ -259,7 +265,7 @@ mac_ops_schedule_install() {
   fi
   rm -f -- "${tmp_plist}"
 
-  # 4. launchctl load. A failure is an error: the agent would silently never
+  # 5. launchctl load. A failure is an error: the agent would silently never
   #    run. launchctl load can exit 0 and only print the failure, so its
   #    output is checked, then the label must be listed as loaded.
   local label="${MAC_OPS_SCHEDULE[label]}" load_out="" load_rc=0

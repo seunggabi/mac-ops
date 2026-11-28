@@ -101,6 +101,82 @@ test_render_one_pass() {
 }
 test_render_one_pass
 
+# =============================================================================
+# Harness for mac_ops_schedule_install / _remove.
+# Usage: _sched_fx <home> <zsh code>
+# Runs <code> in a child zsh -f with HOME=<home>, TMPDIR=<home>/tmp and
+# config, logger and schedule sourced. launchctl is a stateful function:
+# load marks the label (plist file name without .plist) loaded in
+# <home>/lctl, unload clears it, list <label> tests it; every call is
+# appended to <home>/launchctl.log. LCTL_LOAD_FAIL=always makes every load
+# print "Load failed" (exit 0, as the real one does), =once only the first;
+# LCTL_UNLOAD_NOOP=1 makes unload leave the label loaded.
+# _sched_old <home> <agent> puts an "OLD" plist in place and marks it loaded.
+# =============================================================================
+_sched_fx() {
+    mkdir -p "$1/tmp" "$1/lctl"
+    HOME="$1" TMPDIR="$1/tmp" zsh -f -c '
+        MAC_OPS_ROOT="$1"
+        unset MAC_OPS_HOME MAC_OPS_LOG_DIR
+        export MAC_OPS_DRY_RUN=false
+        launchctl() {
+            local st="${HOME}/lctl" name="${${2:-}:t}"
+            name="${name%.plist}"
+            print -r -- "launchctl $*" >> "${HOME}/launchctl.log"
+            case "$1" in
+                load)
+                    if [[ "${LCTL_LOAD_FAIL:-}" == always || ( "${LCTL_LOAD_FAIL:-}" == once && ! -e "${st}/.failed-once" ) ]]; then
+                        : > "${st}/.failed-once"
+                        print -r -- "Load failed: 5: Input/output error" >&2
+                        return 0
+                    fi
+                    : > "${st}/${name}" ;;
+                unload)
+                    [[ -n "${LCTL_UNLOAD_NOOP:-}" ]] && return 0
+                    command rm -f -- "${st}/${name}" ;;
+                list)
+                    [[ -e "${st}/$2" ]] ;;
+            esac
+        }
+        [[ "$(whence -w launchctl)" == "launchctl: function" ]] || { print REAL_LAUNCHCTL; exit 9; }
+        source "${MAC_OPS_ROOT}/lib/core/config.zsh"; source "${MAC_OPS_ROOT}/lib/core/logger.zsh"
+        source "${MAC_OPS_ROOT}/lib/core/schedule.zsh"
+        eval "$2"
+    ' _ "${MAC_OPS_ROOT}" "$2" 2>&1
+}
+_sched_old() {
+    mkdir -p "$1/Library/LaunchAgents" "$1/lctl"
+    print -r -- "OLD" > "$1/Library/LaunchAgents/com.mac-ops.$2.plist"
+    : > "$1/lctl/com.mac-ops.$2"
+}
+
+# =============================================================================
+# Item 9 (minor): an interrupt during install removes the render temp file.
+# No real signal is sent: the launchctl stub records the traps that are set
+# while the old agent is unloaded, and the traps must be gone afterwards.
+# =============================================================================
+test_install_interrupt_trap() {
+    print "[TEST] test_install_interrupt_trap"
+    local fx="${TEST_TMPDIR}/trapfx" out
+    _sched_old "${fx}" cleanup
+    out=$(_sched_fx "${fx}" '
+        functions[_real_lctl]="${functions[launchctl]}"
+        launchctl() { [[ "$1" == unload ]] && trap > "${HOME}/traps"; _real_lctl "$@"; }
+        mac_ops_schedule_install cleanup && print INSTALLED
+        print -r -- "AFTER:$(trap)"
+    ')
+    assert_output_contains "${out}" "INSTALLED" "install succeeds"
+    out=$(cat "${fx}/traps" 2>/dev/null)
+    local sig
+    for sig in INT TERM HUP; do
+        assert_output_contains "$(print -r -- "${out}" | grep -E " (SIG)?${sig}\$")" "rm -f --" "during install: ${sig} trap removes the temp file"
+    done
+    assert_eq "$(_sched_fx "${fx}" 'mac_ops_schedule_install cleanup >/dev/null 2>&1; trap')" "" "after install: no trap left behind (local traps)"
+    assert_eq "$(print -l "${fx}/tmp"/*(ND) | grep -c .)" "0" "no temp file left"
+    rm -rf -- "${fx}"
+}
+test_install_interrupt_trap
+
 # --- Teardown ---
 rm -rf -- "${TEST_TMPDIR}"
 

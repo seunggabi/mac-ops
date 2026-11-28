@@ -103,6 +103,8 @@ agent install and uninstall.
   pass, so a program path or `MAC_OPS_HOME` that contains the text
   `REPLACEME_MAC_OPS_HOME` or `REPLACEME_MAC_OPS_BIN` is written unchanged
   (#60)
+- `install`, `monitor setup`: an interrupt (Ctrl-C, TERM, HUP) while the
+  plist is rendered no longer leaves the temp file behind (#60)
 
 ## [1.5.1] - 2026-11-29
 
