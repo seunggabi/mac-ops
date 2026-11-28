@@ -1,0 +1,312 @@
+#!/bin/zsh
+# =============================================================================
+# mac-ops: trash retention fixes (#60)
+# 1. A refused restore (original location exists again) extends the record's
+#    expiry, marks it and says until when the trashed copy is kept.
+# Everything runs in a mktemp -d fixture: HOME and every MAC_OPS_* root are
+# inside it, checked before anything is sourced. The clock is pinned where the
+# code calls "date +%s"; osascript is never called (mac_ops_notify is a stub).
+# =============================================================================
+setopt NO_ERR_EXIT NO_PIPE_FAIL
+
+# --- Isolation: drop inherited settings, point everything into a fixture ---
+for _v in ${(k)parameters[(I)MAC_OPS_*]} ${(k)parameters[(I)_MAC_OPS_*]}; do unset "${_v}"; done
+unset _v
+MAC_OPS_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TEST_TMPDIR=$(mktemp -d)
+TEST_TMPDIR="${TEST_TMPDIR:A}"
+if [[ -z "${TEST_TMPDIR}" || ! -d "${TEST_TMPDIR}" ]]; then
+    print "[ABORT] cannot create fixture directory"
+    exit 1
+fi
+export HOME="${TEST_TMPDIR}/home"
+export MAC_OPS_HOME="${TEST_TMPDIR}/mac-ops-home"
+export MAC_OPS_TRASH_DIR="${MAC_OPS_HOME}/.trash"
+export MAC_OPS_META_DIR="${MAC_OPS_HOME}/.metadata"
+export MAC_OPS_LOG_DIR="${MAC_OPS_HOME}/.logs"
+export MAC_OPS_LOCK_FILE="${MAC_OPS_HOME}/mac-ops.lock"
+export MAC_OPS_CONFIG_FILE="${MAC_OPS_HOME}/config.plist"
+export MAC_OPS_TMP_DIR="${TEST_TMPDIR}/tmp-root"
+export MAC_OPS_VAR_FOLDERS_DIR="${TEST_TMPDIR}/vf"
+export MAC_OPS_DRY_RUN=false
+export MAC_OPS_VERBOSE=false
+export MAC_OPS_FORCE=false
+export MAC_OPS_SCHEDULED=false
+export MAC_OPS_TRASH_RETENTION_HOURS=72
+export MAC_OPS_TRASH_SKIP_OPEN_DIRS=false
+
+_iso_user=$(id -un 2>/dev/null)
+_iso_real_home=""
+if [[ "${_iso_user}" =~ '^[A-Za-z0-9._-]+$' ]]; then
+    eval "_iso_real_home=~${_iso_user}"
+fi
+if [[ -z "${_iso_real_home}" || "${_iso_real_home}" != /* ]]; then
+    print "[ABORT] cannot determine the real home directory of '${_iso_user}'"
+    exit 1
+fi
+if [[ "${HOME}" == "${_iso_real_home}" || "${HOME:A}" == "${_iso_real_home:A}" ]]; then
+    print "[ABORT] HOME is the real home directory (${HOME})"
+    exit 1
+fi
+for _iso_var in HOME MAC_OPS_HOME MAC_OPS_TRASH_DIR MAC_OPS_META_DIR MAC_OPS_LOG_DIR \
+    MAC_OPS_LOCK_FILE MAC_OPS_CONFIG_FILE MAC_OPS_TMP_DIR MAC_OPS_VAR_FOLDERS_DIR; do
+    if [[ "${(P)_iso_var}" != "${TEST_TMPDIR}/"?* || "${(P)_iso_var}" == *"/../"* ]]; then
+        print "[ABORT] ${_iso_var} is not inside the fixture directory: ${(P)_iso_var}"
+        exit 1
+    fi
+done
+unset _iso_user _iso_real_home _iso_var
+mkdir -p "${HOME}" "${MAC_OPS_TMP_DIR}" "${MAC_OPS_VAR_FOLDERS_DIR}"
+
+# --- Test framework ---
+TESTS_PASSED=0
+TESTS_FAILED=0
+TESTS_TOTAL=0
+assert_eq() {
+    TESTS_TOTAL=$((TESTS_TOTAL + 1))
+    if [[ "$1" == "$2" ]]; then
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+        print "  [PASS] $3"
+    else
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+        print "  [FAIL] $3 (expected: '$2', got: '$1')"
+    fi
+}
+assert_contains() {
+    TESTS_TOTAL=$((TESTS_TOTAL + 1))
+    if [[ "$1" == *"$2"* ]]; then
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+        print "  [PASS] $3"
+    else
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+        print "  [FAIL] $3 (output does not contain: '$2')"
+        print -r -- "$1" | sed 's/^/        | /' | head -20
+    fi
+}
+assert_not_contains() {
+    TESTS_TOTAL=$((TESTS_TOTAL + 1))
+    if [[ "$1" != *"$2"* ]]; then
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+        print "  [PASS] $3"
+    else
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+        print "  [FAIL] $3 (output contains: '$2')"
+    fi
+}
+
+# --- Module loading ---
+source "${MAC_OPS_ROOT}/lib/core/config.zsh"
+source "${MAC_OPS_ROOT}/lib/core/logger.zsh"
+source "${MAC_OPS_ROOT}/lib/core/lock.zsh"
+source "${MAC_OPS_ROOT}/lib/core/trash.zsh"
+source "${MAC_OPS_ROOT}/lib/core/safety.zsh"
+source "${MAC_OPS_ROOT}/lib/core/disk.zsh"
+source "${MAC_OPS_ROOT}/lib/utils/format.zsh"
+mac_ops_init_dirs
+
+# Never reach the real notification centre
+osascript() { return 0; }
+NOTIFY_LOG="${TEST_TMPDIR}/notify.log"
+: > "${NOTIFY_LOG}"
+mac_ops_notify() { print -r -- "$1|$2" >> "${NOTIFY_LOG}"; }
+
+# Pinned clock: "date +%s" returns FAKE_NOW when set, everything else is real
+FAKE_NOW=""
+date() {
+    if [[ -n "${FAKE_NOW}" && "$#" -eq 1 && "$1" == "+%s" ]]; then
+        print -r -- "${FAKE_NOW}"
+    else
+        command date "$@"
+    fi
+}
+iso() { command date -u -r "$1" '+%Y-%m-%dT%H:%M:%SZ'; }
+epoch() { command date -u -jf '%Y-%m-%dT%H:%M:%SZ' "$1" '+%s'; }
+
+T0=$(command date +%s)
+
+# --- Helpers ---
+reset_trash() {
+    export MAC_OPS_DRY_RUN=false
+    FAKE_NOW=""
+    rm -rf -- "${MAC_OPS_TRASH_DIR}" "${HOME}/w"
+    mkdir -p "${MAC_OPS_TRASH_DIR}" "${HOME}/w"
+    : > "${NOTIFY_LOG}"
+    _mac_ops_index_reset
+    mac_ops_index_write
+}
+# Key of the record for an original path, in REPLY
+key_for() {
+    local k
+    REPLY=""
+    mac_ops_index_read
+    for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
+        [[ "${_MAC_OPS_IDX_ORIG[${k}]}" == "$1" ]] && REPLY="${k}"
+    done
+    return 0
+}
+expire_of() { key_for "$1"; [[ -n "${REPLY}" ]] && print -r -- "${_MAC_OPS_IDX_EXPIRE[${REPLY}]}"; }
+refused_of() { key_for "$1"; [[ -n "${REPLY}" ]] && print -r -- "${_MAC_OPS_IDX_REFUSED[${REPLY}]}"; }
+set_expire() {
+    key_for "$1"
+    local k="${REPLY}"
+    _MAC_OPS_IDX_EXPIRE[${k}]="$2"
+    mac_ops_index_write
+}
+trash_item() {   # <name> [content]: create ~/w/<name> and move it to the trash
+    print -r -- "${2:-data $1}" > "${HOME}/w/$1"
+    mac_ops_trash_move "${HOME}/w/$1" "test" "mod-t" >/dev/null 2>&1
+}
+
+# =============================================================================
+# Fix 1: refused restore keeps the trashed copy
+# =============================================================================
+print "[TEST] refused restore extends the expiry and says so"
+reset_trash
+trash_item a.txt "real settings"
+f="${HOME}/w/a.txt"
+set_expire "${f}" "$(iso $((T0 + 3600)))"          # 1 hour left
+print "fresh" > "${f}"                               # the app recreated it
+FAKE_NOW=$((T0 + 60))
+rc=0; out=$(mac_ops_trash_restore "${f}" 2>&1) || rc=$?
+want="$(iso $((T0 + 60 + 72 * 3600)))"
+assert_eq "${rc}" "1" "refused restore still returns 1"
+assert_eq "$(cat "${f}")" "fresh" "live copy untouched"
+assert_eq "$(expire_of "${f}")" "${want}" "expiry extended to a full retention period from the refusal"
+assert_eq "$(refused_of "${f}")" "$(iso $((T0 + 60)))" "restore_refused marker holds the refusal time"
+assert_contains "$(cat "${MAC_OPS_INDEX_FILE}")" "\"restore_refused\": \"$(iso $((T0 + 60)))\"" "marker persisted in the index file"
+assert_contains "$(cat "${MAC_OPS_INDEX_FILE}")" "\"expire_after\": \"${want}\"" "extended expiry persisted in the index file"
+assert_contains "${out}" "File already exists at original location: ${f}" "existing refusal message kept"
+assert_contains "${out}" "kept until ${want}: ${MAC_OPS_TRASH_DIR}${f}" "message names the new expiry and the trash location"
+assert_contains "${out}" "move ${f} aside" "message says what to do"
+
+print "[TEST] refused twice: each refusal re-extends from that moment"
+FAKE_NOW=$((T0 + 7200))
+mac_ops_trash_restore "${f}" >/dev/null 2>&1
+assert_eq "$(expire_of "${f}")" "$(iso $((T0 + 7200 + 72 * 3600)))" "second refusal extends from the second refusal"
+assert_eq "$(refused_of "${f}")" "$(iso $((T0 + 7200)))" "marker updated to the second refusal"
+
+print "[TEST] refused when the existing expiry is later: never shortened"
+reset_trash
+trash_item b.txt
+f="${HOME}/w/b.txt"
+later="$(iso $((T0 + 200 * 3600)))"
+set_expire "${f}" "${later}"
+print "fresh" > "${f}"
+FAKE_NOW=${T0}
+out=$(mac_ops_trash_restore "${f}" 2>&1)
+assert_eq "$(expire_of "${f}")" "${later}" "later expiry kept"
+assert_contains "${out}" "kept until ${later}" "message names the kept (later) expiry"
+assert_eq "$(refused_of "${f}")" "$(iso ${T0})" "marker set even when the expiry is kept"
+
+print "[TEST] refused with no valid expiry: left for the purge to re-stamp (later)"
+reset_trash
+trash_item h.txt
+f="${HOME}/w/h.txt"
+set_expire "${f}" "not-a-time"
+print "fresh" > "${f}"
+FAKE_NOW=${T0}
+out=$(mac_ops_trash_restore "${f}" 2>&1)
+assert_eq "$(expire_of "${f}")" "not-a-time" "invalid expiry not replaced by an earlier one"
+assert_eq "$(refused_of "${f}")" "$(iso ${T0})" "marker set"
+assert_contains "${out}" "kept until at least $(iso $((T0 + 72 * 3600))): ${MAC_OPS_TRASH_DIR}${f}" "message gives the lower bound"
+FAKE_NOW=$((T0 + 600))
+mac_ops_trash_expire >/dev/null 2>&1
+assert_eq "$(expire_of "${f}")" "$(iso $((T0 + 600 + 72 * 3600)))" "purge re-stamps it from the purge pass, as before"
+
+print "[TEST] dry-run refusal changes nothing"
+reset_trash
+trash_item c.txt
+f="${HOME}/w/c.txt"
+print "fresh" > "${f}"
+before=$(shasum -a 256 < "${MAC_OPS_INDEX_FILE}")
+export MAC_OPS_DRY_RUN=true
+out=$(mac_ops_trash_restore "${f}" 2>&1)
+export MAC_OPS_DRY_RUN=false
+assert_eq "$(shasum -a 256 < "${MAC_OPS_INDEX_FILE}")" "${before}" "dry-run: index bytes unchanged"
+assert_contains "${out}" "[DRY_RUN] Restore refused: the trashed copy would be kept until" "dry-run says what would be kept"
+assert_eq "$(refused_of "${f}")" "" "dry-run: no marker"
+
+print "[TEST] index written by v1.5.1 (no restore_refused key)"
+reset_trash
+trash_item d.txt
+f="${HOME}/w/d.txt"
+assert_not_contains "$(cat "${MAC_OPS_INDEX_FILE}")" "restore_refused" "no marker where no refusal happened"
+out=$(mac_ops_trash_list 2>&1)
+assert_not_contains "${out}" "restore refused" "list: nothing about refusals"
+out=$(mac_ops_trash_status 2>&1)
+assert_not_contains "${out}" "Restore refused" "status: nothing about refusals"
+rc=0; mac_ops_trash_restore "${f}" >/dev/null 2>&1 || rc=$?
+assert_eq "${rc}/$(cat "${f}")" "0/data d.txt" "old-format record restores"
+
+print "[TEST] refused, then restored after the live copy is moved aside"
+reset_trash
+trash_item e.txt "old settings"
+f="${HOME}/w/e.txt"
+print "fresh" > "${f}"
+mac_ops_trash_restore "${f}" >/dev/null 2>&1
+out=$(mac_ops_trash_list 2>&1)
+assert_contains "${out}" "[restore refused, kept until $(expire_of "${f}")]" "list-trash marks the refused record"
+assert_contains "${out}" "1 of them: restore refused" "list-trash counts refused records"
+out=$(mac_ops_trash_status 2>&1)
+assert_contains "${out}" "Restore refused: 1 items (restore refused, kept until $(expire_of "${f}")" "status counts refused records"
+mv "${f}" "${f}.aside"
+rc=0; mac_ops_trash_restore "${f}" >/dev/null 2>&1 || rc=$?
+assert_eq "${rc}/$(cat "${f}")" "0/old settings" "restore succeeds once the live copy is moved aside"
+key_for "${f}"
+assert_eq "${REPLY}" "" "restored record removed from the index"
+assert_not_contains "$(cat "${MAC_OPS_INDEX_FILE}")" "restore_refused" "marker gone with the record"
+
+print "[TEST] expire leaves a refused record alone until its new expiry"
+reset_trash
+trash_item g.txt
+f="${HOME}/w/g.txt"
+tp="${MAC_OPS_TRASH_DIR}${f}"
+set_expire "${f}" "$(iso $((T0 - 60)))"            # already due
+print "fresh" > "${f}"
+FAKE_NOW=${T0}
+mac_ops_trash_restore "${f}" >/dev/null 2>&1
+mac_ops_trash_expire >/dev/null 2>&1
+assert_eq "$([[ -e "${tp}" ]] && print kept)" "kept" "refused record not purged although it was due"
+FAKE_NOW=$((T0 + 72 * 3600 - 1))
+mac_ops_trash_expire >/dev/null 2>&1
+assert_eq "$([[ -e "${tp}" ]] && print kept)" "kept" "kept one second before the new expiry"
+FAKE_NOW=$((T0 + 72 * 3600))
+mac_ops_trash_expire >/dev/null 2>&1
+assert_eq "$([[ -e "${tp}" ]] && print kept || print purged)" "purged" "purged at the new expiry"
+assert_eq "$(cat "${f}")" "fresh" "live copy never touched"
+
+print "[TEST] restore --run with refused, restored and purged items"
+reset_trash
+mac_ops_trash_run_begin "20261129T000000-1"
+trash_item r1.txt; trash_item r2.txt; trash_item r3.txt
+mac_ops_trash_run_end
+_MAC_OPS_TRASH_RUN_ID=""
+print "fresh" > "${HOME}/w/r1.txt"                    # refused
+rm -rf -- "${MAC_OPS_TRASH_DIR}${HOME}/w/r3.txt"     # purged meanwhile
+set_expire "${HOME}/w/r1.txt" "$(iso $((T0 + 60)))"
+FAKE_NOW=${T0}
+rc=0; out=$(mac_ops_trash_restore_run "20261129T000000-1" 3 2>&1) || rc=$?
+assert_eq "${rc}" "1" "restore --run with a refusal returns 1"
+assert_contains "${out}" "REFUSED (destination exists): ${HOME}/w/r1.txt" "r1 refused"
+assert_contains "${out}" "RESTORED: ${HOME}/w/r2.txt" "r2 restored"
+assert_contains "${out}" "SKIPPED (no longer in the trash): ${HOME}/w/r3.txt" "r3 no longer in the trash"
+assert_contains "${out}" "1 restored, 1 refused, 0 failed, 1 no longer in the trash" "summary unchanged in form"
+assert_contains "${out}" "kept until $(iso $((T0 + 72 * 3600))): ${MAC_OPS_TRASH_DIR}${HOME}/w/r1.txt" "refused item of the run: kept-until message"
+assert_eq "$(expire_of "${HOME}/w/r1.txt")" "$(iso $((T0 + 72 * 3600)))" "refused item of the run extended"
+assert_eq "$(refused_of "${HOME}/w/r1.txt")" "$(iso ${T0})" "refused item of the run marked"
+
+print "[TEST] refusal path survives ERR_EXIT"
+reset_trash
+trash_item x.txt
+print "fresh" > "${HOME}/w/x.txt"
+out=$( (setopt ERR_EXIT; mac_ops_trash_restore "${HOME}/w/x.txt" >/dev/null 2>&1 || true; print survived) )
+assert_eq "${out}" "survived" "refusal under ERR_EXIT completes"
+
+# --- Teardown ---
+chmod -R u+rwx "${TEST_TMPDIR}" 2>/dev/null
+rm -rf -- "${TEST_TMPDIR}"
+
+print "========================================="
+print "Test results: ${TESTS_PASSED}/${TESTS_TOTAL} passed, ${TESTS_FAILED} failed"
+print "========================================="
+(( TESTS_FAILED == 0 ))

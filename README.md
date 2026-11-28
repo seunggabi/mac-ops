@@ -83,7 +83,7 @@ WOULD RESTORE: /Users/you/Library/Logs/ExampleApp/sync.log
 Run 20261128T101500-12345: 12 would be restored, 0 refused, 0 failed, 0 no longer in the trash
 ```
 
-A real restore prints `RESTORED: <path>` for each item. It prints `REFUSED (destination exists): <path>` for an item whose original location exists again, leaves that item in the trash, and exits non-zero.
+A real restore prints `RESTORED: <path>` for each item. It prints `REFUSED (destination exists): <path>` for an item whose original location exists again, leaves that item in the trash, and exits non-zero. A refused item is kept in the trash for a full retention period (72 hours) from the refusal, never less than it already had; the log line `Restore refused: the trashed copy is kept until <time>: <trash path>` says until when and where, so you can compare the two copies by hand. To restore it, move the live copy aside and run the restore again. `status` and `list-trash` show how many items are in that state.
 
 ## Command reference
 

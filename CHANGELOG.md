@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and every parent process of it. Both checks fail closed: when the keyword
   helper is not loaded or the parent chain cannot be read, nothing is
   signalled. Before, only the protected-name list was checked (#68)
+- Behaviour change: a restore refused because the original location exists
+  again keeps the trashed copy for a full retention period from the refusal
+  (never shortened), says until when and where it is, and `status` /
+  `list-trash` count such items. Before: the copy expired on its old schedule
+  with no notice (#75)
 
 ### Fixed
 - cache, browser: every item now passes the protected-path check

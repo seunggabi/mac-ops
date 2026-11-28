@@ -25,6 +25,11 @@ typeset -gA _MAC_OPS_IDX_SOURCE
 typeset -gA _MAC_OPS_IDX_ORIGTIME
 # Run that moved the entry (optional field; older records have none)
 typeset -gA _MAC_OPS_IDX_RUNID
+# Time of the last refused restore (optional field "restore_refused"; set when
+# a restore was refused because the original location exists again). Display
+# only: the refusal extends expire_after itself, so an index rewritten by a
+# version that drops this field keeps the extended expiry.
+typeset -gA _MAC_OPS_IDX_REFUSED
 typeset -ga _MAC_OPS_IDX_KEYS
 # Quarantined records: their trash path is not a canonical path strictly
 # inside the trash (a damaged or forged index). Kept in the field arrays and
@@ -500,6 +505,10 @@ _mac_ops_index_parse_file() {
           _mac_ops_json_extract_string "${trimmed}"
           _MAC_OPS_IDX_RUNID[${current_key}]="${REPLY}"
           ;;
+        '"restore_refused":'*)
+          _mac_ops_json_extract_string "${trimmed}"
+          _MAC_OPS_IDX_REFUSED[${current_key}]="${REPLY}"
+          ;;
         '}'*) # matches both '}' and '},'
           current_key=""
           ;;
@@ -526,6 +535,7 @@ _mac_ops_index_reset() {
   _MAC_OPS_IDX_SOURCE=()
   _MAC_OPS_IDX_ORIGTIME=()
   _MAC_OPS_IDX_RUNID=()
+  _MAC_OPS_IDX_REFUSED=()
   return 0
 }
 
@@ -642,6 +652,10 @@ mac_ops_index_write() {
         _mac_ops_json_escape_line "${_MAC_OPS_IDX_RUNID[${key}]}"
         printf '      "run_id": "%s",\n' "${REPLY}"
       fi
+      if [[ -n "${_MAC_OPS_IDX_REFUSED[${key}]}" ]]; then
+        _mac_ops_json_escape_line "${_MAC_OPS_IDX_REFUSED[${key}]}"
+        printf '      "restore_refused": "%s",\n' "${REPLY}"
+      fi
       printf '      "expire_after": "%s"\n' "${_MAC_OPS_IDX_EXPIRE[${key}]}"
       printf '    }'
     done
@@ -691,6 +705,7 @@ _mac_ops_index_add_locked() {
   _MAC_OPS_IDX_ORIGTIME[${key}]="${10:-}"
   # A record written during a run carries its run ID (restore --run)
   _MAC_OPS_IDX_RUNID[${key}]="${_MAC_OPS_TRASH_RUN_ID:-}"
+  _MAC_OPS_IDX_REFUSED[${key}]=""
 
   if ! mac_ops_index_write; then
     return 1
@@ -739,6 +754,7 @@ _mac_ops_index_forget() {
     unset "_MAC_OPS_IDX_SOURCE[${key}]"
     unset "_MAC_OPS_IDX_ORIGTIME[${key}]"
     unset "_MAC_OPS_IDX_RUNID[${key}]"
+    unset "_MAC_OPS_IDX_REFUSED[${key}]"
   done
 
   local -a new_keys
@@ -1989,6 +2005,18 @@ _mac_ops_trash_sweep_empty_dirs() {
 }
 
 # -----------------------------------------------------------------------------
+# Retention period in hours: MAC_OPS_TRASH_RETENTION_HOURS, or 72 when it is
+# not a number or longer than MAC_OPS_TRASH_MAX_RETENTION_HOURS. REPLY.
+# -----------------------------------------------------------------------------
+_mac_ops_trash_retention_hours() {
+  REPLY="${MAC_OPS_TRASH_RETENTION_HOURS}"
+  if [[ ! "${REPLY}" =~ ^[0-9]+$ ]] || (( REPLY > MAC_OPS_TRASH_MAX_RETENTION_HOURS )); then
+    REPLY=72
+  fi
+  return 0
+}
+
+# -----------------------------------------------------------------------------
 # Permanently delete expired items
 # Reconciles the index with the disk first, then deletes entries whose
 # expire_after is before the current time - except entries the reconcile of
@@ -2049,10 +2077,8 @@ mac_ops_trash_expire() {
   # postpone its parent) forever: it is re-stamped with a fresh retention
   # period from now (never treated as already expired) and the index is
   # written, so the next pass counts from this stamp.
-  local retention_h="${MAC_OPS_TRASH_RETENTION_HOURS}"
-  if [[ ! "${retention_h}" =~ ^[0-9]+$ ]] || (( retention_h > MAC_OPS_TRASH_MAX_RETENTION_HOURS )); then
-    retention_h=72
-  fi
+  _mac_ops_trash_retention_hours
+  local retention_h="${REPLY}"
   local max_epoch=$(( now_epoch + MAC_OPS_TRASH_MAX_RETENTION_HOURS * 3600 ))
   local restamp_iso="" restamp_why=""
   local -i restamped=0
@@ -2319,6 +2345,67 @@ mac_ops_trash_restore_run() {
 }
 
 # -----------------------------------------------------------------------------
+# A restore of <key> was refused because its original location exists again:
+# the trashed copy may be the only one holding the user's data, so it must not
+# expire unnoticed. Its expire_after is set to a full retention period from
+# now unless it is already later (never shortened) or not a valid time (the
+# next purge pass re-stamps that one with a retention period from the pass,
+# which is later still; it is left alone), "restore_refused" records
+# the time of this refusal, the index is written, and a WARN says until when
+# the copy is kept and where it is. Every refusal re-extends from that moment;
+# nothing holds a record forever. No-op when the copy is no longer in the
+# trash. Dry-run: says what would be kept, changes nothing. The caller holds
+# the index lock and has loaded the index.
+# Usage: _mac_ops_trash_keep_refused_locked <key> <original_path>
+# -----------------------------------------------------------------------------
+_mac_ops_trash_keep_refused_locked() {
+  local key="${1}" orig="${2}"
+  local tp="${_MAC_OPS_IDX_TRASH[${key}]}"
+  [[ -n "${tp}" ]] || return 0
+  [[ -e "${tp}" || -L "${tp}" ]] || return 0
+
+  local now_epoch
+  now_epoch=$(date +%s)
+  _mac_ops_trash_retention_hours
+  local new_epoch=$(( now_epoch + REPLY * 3600 ))
+  local cur="${_MAC_OPS_IDX_EXPIRE[${key}]}" cur_epoch keep_iso new_expire
+  _mac_ops_iso_to_epoch "${cur}"
+  cur_epoch="${REPLY}"
+  _mac_ops_epoch_to_iso "${new_epoch}"
+  [[ -n "${REPLY}" ]] || return 0
+  if [[ -z "${cur_epoch}" ]]; then
+    # No valid expiry: the next purge pass gives it a fresh retention period
+    # from that pass, which is later than one from now; left alone
+    new_expire="${cur}"
+    keep_iso="at least ${REPLY}"
+  elif (( cur_epoch >= new_epoch )); then
+    new_expire="${cur}"
+    keep_iso="${cur}"
+  else
+    new_expire="${REPLY}"
+    keep_iso="${REPLY}"
+  fi
+
+  if _mac_ops_is_dry_run; then
+    mac_ops_log_info "[DRY_RUN] Restore refused: the trashed copy would be kept until ${keep_iso}: ${tp}"
+    return 0
+  fi
+
+  local old_refused="${_MAC_OPS_IDX_REFUSED[${key}]}"
+  _MAC_OPS_IDX_EXPIRE[${key}]="${new_expire}"
+  _mac_ops_epoch_to_iso "${now_epoch}"
+  _MAC_OPS_IDX_REFUSED[${key}]="${REPLY}"
+  if ! mac_ops_index_write; then
+    _MAC_OPS_IDX_EXPIRE[${key}]="${cur}"
+    _MAC_OPS_IDX_REFUSED[${key}]="${old_refused}"
+    mac_ops_log_error "Restore refused and its retention extension could not be saved; the trashed copy still expires at ${cur:-<unknown>}: ${tp}"
+    return 0
+  fi
+  mac_ops_log_warn "Restore refused: the trashed copy is kept until ${keep_iso}: ${tp} (compare it with ${orig} by hand; to restore it, move ${orig} aside and run 'mac-ops restore ${orig}' again)"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
 # Restore one index entry to its original path. The caller holds the index
 # lock and has loaded the index. Refuses when the destination exists.
 # Usage: _mac_ops_trash_restore_key_locked <key> [original_path]
@@ -2358,6 +2445,7 @@ _mac_ops_trash_restore_key_locked() {
   # Abort if file already exists at original location
   if [[ -e "${original_path}" || -L "${original_path}" ]]; then
     mac_ops_log_error "File already exists at original location: ${original_path}"
+    _mac_ops_trash_keep_refused_locked "${found_key}" "${original_path}"
     REPLY="exists"
     return 1
   fi
@@ -2389,6 +2477,7 @@ _mac_ops_trash_restore_key_locked() {
   if [[ -e "${trash_path}" || -L "${trash_path}" ]]; then
     if [[ -e "${original_path}" || -L "${original_path}" ]]; then
       mac_ops_log_error "Restore refused, destination appeared: ${original_path}"
+      _mac_ops_trash_keep_refused_locked "${found_key}" "${original_path}"
       REPLY="exists"
     else
       mac_ops_log_error "Restore failed: ${trash_path} -> ${original_path}"
@@ -2417,6 +2506,7 @@ _mac_ops_trash_restore_key_locked() {
     else
       mac_ops_log_error "Restore refused, a directory appeared at the destination: ${original_path}; the item is now at ${original_path}/${item_name}"
     fi
+    _mac_ops_trash_keep_refused_locked "${found_key}" "${original_path}"
     REPLY="exists"
     return 1
   fi
@@ -2436,7 +2526,7 @@ _mac_ops_trash_restore_key_locked() {
 mac_ops_trash_list() {
   mac_ops_index_read
 
-  local count=0
+  local count=0 refused=0
 
   # Print header
   printf "%-50s %12s %-20s %-20s %s\n" \
@@ -2452,6 +2542,10 @@ mac_ops_trash_list() {
     moved="${_MAC_OPS_IDX_TIME[${key}]}"
     expires="${_MAC_OPS_IDX_EXPIRE[${key}]}"
     reason="${_MAC_OPS_IDX_REASON[${key}]}"
+    if [[ -n "${_MAC_OPS_IDX_REFUSED[${key}]}" ]]; then
+      reason+=" [restore refused, kept until ${expires}]"
+      refused=$((refused + 1))
+    fi
 
     # Convert size to human readable format
     human_size=$(_mac_ops_human_size "${size}")
@@ -2467,6 +2561,9 @@ mac_ops_trash_list() {
   else
     print ""
     mac_ops_log_info "Total ${count} items"
+    if [[ ${refused} -gt 0 ]]; then
+      mac_ops_log_info "${refused} of them: restore refused (the original location exists again), kept until the time shown"
+    fi
   fi
 
   return 0
@@ -2487,8 +2584,15 @@ mac_ops_trash_status() {
   local size=0
   local expires=""
   local exp_epoch=""
+  local refused_count=0 refused_until=""
 
   for key in "${_MAC_OPS_IDX_KEYS[@]}"; do
+    if [[ -n "${_MAC_OPS_IDX_REFUSED[${key}]}" ]]; then
+      refused_count=$((refused_count + 1))
+      if [[ -z "${refused_until}" || "${_MAC_OPS_IDX_EXPIRE[${key}]}" < "${refused_until}" ]]; then
+        refused_until="${_MAC_OPS_IDX_EXPIRE[${key}]}"
+      fi
+    fi
     size="${_MAC_OPS_IDX_SIZE[${key}]:-0}"
     total_bytes=$((total_bytes + size))
     item_count=$((item_count + 1))
@@ -2527,6 +2631,10 @@ mac_ops_trash_status() {
     print "Next expire: ${earliest_expires}"
   else
     print "Next expire: None"
+  fi
+  if [[ ${refused_count} -gt 0 ]]; then
+    print "Restore refused: ${refused_count} items (restore refused, kept until ${refused_until} at the earliest;"
+    print "             their original location exists again - compare by hand, see 'mac-ops list-trash')"
   fi
 
   return 0
