@@ -186,6 +186,31 @@ assert_not_contains "${out}" "after-run.txt" "the later move is not part of the 
 assert_eq "$(in_trash after-run.txt)" "kept" "the later move stays in the trash"
 assert_contains "${out}" "1 restored, 0 refused, 0 failed, 0 no longer in the trash" "summary matches the manifest"
 
+# =============================================================================
+# 5. Unwritable open-files cache
+# =============================================================================
+print "[TEST] an unwritable open-files cache is named as the cause"
+reset_trash
+_mac_ops_lsof_names() { print -r -- "p1"; print -r -- "n/dev/null"; }
+mkdir -p "${MAC_OPS_HOME}/.tmp"
+rm -f -- "${MAC_OPS_HOME}/.tmp/open-files.list"
+chmod 555 "${MAC_OPS_HOME}/.tmp"
+print -r -- "x" > "${HOME}/w/c5.txt"
+rc=0; out=$(MAC_OPS_TRASH_SKIP_OPEN_DIRS=true mac_ops_trash_move "${HOME}/w/c5.txt" test mod-t 2>&1) || rc=$?
+chmod 755 "${MAC_OPS_HOME}/.tmp"
+assert_eq "${rc}" "1" "move still refused (fail closed)"
+assert_eq "$(cat "${HOME}/w/c5.txt")" "x" "source untouched"
+assert_contains "${out}" "cannot write the open-files list in ${MAC_OPS_HOME}/.tmp" "message names the unwritable cache directory"
+assert_not_contains "${out}" "lsof missing or failed" "lsof is not blamed"
+
+print "[TEST] a failing lsof is still reported as such"
+_mac_ops_lsof_names() { return 1; }
+rc=0; out=$(MAC_OPS_TRASH_SKIP_OPEN_DIRS=true mac_ops_trash_move "${HOME}/w/c5.txt" test mod-t 2>&1) || rc=$?
+assert_eq "${rc}" "1" "move refused when lsof fails"
+assert_contains "${out}" "(lsof missing or failed)" "lsof failure wording unchanged"
+unfunction _mac_ops_lsof_names
+source "${MAC_OPS_ROOT}/lib/core/trash.zsh"
+
 # --- Teardown ---
 chmod -R u+rwx "${TEST_TMPDIR}" 2>/dev/null
 rm -rf -- "${TEST_TMPDIR}"

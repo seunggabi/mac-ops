@@ -79,6 +79,8 @@ typeset -gA _MAC_OPS_RECONCILED_KEYS
 # In-memory open-file list (dry-run only: nothing is written to disk)
 typeset -g _MAC_OPS_OPEN_FILES_MEM=""
 typeset -g _MAC_OPS_OPEN_FILES_MEM_TIME=0
+# Why the last _mac_ops_open_files_list call produced no list (for messages)
+typeset -g _MAC_OPS_OPEN_FILES_ERR=""
 
 # Settings/app-data areas under ${HOME}: every move from one of them is
 # logged at WARN with module and reason and counted separately
@@ -1104,8 +1106,9 @@ _mac_ops_lsof_names() {
 #   Normal mode: cached in MAC_OPS_HOME/.tmp/open-files.list, REPLY = its path
 #   Dry-run:     the cache file is only read if fresh; otherwise the list is
 #                kept in memory (_MAC_OPS_OPEN_FILES_MEM) and REPLY is empty
-# Returns 1 when no list can be produced (lsof missing, failing or silent):
-# the caller must then treat every path as possibly open.
+# Returns 1 when no list can be produced (lsof missing, failing or silent,
+# or the cache file cannot be written): the caller must then treat every path
+# as possibly open. _MAC_OPS_OPEN_FILES_ERR then says why.
 # -----------------------------------------------------------------------------
 _mac_ops_open_files_list() {
   setopt LOCAL_OPTIONS NO_PIPE_FAIL
@@ -1115,6 +1118,7 @@ _mac_ops_open_files_list() {
   local now mtime
   local -a rcs
   REPLY=""
+  _MAC_OPS_OPEN_FILES_ERR="lsof missing or failed"
 
   now=$(date +%s)
   if [[ -s "${list_file}" ]]; then
@@ -1138,12 +1142,14 @@ _mac_ops_open_files_list() {
   fi
 
   if ! mkdir -p "${list_dir}" 2>/dev/null; then
+    _MAC_OPS_OPEN_FILES_ERR="cannot write the open-files list in ${list_dir}"
     return 1
   fi
 
   local tmp_list=""
   tmp_list=$(mktemp "${list_file}.XXXXXX" 2>/dev/null) || tmp_list=""
   if [[ -z "${tmp_list}" ]]; then
+    _MAC_OPS_OPEN_FILES_ERR="cannot write the open-files list in ${list_dir}"
     return 1
   fi
 
@@ -1151,7 +1157,12 @@ _mac_ops_open_files_list() {
   _mac_ops_lsof_names | grep '^n/' > "${tmp_list}" 2>/dev/null
   rcs=("${pipestatus[@]}")
 
-  if [[ "${rcs[1]}" != "0" || ! -s "${tmp_list}" ]] || ! mv -f "${tmp_list}" "${list_file}" 2>/dev/null; then
+  if [[ "${rcs[1]}" == "0" && -s "${tmp_list}" ]] && ! mv -f "${tmp_list}" "${list_file}" 2>/dev/null; then
+    rm -f "${tmp_list}" 2>/dev/null || true
+    _MAC_OPS_OPEN_FILES_ERR="cannot write the open-files list ${list_file}"
+    return 1
+  fi
+  if [[ "${rcs[1]}" != "0" || ! -s "${tmp_list}" ]]; then
     rm -f "${tmp_list}" 2>/dev/null || true
     return 1
   fi
@@ -1165,7 +1176,8 @@ _mac_ops_open_files_list() {
 #   open     - the file (or, for a directory, the directory or anything
 #              inside it) is open
 #   closed   - nothing is open
-#   unknown  - the open-file list could not be produced
+#   unknown  - the open-file list could not be produced (why: in
+#              _MAC_OPS_OPEN_FILES_ERR)
 # Usage: _mac_ops_path_open_state <path>
 # -----------------------------------------------------------------------------
 _mac_ops_path_open_state() {
@@ -1328,7 +1340,7 @@ mac_ops_trash_move() {
           mac_ops_log_info "Skipped, no longer exists (moved or removed since it was selected): ${abs_source} (module: ${module_name})"
           return 1
         fi
-        mac_ops_log_error "Not moved, cannot tell whether a running process has it open (lsof missing or failed): ${abs_source}"
+        mac_ops_log_error "Not moved, cannot tell whether a running process has it open (${_MAC_OPS_OPEN_FILES_ERR:-lsof missing or failed}): ${abs_source}"
         return 1
         ;;
     esac
