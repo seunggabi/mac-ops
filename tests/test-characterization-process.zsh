@@ -113,7 +113,7 @@ unset _z
 case_zombie()            { MAC_OPS_ZOMBIE_ACTION=sigchld; mac_ops_zombie_killer }
 case_zombie_report()     { MAC_OPS_ZOMBIE_ACTION=report;  mac_ops_zombie_killer }
 case_zombie_no_security(){ unfunction _mac_ops_fc_is_security_path; case_zombie }
-case_zombie_no_protect() { unfunction mac_ops_is_process_protected; case_zombie }
+case_zombie_no_protect() { unfunction mac_ops_process_is_protected; case_zombie }
 case_zombie_no_ignore()  { unfunction mac_ops_ignore_check_process; case_zombie }
 
 print "[TEST] zombie_signals_and_counters"
@@ -186,7 +186,7 @@ CHAR_LAUNCHCTL="PID	Status	Label
 case_orphan()             { MAC_OPS_ORPHAN_ACTION=term;   mac_ops_orphan_killer }
 case_orphan_report()      { MAC_OPS_ORPHAN_ACTION=report; mac_ops_orphan_killer }
 case_orphan_no_security() { unfunction _mac_ops_fc_is_security_path; case_orphan }
-case_orphan_no_protect()  { unfunction mac_ops_is_process_protected; case_orphan }
+case_orphan_no_protect()  { unfunction mac_ops_process_is_protected; case_orphan }
 case_orphan_no_ignore()   { unfunction mac_ops_ignore_check_process; case_orphan }
 
 print "[TEST] orphan_killer_signals_and_counters"

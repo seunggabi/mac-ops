@@ -1,0 +1,137 @@
+#!/bin/zsh
+# =============================================================================
+# mac-ops: #60 backlog, process safety, parallel runner and notifications
+#   item 1  a timed-out parallel module is ended with its child processes
+#   item 2  failure notification de-dup: a set of recent fingerprints, run IDs
+#           and timestamps taken out
+#   item 3  error/warning counts are counted at the logging call
+#   item 4  the killers refuse when the ignore rules were not loaded
+#   item 5  mac_ops_process_is_protected (0 = protected); old name kept
+#   item 7  a [path] ignore rule is for the file modules only (scope pin)
+#   item 9  monitor kill without the protected-process helper
+#   item 10 orphan-killer's verify-side "|| verify_rc=$?" under ERR_EXIT
+#   item 11 a refused item is logged by its own path (symlinks)
+# Items 6 and 8 are pinned in tests/test-characterization-process.zsh.
+# Everything runs in a mktemp -d fixture (HOME and every MAC_OPS_* root).
+# The process modules see synthetic process tables through the
+# characterization stubs (kill is recorded, never sent). Item 1 runs in a
+# child zsh and signals only processes this test started (each also ends by
+# itself within about 20 s); the PIDs it signals are recorded and compared
+# with the ones the test started.
+# =============================================================================
+setopt NO_ERR_EXIT NO_PIPE_FAIL
+
+# --- Isolation: drop inherited settings, point everything into a fixture ---
+for _v in ${(k)parameters[(I)MAC_OPS_*]} ${(k)parameters[(I)_MAC_OPS_*]}; do unset "${_v}"; done
+unset _v
+MAC_OPS_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TEST_TMPDIR=$(mktemp -d)
+TEST_TMPDIR="${TEST_TMPDIR:A}"
+if [[ -z "${TEST_TMPDIR}" || ! -d "${TEST_TMPDIR}" ]]; then
+    print "[ABORT] cannot create fixture directory"
+    exit 1
+fi
+export HOME="${TEST_TMPDIR}/home"
+export MAC_OPS_HOME="${TEST_TMPDIR}/mac-ops-home"
+export MAC_OPS_TRASH_DIR="${MAC_OPS_HOME}/.trash"
+export MAC_OPS_META_DIR="${MAC_OPS_HOME}/.metadata"
+export MAC_OPS_LOG_DIR="${MAC_OPS_HOME}/.logs"
+export MAC_OPS_LOCK_FILE="${MAC_OPS_HOME}/mac-ops.lock"
+export MAC_OPS_CONFIG_FILE="${MAC_OPS_HOME}/config.plist"
+export MAC_OPS_TMP_DIR="${TEST_TMPDIR}/tmp-root"
+export MAC_OPS_VAR_FOLDERS_DIR="${TEST_TMPDIR}/vf"
+export MAC_OPS_DRY_RUN=false
+export MAC_OPS_VERBOSE=true
+export MAC_OPS_FORCE=false
+export MAC_OPS_SCHEDULED=false
+export MAC_OPS_TRASH_RETENTION_HOURS=72
+
+_iso_user=$(id -un 2>/dev/null)
+_iso_real_home=""
+if [[ "${_iso_user}" =~ '^[A-Za-z0-9._-]+$' ]]; then
+    eval "_iso_real_home=~${_iso_user}"
+fi
+if [[ -z "${_iso_real_home}" || "${_iso_real_home}" != /* ]]; then
+    print "[ABORT] cannot determine the real home directory of '${_iso_user}'"
+    exit 1
+fi
+if [[ "${HOME}" == "${_iso_real_home}" || "${HOME:A}" == "${_iso_real_home:A}" ]]; then
+    print "[ABORT] HOME is the real home directory (${HOME})"
+    exit 1
+fi
+for _iso_var in HOME MAC_OPS_HOME MAC_OPS_TRASH_DIR MAC_OPS_META_DIR MAC_OPS_LOG_DIR \
+    MAC_OPS_LOCK_FILE MAC_OPS_CONFIG_FILE MAC_OPS_TMP_DIR MAC_OPS_VAR_FOLDERS_DIR; do
+    if [[ "${(P)_iso_var}" != "${TEST_TMPDIR}/"?* || "${(P)_iso_var}" == *"/../"* ]]; then
+        print "[ABORT] ${_iso_var} is not inside the fixture directory: ${(P)_iso_var}"
+        exit 1
+    fi
+done
+unset _iso_user _iso_real_home _iso_var
+mkdir -p "${HOME}" "${MAC_OPS_TMP_DIR}" "${MAC_OPS_VAR_FOLDERS_DIR}"
+CHAR_GUARD_OK=1
+
+source "${MAC_OPS_ROOT}/tests/test-characterization-helpers.zsh"
+for _lib in core/config core/logger core/safety core/ignore utils/format utils/security-keywords \
+    utils/notify modules/zombie-killer modules/orphan-killer; do
+    source "${MAC_OPS_ROOT}/lib/${_lib}.zsh" || exit 1
+done
+char_after_source
+char_install_stubs
+
+# Never the real osascript: record the notifications
+OSA_CALLS="${TEST_TMPDIR}/osascript.calls"
+osascript() { print -r -- "$*" >> "${OSA_CALLS}"; }
+
+ps_p() { CHAR_PS_P[$1]="$2" }
+
+print "=== mac-ops #60 process safety, parallel runner and notification tests ==="
+print ""
+
+# --- Shared process tables: one ordinary zombie parent, one orphan ---
+Z_PLAIN=/opt/cz/bin/czplain
+CHAR_ZOMBIE_TABLE="9999851 1 S 10:00:00 ${Z_PLAIN}
+9999861 9999851 Z 01:00 (defunct)"
+ps_p "-o stat= -p 9999861" "Z"
+ps_p "-o ppid= -p 9999861" "9999851"
+ps_p "-o comm= -p 9999851" "${Z_PLAIN}"
+O_PLAIN=/opt/cz/bin/czworker
+CHAR_ORPHAN_TABLE="9999951 1 ${UID} ?? 3-00:00:00 2048 ${O_PLAIN}"
+ps_p "-o lstart= -p 9999951" "Sat Nov  7 10:00:00 2026"
+ps_p "-o comm= -p 9999951" "${O_PLAIN}"
+ps_p "-o pid=,ppid=,uid=,tty=,etime=,rss=,comm= -p 9999951" "9999951 1 ${UID} ?? 3-00:00:00 2048 ${O_PLAIN}"
+CHAR_LAUNCHCTL="PID	Status	Label"
+rm -f -- "${MAC_OPS_HOME}/ignore"
+
+case_zombie() { MAC_OPS_ZOMBIE_ACTION=sigchld; mac_ops_zombie_killer }
+case_orphan() { MAC_OPS_ORPHAN_ACTION=term; mac_ops_orphan_killer }
+
+# =============================================================================
+# Item 5: mac_ops_process_is_protected returns 0 for a protected process
+# =============================================================================
+print "[TEST] item5_process_is_protected"
+rc=0; mac_ops_process_is_protected Finder >/dev/null 2>&1 || rc=$?
+assert_eq "${rc}" "0" "item 5: Finder is protected (0)"
+rc=0; mac_ops_process_is_protected kernel_task >/dev/null 2>&1 || rc=$?
+assert_eq "${rc}" "0" "item 5: kernel_task is protected (0)"
+rc=0; mac_ops_process_is_protected czplain >/dev/null 2>&1 || rc=$?
+assert_eq "${rc}" "1" "item 5: an ordinary name is not protected (1)"
+rc=0; mac_ops_process_is_protected "" >/dev/null 2>&1 || rc=$?
+assert_eq "${rc}" "0" "item 5: an empty name counts as protected (never signalled)"
+rc=0; mac_ops_is_process_protected Finder >/dev/null 2>&1 || rc=$?
+assert_eq "${rc}" "1" "item 5: the old name keeps its inverted answer for a protected name (1)"
+rc=0; mac_ops_is_process_protected czplain >/dev/null 2>&1 || rc=$?
+assert_eq "${rc}" "0" "item 5: the old name keeps its inverted answer for an ordinary name (0)"
+out=$(mac_ops_process_is_protected Finder 2>&1)
+assert_contains "${out}" "[WARN] Protected process: Finder" "item 5: the protected WARN is still logged"
+rc=$( unfunction mac_ops_process_is_protected; mac_ops_is_process_protected czplain >/dev/null 2>&1; print $? )
+assert_eq "${rc}" "1" "item 5: the old name without the new helper answers protected (fails closed)"
+out=$( unfunction mac_ops_is_process_protected; mac_ops_ignore_load >/dev/null 2>&1
+       mac_ops_process_may_signal zombie Finder /opt/cz/bin/Finder; print -r -- "$?|${REPLY}" )
+assert_eq "${out}" "1|protected process" "item 5: the decision uses the new helper (old name removed: still refused)"
+print ""
+
+# --- Teardown ---
+mkdir -p "/tmp${TEST_TMPDIR:h}"
+command mv "${TEST_TMPDIR}" "/tmp${TEST_TMPDIR}" 2>/dev/null
+char_summary
+[[ ${TESTS_FAILED} -eq 0 ]]

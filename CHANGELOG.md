@@ -135,6 +135,10 @@ agent install and uninstall.
   notice (#75)
 
 ### Fixed
+- `mac_ops_process_is_protected` (0 = protected) replaces the inverted
+  `mac_ops_is_process_protected` in the process modules and `monitor
+  kill`; the old name is kept for compatibility. `monitor kill` now refuses
+  every PID when the protected-process helper is not loaded (#60)
 - cache, browser: every item now passes the protected-path check
   (whitelist) before it is moved; cache bundle directories and browser
   cache items were not checked one by one. An item matched by an ignore

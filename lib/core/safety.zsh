@@ -210,25 +210,42 @@ mac_ops_is_path_safe() {
 }
 
 # -----------------------------------------------------------------------------
-# Check protected process
-# Return 1 if protected process, 0 otherwise
-# Usage: mac_ops_is_process_protected <process_name>
+# Is this a protected process (MAC_OPS_PROTECTED_PROCESSES)?
+# Return 0 = PROTECTED (never signal it), 1 = not protected.
+# An empty name counts as protected (logged as an error).
+# Usage: mac_ops_process_is_protected <process_name>
 # -----------------------------------------------------------------------------
-mac_ops_is_process_protected() {
-  local process_name="${1}"
+mac_ops_process_is_protected() {
+  local process_name="${1}" protected=""
 
   if [[ -z "${process_name}" ]]; then
     mac_ops_log_error "Process name not specified"
-    return 1
+    return 0
   fi
 
   for protected in "${MAC_OPS_PROTECTED_PROCESSES[@]}"; do
     if [[ "${process_name}" == "${protected}" ]]; then
       mac_ops_log_warn "Protected process: ${process_name}"
-      return 1
+      return 0
     fi
   done
 
+  return 1
+}
+
+# -----------------------------------------------------------------------------
+# Deprecated, kept for compatibility: the INVERTED form of
+# mac_ops_process_is_protected. Return 1 if protected (or no name), 0 otherwise.
+# New callers use mac_ops_process_is_protected (0 = protected).
+# Usage: mac_ops_is_process_protected <process_name>
+# -----------------------------------------------------------------------------
+mac_ops_is_process_protected() {
+  if (( ! ${+functions[mac_ops_process_is_protected]} )); then
+    return 1
+  fi
+  if mac_ops_process_is_protected "${1}"; then
+    return 1
+  fi
   return 0
 }
 
@@ -301,9 +318,8 @@ mac_ops_process_may_signal() {
         ;;
       protected)
         what="protected process" matched="protected process"
-        if (( ${+functions[mac_ops_is_process_protected]} )); then
-          # mac_ops_is_process_protected returns 1 for a PROTECTED process
-          mac_ops_is_process_protected "${name}" >/dev/null 2>&1 || reason="${matched}"
+        if (( ${+functions[mac_ops_process_is_protected]} )); then
+          mac_ops_process_is_protected "${name}" >/dev/null 2>&1 && reason="${matched}"
         else
           unloaded=1
         fi

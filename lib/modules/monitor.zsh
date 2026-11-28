@@ -348,8 +348,8 @@ mac_ops_monitor_top() {
 # =============================================================================
 # Private: may monitor kill signal this PID? Fail-closed.
 # Returns 0 when the PID may get SIGTERM. Returns 1 (REPLY = the reason) for
-# an unreadable process, a protected name (mac_ops_is_process_protected
-# returns 1 for those), security software by executable path or name (or
+# an unreadable process, a protected name (mac_ops_process_is_protected, or
+# when that helper is not loaded), security software by executable path or name (or
 # when the security keyword helper is not loaded), the calling shell or any
 # of its ancestors (or when that chain cannot be read up to PID 1).
 # REPLY_NAME is the short process name ("" when unreadable).
@@ -365,8 +365,11 @@ _mac_ops_monitor_kill_allowed() {
     REPLY="process not found or unreadable"
     return 1
   fi
-  # mac_ops_is_process_protected returns 1 for a protected process
-  if ! mac_ops_is_process_protected "${pname}" >/dev/null 2>&1; then
+  if (( ! ${+functions[mac_ops_process_is_protected]} )); then
+    REPLY="protected process check unavailable"
+    return 1
+  fi
+  if mac_ops_process_is_protected "${pname}" >/dev/null 2>&1; then
     REPLY="protected process"
     return 1
   fi
