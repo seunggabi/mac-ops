@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2026-11-29
+
+Internal restructuring and documentation. No change to what a run selects,
+moves or deletes.
+
+### Changed
+- launchd handling for both agents lives behind one module
+  (`lib/core/schedule.zsh`): install, remove, state. Output of `install`,
+  `uninstall`, `monitor setup` / `unsetup` and `status` is unchanged (#61)
+- The trash store is the only code that knows the index format, locking and
+  run tagging; `restore --run` moved into it. Output and on-disk formats are
+  unchanged (#61)
+
+### Added
+- Characterization tests that pin what each module selects, why it refuses,
+  and what it counts, including the age thresholds (#61)
+- README: what the default run moves and only reports, a command reference
+  that says what each command changes, usage examples, and how to remove
+  mac-ops (#62, #66)
+- CHANGELOG entries for 1.1.0 to 1.4.2 (#62)
+
+### Fixed
+- Libraries are located through the script path, so an install path with
+  non-ASCII characters works in the locale launchd gives scheduled runs (#61)
+
 ## [1.5.0] - 2026-11-28
 
 Safety release: everything that deletes, moves or signals now defaults to the
