@@ -8,14 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- cache, browser, dev: every item now passes the protected-path check
-  (whitelist), the size guard and the user ignore rules before it is moved,
-  in the order log and tmp use; an ignored item is no longer announced as
-  being cleaned (#71)
+- cache, browser: every item now passes the protected-path check
+  (whitelist) before it is moved; cache bundle directories and browser
+  cache items were not checked one by one. An item matched by an ignore
+  rule is no longer announced as being cleaned (#71)
+- dev: every item (DerivedData, CoreSimulator, CocoaPods, npm, yarn, pnpm,
+  pip, Gradle) now passes the protected-path check and the size guard
+  before the ignore rules, in the order log and tmp use. A dev cache item
+  larger than `MaxSingleFileBytes` (default 2147483648 bytes, 2 GiB) is now
+  skipped with a WARN on every run; raise `MaxSingleFileBytes` or run with
+  `--force` to move it (#71)
 - dev: CoreSimulator caches get the same 30-day age limit and ignore rules
-  as DerivedData and count only what was moved; `--dry-run` for npm, yarn,
-  pnpm, pip and Gradle lists the items a real run would move and their
-  size, instead of the whole cache directory (#71)
+  as DerivedData and count only what was moved (#71)
+- dev: `--dry-run` for npm, yarn, pnpm, pip and Gradle lists the items a
+  real run would move and their size, instead of the whole cache
+  directory; when nothing would move it prints no "Will clean" line (#71)
 
 ## [1.5.1] - 2026-11-29
 
