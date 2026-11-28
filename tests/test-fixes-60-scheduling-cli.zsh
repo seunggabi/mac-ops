@@ -331,6 +331,58 @@ test_program_is_directory() {
 }
 test_program_is_directory
 
+# =============================================================================
+# Item 5: the launchd stdout/stderr logs are rotated by the existing runs
+# (cleanup: a scheduled run, monitor: monitor collect): above the size cap
+# the file becomes <file>.1 (replacing the previous one) and launchd
+# creates a new file at the next spawn. Only those four fixed names under
+# $MAC_OPS_HOME/.logs are touched; symlinks are left alone.
+# =============================================================================
+test_rotate_launchd_logs() {
+    print "[TEST] test_rotate_launchd_logs"
+    local fx="${TEST_TMPDIR}/rotfx" out logs="${TEST_TMPDIR}/rotfx/ops/.logs"
+    mkdir -p "${logs}"
+    head -c 2000 /dev/zero > "${logs}/launchd-stdout.log"
+    print -r -- "old-previous" > "${logs}/launchd-stdout.log.1"
+    print -r -- "small" > "${logs}/launchd-stderr.log"
+    head -c 2000 /dev/zero > "${logs}/monitor-stdout.log"
+    head -c 2000 /dev/zero > "${fx}/target"
+    ln -s "${fx}/target" "${logs}/monitor-stderr.log"
+    head -c 2000 /dev/zero > "${logs}/other.log"
+    out=$(MAC_OPS_HOME="${fx}/ops" MAC_OPS_LOG_MAX_SIZE=1000 zsh -f -c '
+        setopt ERR_EXIT PIPE_FAIL
+        source "$1/lib/core/schedule.zsh"
+        mac_ops_schedule_rotate_logs cleanup
+        print CLEANUP-DONE
+    ' _ "${MAC_OPS_ROOT}" 2>&1)
+    assert_output_contains "${out}" "CLEANUP-DONE" "cleanup: rotation returns 0 under ERR_EXIT"
+    assert_eq "$([[ -e "${logs}/launchd-stdout.log" ]] && print present)" "" "cleanup: oversized stdout log moved away"
+    assert_eq "$(stat -f %z "${logs}/launchd-stdout.log.1")" "2000" "cleanup: it is now launchd-stdout.log.1 (previous .1 replaced)"
+    assert_eq "$(cat "${logs}/launchd-stderr.log")" "small" "cleanup: small stderr log untouched"
+    assert_eq "$(stat -f %z "${logs}/monitor-stdout.log")" "2000" "cleanup: monitor logs not touched by the cleanup rotation"
+    assert_eq "$(stat -f %z "${logs}/other.log")" "2000" "cleanup: other files untouched"
+    out=$(MAC_OPS_HOME="${fx}/ops" MAC_OPS_LOG_MAX_SIZE=1000 zsh -f -c '
+        setopt ERR_EXIT PIPE_FAIL
+        source "$1/lib/core/schedule.zsh"
+        mac_ops_schedule_rotate_logs monitor
+        print MONITOR-DONE
+    ' _ "${MAC_OPS_ROOT}" 2>&1)
+    assert_output_contains "${out}" "MONITOR-DONE" "monitor: rotation returns 0 under ERR_EXIT"
+    assert_eq "$(stat -f %z "${logs}/monitor-stdout.log.1")" "2000" "monitor: oversized stdout log rotated"
+    assert_eq "$([[ -L "${logs}/monitor-stderr.log" && ! -e "${logs}/monitor-stderr.log.1" ]] && print kept)" "kept" "monitor: symlinked log left alone"
+    # Missing directory: nothing to do, still 0
+    out=$(MAC_OPS_HOME="${fx}/none" zsh -f -c 'setopt ERR_EXIT; source "$1/lib/core/schedule.zsh"; mac_ops_schedule_rotate_logs cleanup; print NONE-DONE' _ "${MAC_OPS_ROOT}" 2>&1)
+    assert_output_contains "${out}" "NONE-DONE" "no log directory: returns 0"
+    # Call sites: a scheduled run and monitor collect
+    out=$(sed -n '/^_mac_ops_cmd_run() {/,/^}/p' "${MAC_OPS_ROOT}/bin/mac-ops")
+    assert_output_contains "${out}" 'if [[ "${MAC_OPS_SCHEDULED}" == "true" ]]; then
+    mac_ops_schedule_rotate_logs cleanup || true' "run: a scheduled run rotates the cleanup agent logs"
+    out=$(sed -n '/^_mac_ops_cmd_monitor() {/,/^}/p' "${MAC_OPS_ROOT}/bin/mac-ops")
+    assert_output_contains "${out}" 'mac_ops_schedule_rotate_logs monitor || true' "monitor collect rotates the monitor agent logs"
+    rm -rf -- "${fx}"
+}
+test_rotate_launchd_logs
+
 # --- Teardown ---
 rm -rf -- "${TEST_TMPDIR}"
 

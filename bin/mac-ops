@@ -137,8 +137,11 @@ _mac_ops_cmd_run() {
     return 1
   fi
 
-  # 4. Log rotation
+  # 4. Log rotation (a scheduled run also rotates the agent's launchd logs)
   mac_ops_log_rotate
+  if [[ "${MAC_OPS_SCHEDULED}" == "true" ]]; then
+    mac_ops_schedule_rotate_logs cleanup || true
+  fi
   mac_ops_log_line_count; MAC_OPS_RUN_LOG_START="${REPLY}"
 
   # 5. Acquire lock (held until mac_ops_run_finish). Colliding with another
@@ -452,6 +455,7 @@ _mac_ops_cmd_monitor() {
       mac_ops_monitor_kill "${1:-${MAC_OPS_MONITOR_KILL_THRESHOLD_MB:-500}}"
       ;;
     collect)
+      mac_ops_schedule_rotate_logs monitor || true
       mac_ops_monitor_collect
       mac_ops_log_info "Monitor snapshot collected"
       ;;

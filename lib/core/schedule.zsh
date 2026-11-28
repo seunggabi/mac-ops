@@ -29,6 +29,9 @@
 #       label is still loaded after launchctl unload; the plist is kept so
 #       the removal can be retried) or "not-removed" (the plist could not be
 #       deleted).
+#   mac_ops_schedule_rotate_logs <cleanup|monitor>
+#       Rename the agent's launchd stdout/stderr log to <file>.1 when it is
+#       larger than MAC_OPS_LOG_MAX_SIZE. Returns 0.
 #   mac_ops_schedule_state <cleanup|monitor> [launch_agents_dir] [field...]
 #       Read-only. Always sets dir and installed (true/false). Each field
 #       named is also looked up, and nothing else is (no other launchctl or
@@ -381,6 +384,35 @@ mac_ops_schedule_remove() {
   fi
 
   MAC_OPS_SCHEDULE[result]="removed"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Rotate the agent's launchd stdout/stderr logs (the StandardOutPath and
+# StandardErrorPath of its plist, under $MAC_OPS_HOME/.logs): a regular file
+# larger than MAC_OPS_LOG_MAX_SIZE (default 5 MB) is renamed to <file>.1,
+# replacing the previous one. launchd creates a new file at the next spawn;
+# a job that is running keeps writing to the renamed file. Nothing else is
+# touched (no symlink, no other name). Always returns 0.
+# Usage: mac_ops_schedule_rotate_logs <cleanup|monitor>
+# -----------------------------------------------------------------------------
+mac_ops_schedule_rotate_logs() {
+  local prefix f size cap="${MAC_OPS_LOG_MAX_SIZE:-5242880}"
+  case "${1:-}" in
+    cleanup) prefix="launchd" ;;
+    monitor) prefix="monitor" ;;
+    *) return 0 ;;
+  esac
+  local dir="${MAC_OPS_HOME:-${HOME}/.mac-ops}/.logs"
+  for f in "${dir}/${prefix}-stdout.log" "${dir}/${prefix}-stderr.log"; do
+    [[ -f "${f}" && ! -L "${f}" ]] || continue
+    [[ -L "${f}.1" || -d "${f}.1" ]] && continue
+    size=$(stat -f %z "${f}" 2>/dev/null) || continue
+    [[ "${size}" =~ ^[0-9]+$ ]] || continue
+    if (( size > cap )); then
+      mv -f -- "${f}" "${f}.1" 2>/dev/null || true
+    fi
+  done
   return 0
 }
 

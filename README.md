@@ -442,7 +442,7 @@ mac-ops uninstall
 
 With a Homebrew install the agent is registered with the version-independent `$(brew --prefix)/opt/mac-ops/libexec/bin/mac-ops` path, so it keeps working after `brew upgrade mac-ops`. `mac-ops status` reports an installed plist whose program path does not exist, is a directory or is not executable (BROKEN, with which of the three in the message) or is a versioned `Cellar/mac-ops/<version>` path that the next upgrade deletes (STALE), together with the exact command that fixes it: `mac-ops monitor unsetup && mac-ops monitor setup` for the monitor agent, `mac-ops uninstall && mac-ops install` for the cleanup agent.
 
-The agents' launchd logs go to `$MAC_OPS_HOME/.logs` (default `~/.mac-ops/.logs`). When `MAC_OPS_HOME` is set to another absolute path at install time, it is also written into the plist's `EnvironmentVariables`, so the scheduled runs use that home too.
+The agents' launchd logs go to `$MAC_OPS_HOME/.logs` (default `~/.mac-ops/.logs`): `launchd-stdout.log` / `launchd-stderr.log` (cleanup) and `monitor-stdout.log` / `monitor-stderr.log` (monitor). A scheduled run and `monitor collect` rename their agent's log to `<name>.1` once it is larger than 5 MB (one previous file is kept); launchd starts a new file at the next run. When `MAC_OPS_HOME` is set to another absolute path at install time, it is also written into the plist's `EnvironmentVariables`, so the scheduled runs use that home too.
 
 ### Removing mac-ops
 

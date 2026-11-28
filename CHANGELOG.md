@@ -120,6 +120,11 @@ agent install and uninstall.
 - `status`: an agent whose program path is a directory is reported BROKEN
   ("plist points at a directory, not an executable file") instead of OK; a
   directory passes the execute test (#60)
+- launchd logs (`launchd-stdout.log`, `launchd-stderr.log`,
+  `monitor-stdout.log`, `monitor-stderr.log`) were never rotated. A
+  scheduled run (cleanup agent) and `monitor collect` (monitor agent) now
+  rename their agent's log to `<name>.1` when it is larger than 5 MB,
+  keeping one previous file; no new agent (#60)
 
 ## [1.5.1] - 2026-11-29
 
