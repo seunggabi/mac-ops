@@ -1602,6 +1602,7 @@ mac_ops_trash_move() {
     # Partly removed: the trashed copy is the only full version, it stays
     _mac_ops_trash_note_run_move "${abs_source}" "${trash_path}" "${reason}" "${module_name}" "${size_bytes}" "${data_move}"
     mac_ops_log_warn "Partly moved: the source could not be removed completely (parent directory or a subdirectory not writable?); the full copy is in the trash and stays restorable: ${abs_source} -> ${trash_path}"
+    [[ "${data_move}" == true ]] && _mac_ops_note_data_move "${abs_source}" "${reason}" "${module_name}"
     return 1
   fi
   _mac_ops_trash_note_run_move "${abs_source}" "${trash_path}" "${reason}" "${module_name}" "${size_bytes}" "${data_move}"
@@ -1634,7 +1635,7 @@ _mac_ops_trash_take_back_copy() {
   fi
   if [[ -e "${tp}" || -L "${tp}" ]]; then
     _mac_ops_index_unlock
-    mac_ops_log_error "Not moved, the source cannot be removed (parent directory not writable?): ${src}; the trashed copy could not be removed completely and stays indexed until it expires: ${tp}"
+    mac_ops_log_warn "Not moved, the source cannot be removed (parent directory not writable?): ${src}; the trashed copy could not be removed completely and stays indexed until it expires: ${tp}"
     return 0
   fi
   if [[ -n "${key}" ]]; then
@@ -1643,7 +1644,8 @@ _mac_ops_trash_take_back_copy() {
     mac_ops_index_write || true
   fi
   _mac_ops_index_unlock
-  mac_ops_log_error "Not moved, the source cannot be removed (parent directory not writable?); source kept, trashed copy removed: ${src}"
+  # WARN, as main logged this case: an ERROR would notify after every run
+  mac_ops_log_warn "Not moved, the source cannot be removed (parent directory not writable?); source kept, trashed copy removed: ${src}"
   return 0
 }
 

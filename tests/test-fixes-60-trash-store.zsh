@@ -372,7 +372,8 @@ mac_ops_trash_run_end
 chmod 755 "${HOME}/w/ro1"
 assert_eq "${rc}" "1" "not counted as moved"
 assert_not_contains "${out}" "Moved to trash" "no 'Moved to trash' line"
-assert_contains "${out}" "Not moved, the source cannot be removed" "says it was not moved"
+assert_contains "${out}" "[WARN] Not moved, the source cannot be removed" "says it was not moved (WARN, as main logged it: no ERROR notification)"
+assert_not_contains "${out}" "[ERROR]" "no ERROR line"
 assert_eq "$(cat "${HOME}/w/ro1/f.txt")" "keep me" "source intact"
 assert_eq "$([[ -e "${MAC_OPS_TRASH_DIR}${HOME}/w/ro1/f.txt" ]] && print copy || print none)" "none" "no copy left in the trash"
 assert_eq "$(records_for "${HOME}/w/ro1/f.txt")" "0" "no index record"
@@ -409,6 +410,19 @@ assert_contains "${out}" "the full copy is in the trash" "says the copy is the f
 assert_eq "$(cat "${MAC_OPS_TRASH_DIR}${HOME}/w/ro3/d/a.txt")/$(cat "${MAC_OPS_TRASH_DIR}${HOME}/w/ro3/d/b.txt")" "one/two" "full copy kept in the trash"
 assert_eq "$(records_for "${HOME}/w/ro3/d")" "1" "copy indexed (restorable)"
 assert_eq "${moves}" "1" "listed in the run's move list (restore --run finds it)"
+
+print "[TEST] settings/app data partly moved: still reported and counted as data"
+reset_trash
+d6="${HOME}/Library/Application Support/RO6"
+mkdir -p "${d6}/d"
+print -r -- "one" > "${d6}/d/a.txt"
+chmod 555 "${d6}"
+MAC_OPS_DATA_MOVED_COUNT=0
+mac_ops_trash_move "${d6}/d" test mod-t > "${TEST_TMPDIR}/d6.log" 2>&1
+chmod 755 "${d6}"
+assert_contains "$(cat "${TEST_TMPDIR}/d6.log")" "Moved settings/app data to trash: ${d6}/d" "data-area WARN kept"
+assert_eq "${MAC_OPS_DATA_MOVED_COUNT}" "1" "data counter incremented"
+chmod -R u+rwx "${HOME}/Library" 2>/dev/null; rm -rf -- "${HOME}/Library"
 
 print "[TEST] a read-only subdirectory: partly removed, the copy is kept"
 reset_trash
