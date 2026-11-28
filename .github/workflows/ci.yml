@@ -23,6 +23,11 @@ jobs:
           zsh tests/test-core-safety.zsh
           zsh tests/test-e2e.zsh
           zsh tests/test-timeout.zsh
+          zsh tests/test-characterization-candidates.zsh
+          zsh tests/test-characterization-counters.zsh
+          zsh tests/test-characterization-process.zsh
+          zsh tests/test-characterization-dev.zsh
+          zsh tests/test-characterization-dispatch.zsh
 
   lint:
     runs-on: ubuntu-latest
