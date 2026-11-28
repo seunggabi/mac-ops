@@ -287,6 +287,53 @@ test_analyze_var_folders() {
 }
 test_analyze_var_folders
 
+# =============================================================================
+# Fix 2b: the rendered plist's log paths follow MAC_OPS_HOME. With the
+# default MAC_OPS_HOME the bytes are identical to the template rendered with
+# ${HOME}/.mac-ops (what install wrote before). launchctl is a function.
+# Usage: _schedule_install_fx <home> <mac_ops_home or "">
+# =============================================================================
+_schedule_install_fx() {
+    HOME="$1" zsh -f -c '
+        MAC_OPS_ROOT="$1"
+        unset MAC_OPS_HOME MAC_OPS_LOG_DIR
+        [[ -n "$2" ]] && export MAC_OPS_HOME="$2"
+        export MAC_OPS_DRY_RUN=false
+        launchctl() { return 0; }
+        [[ "$(whence -w launchctl)" == "launchctl: function" ]] || { print REAL_LAUNCHCTL; exit 9; }
+        source "${MAC_OPS_ROOT}/lib/core/config.zsh"; source "${MAC_OPS_ROOT}/lib/core/logger.zsh"
+        source "${MAC_OPS_ROOT}/lib/core/schedule.zsh"
+        mac_ops_schedule_install cleanup && mac_ops_schedule_install monitor && print INSTALLED
+    ' _ "${MAC_OPS_ROOT}" "$2" 2>&1
+}
+
+test_schedule_plist_home() {
+    print "[TEST] test_schedule_plist_home"
+    local fx="${TEST_TMPDIR}/schedfx" out agent bin
+    mkdir -p "${fx}/a" "${fx}/b"
+    out=$(_schedule_install_fx "${fx}/a" "")
+    assert_output_contains "${out}" "INSTALLED" "default MAC_OPS_HOME: both agents rendered"
+    assert_output_not_contains "${out}" "REAL_LAUNCHCTL" "launchctl is a test function"
+    bin="${MAC_OPS_ROOT}/bin/mac-ops"
+    for agent in cleanup monitor; do
+        sed -e "s|REPLACEME_MAC_OPS_BIN|${bin}|g" -e "s|REPLACEME_MAC_OPS_HOME|${fx}/a/.mac-ops|g" \
+            "${MAC_OPS_ROOT}/launchd/com.mac-ops.${agent}.plist" > "${fx}/expected-${agent}.plist"
+        assert_eq "$(cmp -s "${fx}/expected-${agent}.plist" "${fx}/a/Library/LaunchAgents/com.mac-ops.${agent}.plist" && print same)" "same" \
+            "default MAC_OPS_HOME: ${agent} plist bytes identical to the \${HOME}/.mac-ops rendering"
+    done
+    out=$(_schedule_install_fx "${fx}/b" "${fx}/custom-ops")
+    local logname
+    for agent in cleanup monitor; do
+        logname=launchd; [[ "${agent}" == monitor ]] && logname=monitor
+        out=$(plutil -extract StandardOutPath raw -o - "${fx}/b/Library/LaunchAgents/com.mac-ops.${agent}.plist" 2>&1)
+        assert_eq "${out}" "${fx}/custom-ops/.logs/${logname}-stdout.log" "custom MAC_OPS_HOME: ${agent} stdout log under MAC_OPS_HOME"
+        out=$(plutil -extract StandardErrorPath raw -o - "${fx}/b/Library/LaunchAgents/com.mac-ops.${agent}.plist" 2>&1)
+        assert_eq "${out}" "${fx}/custom-ops/.logs/${logname}-stderr.log" "custom MAC_OPS_HOME: ${agent} stderr log under MAC_OPS_HOME"
+    done
+    rm -rf -- "${fx}"
+}
+test_schedule_plist_home
+
 # --- Teardown ---
 rm -rf -- "${TEST_TMPDIR}"
 

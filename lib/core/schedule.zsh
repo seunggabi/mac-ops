@@ -147,7 +147,8 @@ mac_ops_schedule_install() {
   local plist_name="${MAC_OPS_SCHEDULE[label]}.plist"
   local plist_src="${MAC_OPS_ROOT}/launchd/${plist_name}"
   local plist_dst="${MAC_OPS_SCHEDULE[plist]}"
-  local home_path="${HOME}/.mac-ops"
+  # Log paths in the plist follow MAC_OPS_HOME (default ~/.mac-ops)
+  local home_path="${MAC_OPS_HOME:-${HOME}/.mac-ops}"
   local bin_path
   bin_path=$(_mac_ops_agent_bin_path)
 

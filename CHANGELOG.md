@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - dev: `--dry-run` for npm, yarn, pnpm, pip and Gradle lists the items a
   real run would move and their size, instead of the whole cache
   directory; when nothing would move it prints no "Will clean" line (#71)
+- `install` / `monitor setup`: the plist's launchd log paths
+  (`StandardOutPath`, `StandardErrorPath`) are under `MAC_OPS_HOME` instead
+  of always `~/.mac-ops`. With the default `MAC_OPS_HOME` the plist is
+  byte-identical to before (#68)
 - `analyze`: "System Temp Folders" (`/private/var/folders`) is measured
   once. Each user-owned directory and its user-owned children up to depth 3
   were all added, so the same blocks counted two or three times (or more)
