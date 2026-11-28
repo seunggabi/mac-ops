@@ -171,13 +171,16 @@ mac_ops_is_path_safe() {
   # Check if path is a symlink and resolve target
   if [[ -L "${target_path}" ]]; then
     local symlink_target
-    symlink_target=$(readlink -f "${target_path}" 2>/dev/null || readlink "${target_path}" 2>/dev/null)
+    # readlink -f prints the resolved path of a dangling link but exits 1:
+    # use its output, and the raw link text only when it printed nothing
+    symlink_target=$(readlink -f "${target_path}" 2>/dev/null) || :
+    [[ -n "${symlink_target}" ]] || symlink_target=$(readlink "${target_path}" 2>/dev/null) || :
     if [[ -n "${symlink_target}" && "${symlink_target}" != "${resolved_path}" ]]; then
       mac_ops_log_warn "Symlink detected: ${target_path} -> ${symlink_target}"
       # Check symlink target against whitelist too
       for protected in "${MAC_OPS_WHITELIST[@]}"; do
         if [[ "${symlink_target}" == "${protected}" || "${symlink_target}" == "${protected}/"* ]]; then
-          mac_ops_log_warn "Symlink target is a protected path: ${symlink_target} (rule: ${protected})"
+          mac_ops_log_warn "Protected path: ${target_path} (symlink to ${symlink_target}, a protected path; rule: ${protected})"
           return 1
         fi
       done
@@ -188,7 +191,12 @@ mac_ops_is_path_safe() {
   for protected in "${MAC_OPS_WHITELIST[@]}"; do
     # If exact match or subpath
     if [[ "${resolved_path}" == "${protected}" || "${resolved_path}" == "${protected}/"* ]]; then
-      mac_ops_log_warn "Protected path: ${resolved_path} (rule: ${protected})"
+      # Name the item as given; add the resolved path when it differs
+      if [[ "${target_path}" == "${resolved_path}" ]]; then
+        mac_ops_log_warn "Protected path: ${target_path} (rule: ${protected})"
+      else
+        mac_ops_log_warn "Protected path: ${target_path} (resolves to ${resolved_path}; rule: ${protected})"
+      fi
       return 1
     fi
   done
@@ -210,25 +218,42 @@ mac_ops_is_path_safe() {
 }
 
 # -----------------------------------------------------------------------------
-# Check protected process
-# Return 1 if protected process, 0 otherwise
-# Usage: mac_ops_is_process_protected <process_name>
+# Is this a protected process (MAC_OPS_PROTECTED_PROCESSES)?
+# Return 0 = PROTECTED (never signal it), 1 = not protected.
+# An empty name counts as protected (logged as an error).
+# Usage: mac_ops_process_is_protected <process_name>
 # -----------------------------------------------------------------------------
-mac_ops_is_process_protected() {
-  local process_name="${1}"
+mac_ops_process_is_protected() {
+  local process_name="${1}" protected=""
 
   if [[ -z "${process_name}" ]]; then
     mac_ops_log_error "Process name not specified"
-    return 1
+    return 0
   fi
 
   for protected in "${MAC_OPS_PROTECTED_PROCESSES[@]}"; do
     if [[ "${process_name}" == "${protected}" ]]; then
       mac_ops_log_warn "Protected process: ${process_name}"
-      return 1
+      return 0
     fi
   done
 
+  return 1
+}
+
+# -----------------------------------------------------------------------------
+# Deprecated, kept for compatibility: the INVERTED form of
+# mac_ops_process_is_protected. Return 1 if protected (or no name), 0 otherwise.
+# New callers use mac_ops_process_is_protected (0 = protected).
+# Usage: mac_ops_is_process_protected <process_name>
+# -----------------------------------------------------------------------------
+mac_ops_is_process_protected() {
+  if (( ! ${+functions[mac_ops_process_is_protected]} )); then
+    return 1
+  fi
+  if mac_ops_process_is_protected "${1}"; then
+    return 1
+  fi
   return 0
 }
 
@@ -244,9 +269,11 @@ mac_ops_is_process_protected() {
 # A profile is a list of <check>:<when the helper is not loaded> tokens.
 # Checks (helper, reason when it matches):
 #   security            _mac_ops_fc_is_security_path <exe>        "security software"
-#   protected           mac_ops_is_process_protected <name>       "protected process"
+#   protected           mac_ops_process_is_protected <name>       "protected process"
 #   ignore-name         mac_ops_ignore_check_process <name>       "user ignore rule"
 #   ignore-name-or-path mac_ops_ignore_check_process <name>|<exe> "user ignore rule"
+# The ignore checks also refuse ("user ignore rules not loaded") unless
+# mac_ops_ignore_loaded says mac_ops_ignore_load ran and succeeded (#60).
 # When the helper is not loaded:
 #   refuse    refuse, reason "<what> check unavailable"
 #   as-match  refuse with the same reason as a match
@@ -258,6 +285,7 @@ mac_ops_is_process_protected() {
 #
 # Profiles:
 #   zombie       complete: every name/path check for a zombie's parent
+#                (ignore rules on the parent's name and full executable path)
 #   orphan-path  PARTIAL STAGE: security only
 #   orphan-name  PARTIAL STAGE: protected and user ignore only
 # orphan-path and orphan-name are two halves of one decision, split so that
@@ -275,7 +303,7 @@ mac_ops_process_may_signal() {
 
   # orphan-path and orphan-name are partial stages: run both (see above)
   case "${profile}" in
-    zombie)      checks=(security:refuse protected:refuse ignore-name:refuse) ;;
+    zombie)      checks=(security:refuse protected:refuse ignore-name-or-path:refuse) ;;
     orphan-path) checks=(security:refuse) ;;
     orphan-name) checks=(protected:refuse ignore-name-or-path:refuse) ;;
     *)
@@ -301,23 +329,25 @@ mac_ops_process_may_signal() {
         ;;
       protected)
         what="protected process" matched="protected process"
-        if (( ${+functions[mac_ops_is_process_protected]} )); then
-          # mac_ops_is_process_protected returns 1 for a PROTECTED process
-          mac_ops_is_process_protected "${name}" >/dev/null 2>&1 || reason="${matched}"
+        if (( ${+functions[mac_ops_process_is_protected]} )); then
+          mac_ops_process_is_protected "${name}" >/dev/null 2>&1 && reason="${matched}"
         else
           unloaded=1
         fi
         ;;
       ignore-name|ignore-name-or-path)
         what="user ignore" matched="user ignore rule"
-        if (( ${+functions[mac_ops_ignore_check_process]} )); then
+        if (( ! ${+functions[mac_ops_ignore_check_process]} )); then
+          unloaded=1
+        elif ! { (( ${+functions[mac_ops_ignore_loaded]} )) && mac_ops_ignore_loaded; }; then
+          # mac_ops_ignore_load skipped or failed: the rules are unknown
+          reason="user ignore rules not loaded"
+        else
           if mac_ops_ignore_check_process "${name}"; then
             reason="${matched}"
           elif [[ "${check}" == ignore-name-or-path ]] && mac_ops_ignore_check_process "${exe}"; then
             reason="${matched}"
           fi
-        else
-          unloaded=1
         fi
         ;;
       *)

@@ -336,7 +336,7 @@ Modules: a plain `mac-ops run` runs only enabled modules and logs one line for e
 | `Notify.OnSuccess` | `MAC_OPS_NOTIFY_ON_SUCCESS` | `false` | true / false |
 | `Notify.FailureRepeatHours` | `MAC_OPS_NOTIFY_REPEAT_HOURS` | `24` | integer 1 to 8760 |
 
-Notifications: a failed run (an ERROR logged or a non-zero exit) shows a macOS notification, scheduled or manual. The same failure (same exit status and the same ERROR messages) is notified at most once per `Notify.FailureRepeatHours` (default 24); a different failure is notified at once. A successful scheduled run is notified only when `Notify.OnSuccess` is true. An item larger than `MaxSingleFileBytes` is skipped with a WARN naming the limit; it does not make the run fail.
+Notifications: a failed run (an ERROR logged or a non-zero exit) shows a macOS notification, scheduled or manual. The same failure (same exit status and the same ERROR messages, with run IDs and timestamps left out) is notified at most once per `Notify.FailureRepeatHours` (default 24); a different failure is notified at once. The last 8 distinct failures are remembered, so two failures that alternate are each notified once per interval. The error and warning counts (notification and run manifest) are this run's own ERROR and WARN lines, parallel modules included; lines other processes write to the same log are not counted. A successful scheduled run is notified only when `Notify.OnSuccess` is true. An item larger than `MaxSingleFileBytes` is skipped with a WARN naming the limit; it does not make the run fail.
 
 ### Environment Variables
 
@@ -416,6 +416,8 @@ Create `~/.mac-ops/ignore` to permanently exempt specific apps, processes, or pa
 ```
 
 Copy `config/ignore.example` as a starting template.
+
+A `[process]` pattern is matched against the executable name and its full path (for example `/opt/tool/bin/tool`) by both zombie-killer and orphan-killer. `[path]` patterns apply to the file modules only; put an executable path under `[process]` to protect a process. If the ignore file exists but cannot be read (permissions, a directory), the run logs an ERROR naming it and stops before any module.
 
 ### Cache Protection Policy
 
@@ -578,7 +580,7 @@ export MAC_OPS_DOCKER_PRUNE_UNTIL_HOURS=720     # prune: only images/build cache
 
 ### Zombie Module
 
-Report-only by default: each zombie is logged with its PID, parent PID, parent executable and age. A zombie holds no resources, so its parent is never terminated. `MAC_OPS_ZOMBIE_ACTION=sigchld` (exact value) sends SIGCHLD to the parent, never to PID 1, to an ancestor of the mac-ops run, to protected or ignored processes, or to security software.
+Report-only by default: each zombie is logged with its PID, parent PID, parent executable and age. A zombie holds no resources, so its parent is never terminated. `MAC_OPS_ZOMBIE_ACTION=sigchld` (exact value) sends SIGCHLD to the parent, never to PID 1, to an ancestor of the mac-ops run, to protected or ignored processes, or to security software. Each SIGCHLD actually sent is counted in the run's processes figure (summary, notification, `killed_processes` in the run manifest); dry-run and report mode count none.
 
 ### Size Guard
 

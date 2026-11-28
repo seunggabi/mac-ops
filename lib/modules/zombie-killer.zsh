@@ -12,8 +12,9 @@
 #                      to a correct program) to each eligible parent
 # Only the exact value "sigchld" signals. Every other value behaves like "report".
 # A parent is never signalled when it is PID 1, an ancestor of this mac-ops run,
-# a protected or user-ignored process, or its executable path contains a
-# security software keyword (MAC_OPS_SECURITY_KEYWORDS, lib/utils/security-keywords.zsh).
+# a protected or user-ignored process (a [process] rule on its name or its
+# full executable path), or its executable path contains a security software
+# keyword (MAC_OPS_SECURITY_KEYWORDS, lib/utils/security-keywords.zsh).
 
 # zsh-only parameter flags and nested expansions; false positives in bash mode
 # shellcheck disable=SC2296,SC2299
@@ -98,6 +99,11 @@ mac_ops_zombie_killer() {
     mac_ops_log_info "Sending SIGCHLD to parent PID ${ppid}(${parent_name})"
     kill -CHLD "${ppid}" 2>/dev/null && signalled=$((signalled + 1))
   done
+
+  # Signals actually sent (never in report mode or dry-run) count as handled
+  # processes, like orphan-killer's SIGTERM (run summary, manifest
+  # killed_processes, notification)
+  MAC_OPS_KILLED_COUNT=$((${MAC_OPS_KILLED_COUNT:-0} + signalled))
 
   if [[ "${MAC_OPS_ZOMBIE_ACTION}" != "sigchld" ]]; then
     mac_ops_log_info "Zombie processes: ${found} reported, none signalled (set MAC_OPS_ZOMBIE_ACTION=sigchld to send SIGCHLD to eligible parents)"

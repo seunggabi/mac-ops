@@ -103,6 +103,9 @@ source "${MODULE_FILE}"
 
 mac_ops_init_dirs
 MAC_OPS_KILLED_COUNT=0
+# A run loads the ignore rules before any module (bin/mac-ops); without that
+# the process modules refuse every signal (#60). No ignore file: no rules.
+mac_ops_ignore_load
 
 # --- Replace the module's only signalling function with a recording stub ---
 typeset -a SIGNAL_CALLS
