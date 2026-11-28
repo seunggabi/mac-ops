@@ -2004,6 +2004,173 @@ _mac_ops_trash_sweep_empty_dirs() {
   return 0
 }
 
+# =============================================================================
+# Version state: the mac-ops version that last ran a real purge pass
+# =============================================================================
+
+# One line, the version, in ${MAC_OPS_HOME}/.trash-version.state (outside the
+# trash, so reconcile never indexes it). Written atomically (temp file in the
+# same directory, then rename) by the first real purge pass of a version.
+# Missing, unreadable or invalid content means "unknown previous version".
+# The current version comes from MAC_OPS_VERSION (set by bin/mac-ops); unset,
+# empty or "unknown" turns the check off (the library sourced on its own).
+
+# Set once the check ran in this process (a run purges twice when the disk is
+# nearly full: emergency purge, then the normal one)
+typeset -gi _MAC_OPS_TRASH_VERSION_CHECKED=0
+
+# -----------------------------------------------------------------------------
+# Path of the version state file in REPLY; returns 1 when MAC_OPS_HOME is not
+# an absolute path.
+# -----------------------------------------------------------------------------
+_mac_ops_trash_version_file() {
+  REPLY=""
+  [[ -n "${MAC_OPS_HOME}" && "${MAC_OPS_HOME}" == /* ]] || return 1
+  REPLY="${MAC_OPS_HOME}/.trash-version.state"
+  return 0
+}
+
+# Is this a version string we write or print? (bounded, no control chars)
+_mac_ops_trash_version_valid() {
+  local re='^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$'
+  [[ "${1}" =~ ${re} && "${1}" != "unknown" ]]
+}
+
+# -----------------------------------------------------------------------------
+# Public: the recorded version in REPLY ("" when missing, unreadable or
+# invalid). Read-only.
+# Usage: mac_ops_trash_recorded_version
+# -----------------------------------------------------------------------------
+mac_ops_trash_recorded_version() {
+  local file line=""
+  _mac_ops_trash_version_file || return 0
+  file="${REPLY}"
+  REPLY=""
+  [[ -f "${file}" && -r "${file}" ]] || return 0
+  if { IFS= read -r line || [[ -n "${line}" ]]; } < "${file}" 2>/dev/null; then
+    _mac_ops_trash_version_valid "${line}" && REPLY="${line}"
+  fi
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Record <version> as the version that last ran a real purge pass (atomic,
+# only inside MAC_OPS_HOME). Returns 1 when it cannot be written.
+# -----------------------------------------------------------------------------
+_mac_ops_trash_version_record() {
+  local version="${1}" file tmp
+  _mac_ops_trash_version_valid "${version}" || return 1
+  _mac_ops_trash_version_file || return 1
+  file="${REPLY}"
+  [[ -d "${MAC_OPS_HOME}" ]] || return 1
+  tmp=$(mktemp "${file}.XXXXXX" 2>/dev/null) || return 1
+  if print -r -- "${version}" > "${tmp}" 2>/dev/null && mv -f -- "${tmp}" "${file}" 2>/dev/null; then
+    return 0
+  fi
+  rm -f -- "${tmp}" 2>/dev/null
+  return 1
+}
+
+# -----------------------------------------------------------------------------
+# First purge pass of a different version (upgrade, downgrade, or the first
+# pass with no recorded version): when the trash holds records, log one WARN
+# and send one notification (mac_ops_notify: scheduled runs only) with the
+# old and new version, the number of records, how many expire within 24
+# hours and the earliest expiry, and postpone every record that this pass
+# would purge to 24 hours from now - an upgrade is never the moment something
+# disappears. Then the version is recorded. Called by mac_ops_trash_expire
+# under the index lock, after reconcile and before anything is purged; the
+# postponed records are written before the version is recorded.
+# Dry-run: the WARN says what would happen, the postponement is applied in
+# memory only (the preview then matches the real pass), nothing is written
+# and nothing is notified. Returns 1 when the postponed records cannot be
+# written: the caller must then purge nothing.
+# Usage: _mac_ops_trash_version_check_locked <now_epoch>
+# -----------------------------------------------------------------------------
+_mac_ops_trash_version_check_locked() {
+  local now_epoch="${1}"
+  local cur="${MAC_OPS_VERSION:-}"
+  _mac_ops_trash_version_valid "${cur}" || return 0
+  (( _MAC_OPS_TRASH_VERSION_CHECKED == 0 )) || return 0
+  local dry=false prefix=""
+  if _mac_ops_is_dry_run; then
+    dry=true
+    prefix="[DRY_RUN] "
+  fi
+
+  mac_ops_trash_recorded_version
+  local prev="${REPLY}"
+  if [[ "${prev}" == "${cur}" ]]; then
+    [[ "${dry}" == true ]] || _MAC_OPS_TRASH_VERSION_CHECKED=1
+    return 0
+  fi
+
+  local count=${#_MAC_OPS_IDX_KEYS[@]}
+  if (( count > 0 )); then
+    _mac_ops_trash_retention_hours
+    local retention_s=$(( REPLY * 3600 ))
+    local max_epoch=$(( now_epoch + MAC_OPS_TRASH_MAX_RETENTION_HOURS * 3600 ))
+    local floor_epoch=$(( now_epoch + 86400 ))
+    local floor_iso earliest_iso="" key e
+    local -i postponed=0 within=0 earliest=0
+    _mac_ops_epoch_to_iso "${floor_epoch}"
+    floor_iso="${REPLY}"
+    if [[ -z "${floor_iso}" ]]; then
+      mac_ops_log_error "Purge skipped: mac-ops changed from ${prev:-an unknown earlier version} to ${cur} and the postponement time cannot be computed"
+      return 1
+    fi
+    for key in "${_MAC_OPS_IDX_KEYS[@]}"; do
+      _mac_ops_iso_to_epoch "${_MAC_OPS_IDX_EXPIRE[${key}]}"
+      e="${REPLY}"
+      if [[ -n "${_MAC_OPS_RECONCILED_KEYS[${key}]+_}" ]]; then
+        # Indexed by this pass's reconcile: never purged in this pass
+        :
+      elif [[ -z "${e}" ]] || (( e > max_epoch )); then
+        # Re-stamped by the purge pass with a fresh retention period
+        e=$(( now_epoch + retention_s ))
+      elif (( e <= now_epoch )); then
+        # Due now: postponed
+        _MAC_OPS_IDX_EXPIRE[${key}]="${floor_iso}"
+        e=${floor_epoch}
+        postponed=$((postponed + 1))
+      fi
+      [[ -n "${e}" ]] || continue
+      (( e <= floor_epoch )) && within=$((within + 1))
+      if (( earliest == 0 || e < earliest )); then
+        earliest=${e}
+      fi
+    done
+    if (( earliest > 0 )); then
+      _mac_ops_epoch_to_iso "${earliest}"
+      earliest_iso="${REPLY}"
+    fi
+
+    if [[ "${dry}" != true && ${postponed} -gt 0 ]] && ! mac_ops_index_write; then
+      mac_ops_log_error "Purge skipped: mac-ops changed from ${prev:-an unknown earlier version} to ${cur} and the postponement of ${postponed} due trash records could not be saved"
+      return 1
+    fi
+
+    local verb="are" summary
+    [[ "${dry}" == true ]] && verb="would be"
+    summary="mac-ops changed from ${prev:-an unknown earlier version} to ${cur}: the trash holds ${count} records, ${within} expire within the next 24 hours (earliest ${earliest_iso:-unknown})"
+    if (( postponed > 0 )); then
+      summary+="; ${postponed} due now ${verb} kept until ${floor_iso}"
+    fi
+    mac_ops_log_warn "${prefix}${summary}. See 'mac-ops list-trash'; 'mac-ops restore <path>' puts an item back"
+    if [[ "${dry}" != true ]] && (( ${+functions[mac_ops_notify]} )); then
+      mac_ops_notify "Mac-Ops Trash Retention" "${summary}. See mac-ops list-trash."
+    fi
+  fi
+
+  [[ "${dry}" == true ]] && return 0
+  # Done for this process (the postponement, if any, is on disk)
+  _MAC_OPS_TRASH_VERSION_CHECKED=1
+  if ! _mac_ops_trash_version_record "${cur}"; then
+    mac_ops_log_warn "Cannot record the mac-ops version in ${MAC_OPS_HOME}; the next purge pass checks it again"
+  fi
+  return 0
+}
+
 # -----------------------------------------------------------------------------
 # Retention period in hours: MAC_OPS_TRASH_RETENTION_HOURS, or 72 when it is
 # not a number or longer than MAC_OPS_TRASH_MAX_RETENTION_HOURS. REPLY.
@@ -2048,6 +2215,12 @@ mac_ops_trash_expire() {
     _mac_ops_trash_sweep_empty_dirs
   fi
   _mac_ops_trash_reconcile_locked
+
+  # First pass of a different mac-ops version: notice, postpone what is due
+  if ! _mac_ops_trash_version_check_locked "${now_epoch}"; then
+    _mac_ops_index_unlock
+    return 1
+  fi
 
   _mac_ops_trash_volume_free_kb
   local free_before_kb="${REPLY}"
@@ -2632,6 +2805,8 @@ mac_ops_trash_status() {
   else
     print "Next expire: None"
   fi
+  mac_ops_trash_recorded_version
+  print "Version:     ${REPLY:-none recorded} (last real run or purge)"
   if [[ ${refused_count} -gt 0 ]]; then
     print "Restore refused: ${refused_count} items (restore refused, kept until ${refused_until} at the earliest;"
     print "             their original location exists again - compare by hand, see 'mac-ops list-trash')"

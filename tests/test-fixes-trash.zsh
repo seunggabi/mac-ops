@@ -3,6 +3,8 @@
 # mac-ops: trash retention fixes (#60)
 # 1. A refused restore (original location exists again) extends the record's
 #    expiry, marks it and says until when the trashed copy is kept.
+# 2. The first purge pass of a different mac-ops version warns, notifies once
+#    and postpones whatever that pass would purge by 24 hours.
 # Everything runs in a mktemp -d fixture: HOME and every MAC_OPS_* root are
 # inside it, checked before anything is sourced. The clock is pinned where the
 # code calls "date +%s"; osascript is never called (mac_ops_notify is a stub).
@@ -123,12 +125,16 @@ iso() { command date -u -r "$1" '+%Y-%m-%dT%H:%M:%SZ'; }
 epoch() { command date -u -jf '%Y-%m-%dT%H:%M:%SZ' "$1" '+%s'; }
 
 T0=$(command date +%s)
+STATE_FILE="${MAC_OPS_HOME}/.trash-version.state"
 
 # --- Helpers ---
 reset_trash() {
     export MAC_OPS_DRY_RUN=false
+    unset MAC_OPS_VERSION
+    _MAC_OPS_TRASH_VERSION_CHECKED=0
     FAKE_NOW=""
     rm -rf -- "${MAC_OPS_TRASH_DIR}" "${HOME}/w"
+    rm -f -- "${STATE_FILE}"
     mkdir -p "${MAC_OPS_TRASH_DIR}" "${HOME}/w"
     : > "${NOTIFY_LOG}"
     _mac_ops_index_reset
@@ -301,6 +307,171 @@ trash_item x.txt
 print "fresh" > "${HOME}/w/x.txt"
 out=$( (setopt ERR_EXIT; mac_ops_trash_restore "${HOME}/w/x.txt" >/dev/null 2>&1 || true; print survived) )
 assert_eq "${out}" "survived" "refusal under ERR_EXIT completes"
+
+# =============================================================================
+# Fix 2: first purge pass of a different version
+# =============================================================================
+# Three records: already expired, expiring within 24h, expiring later
+three_records() {
+    trash_item due.txt; trash_item soon.txt; trash_item late.txt
+    set_expire "${HOME}/w/due.txt" "$(iso $((T0 - 3600)))"
+    set_expire "${HOME}/w/soon.txt" "$(iso $((T0 + 2 * 3600)))"
+    set_expire "${HOME}/w/late.txt" "$(iso $((T0 + 48 * 3600)))"
+}
+in_trash() { [[ -e "${MAC_OPS_TRASH_DIR}${HOME}/w/$1" ]] && print kept || print purged; }
+notify_count() { grep -c . "${NOTIFY_LOG}"; }
+
+print "[TEST] upgrade: notice, postponement, version recorded"
+reset_trash
+three_records
+print "1.5.1" > "${STATE_FILE}"
+export MAC_OPS_VERSION=1.6.0
+FAKE_NOW=${T0}
+out=$(mac_ops_trash_expire 2>&1)
+assert_contains "${out}" "[WARN] mac-ops changed from 1.5.1 to 1.6.0: the trash holds 3 records, 2 expire within the next 24 hours (earliest $(iso $((T0 + 2 * 3600))))" "WARN names versions, counts and earliest expiry"
+assert_contains "${out}" "1 due now are kept until $(iso $((T0 + 86400)))" "WARN names the postponement"
+assert_eq "$(in_trash due.txt)" "kept" "due record not purged in the upgrade pass"
+assert_eq "$(expire_of "${HOME}/w/due.txt")" "$(iso $((T0 + 86400)))" "due record postponed to 24h from now"
+assert_eq "$(expire_of "${HOME}/w/soon.txt")" "$(iso $((T0 + 2 * 3600)))" "record not due keeps its expiry"
+assert_eq "$(expire_of "${HOME}/w/late.txt")" "$(iso $((T0 + 48 * 3600)))" "later record keeps its expiry"
+assert_eq "$(cat "${STATE_FILE}")" "1.6.0" "new version recorded"
+assert_eq "$(notify_count)" "1" "one notification"
+assert_contains "$(cat "${NOTIFY_LOG}")" "Mac-Ops Trash Retention|mac-ops changed from 1.5.1 to 1.6.0: the trash holds 3 records" "notification carries the summary"
+assert_contains "$(mac_ops_trash_status 2>&1)" "Version:     1.6.0 (last real run or purge)" "status shows the recorded version"
+
+print "[TEST] same version again: no notice, normal purge"
+_MAC_OPS_TRASH_VERSION_CHECKED=0                    # a new process
+FAKE_NOW=$((T0 + 86400))
+out=$(mac_ops_trash_expire 2>&1)
+assert_not_contains "${out}" "mac-ops changed" "no notice for the same version"
+assert_eq "$(notify_count)" "1" "no second notification"
+assert_eq "$(in_trash due.txt)" "purged" "postponed record purged at its postponed time"
+assert_eq "$(in_trash soon.txt)" "purged" "record due on the same version purged as before"
+assert_eq "$(in_trash late.txt)" "kept" "later record kept"
+
+print "[TEST] two passes in one process (emergency purge, then the normal one): one notice"
+reset_trash
+three_records
+print "1.5.1" > "${STATE_FILE}"
+export MAC_OPS_VERSION=1.6.0
+FAKE_NOW=${T0}
+out=$(mac_ops_trash_expire 2>&1; mac_ops_trash_expire 2>&1)
+assert_eq "$(print -r -- "${out}" | grep -c 'mac-ops changed')" "1" "one WARN over two passes"
+mac_ops_trash_expire >/dev/null 2>&1; mac_ops_trash_expire >/dev/null 2>&1
+assert_eq "$(notify_count)" "1" "one notification over several passes"
+assert_eq "$(in_trash due.txt)" "kept" "second pass does not purge the postponed record"
+
+print "[TEST] no state file, empty trash: no notice, version recorded"
+reset_trash
+export MAC_OPS_VERSION=1.6.0
+out=$(mac_ops_trash_expire 2>&1)
+assert_not_contains "${out}" "mac-ops changed" "no notice"
+assert_eq "$(notify_count)" "0" "no notification"
+assert_eq "$(cat "${STATE_FILE}" 2>/dev/null)" "1.6.0" "version recorded"
+
+print "[TEST] no state file, non-empty trash: notice"
+reset_trash
+three_records
+export MAC_OPS_VERSION=1.6.0
+FAKE_NOW=${T0}
+out=$(mac_ops_trash_expire 2>&1)
+assert_contains "${out}" "mac-ops changed from an unknown earlier version to 1.6.0: the trash holds 3 records" "notice names an unknown earlier version"
+assert_eq "$(in_trash due.txt)" "kept" "due record postponed"
+assert_eq "$(notify_count)" "1" "one notification"
+
+print "[TEST] unreadable state file: treated as unknown, then replaced"
+reset_trash
+three_records
+print "1.6.0" > "${STATE_FILE}"
+chmod 000 "${STATE_FILE}"
+export MAC_OPS_VERSION=1.6.0
+FAKE_NOW=${T0}
+out=$(mac_ops_trash_expire 2>&1)
+assert_contains "${out}" "from an unknown earlier version to 1.6.0" "unreadable file means unknown version"
+assert_eq "$(in_trash due.txt)" "kept" "due record postponed"
+assert_eq "$(cat "${STATE_FILE}" 2>/dev/null)" "1.6.0" "state file replaced with a readable one"
+
+print "[TEST] garbage in the state file: treated as unknown"
+reset_trash
+three_records
+print -r -- $'1.6.0\x01; rm -rf /' > "${STATE_FILE}"
+export MAC_OPS_VERSION=1.6.0
+FAKE_NOW=${T0}
+out=$(mac_ops_trash_expire 2>&1)
+assert_contains "${out}" "from an unknown earlier version to 1.6.0" "invalid content is never echoed"
+
+print "[TEST] downgrade counts as a version change"
+reset_trash
+three_records
+print "1.7.0" > "${STATE_FILE}"
+export MAC_OPS_VERSION=1.6.0
+FAKE_NOW=${T0}
+out=$(mac_ops_trash_expire 2>&1)
+assert_contains "${out}" "mac-ops changed from 1.7.0 to 1.6.0" "downgrade notice"
+assert_eq "$(in_trash due.txt)" "kept" "due record postponed on downgrade"
+assert_eq "$(cat "${STATE_FILE}")" "1.6.0" "downgraded version recorded"
+
+print "[TEST] dry-run: reports, writes nothing, notifies nothing"
+reset_trash
+three_records
+print "1.5.1" > "${STATE_FILE}"
+before=$(shasum -a 256 < "${MAC_OPS_INDEX_FILE}")
+export MAC_OPS_VERSION=1.6.0 MAC_OPS_DRY_RUN=true
+FAKE_NOW=${T0}
+out=$(mac_ops_trash_expire 2>&1)
+export MAC_OPS_DRY_RUN=false
+assert_contains "${out}" "[DRY_RUN] mac-ops changed from 1.5.1 to 1.6.0" "dry-run reports the notice"
+assert_contains "${out}" "1 due now would be kept until" "dry-run reports the postponement"
+assert_not_contains "${out}" "Will permanently delete" "dry-run preview matches the real pass (nothing deleted)"
+assert_eq "$(cat "${STATE_FILE}")" "1.5.1" "dry-run writes no state"
+assert_eq "$(shasum -a 256 < "${MAC_OPS_INDEX_FILE}")" "${before}" "dry-run: index bytes unchanged"
+assert_eq "$(notify_count)" "0" "dry-run: no notification"
+
+print "[TEST] postponement cannot be saved: nothing purged, no state"
+reset_trash
+three_records
+print "1.5.1" > "${STATE_FILE}"
+export MAC_OPS_VERSION=1.6.0
+FAKE_NOW=${T0}
+functions[_real_index_write]="${functions[mac_ops_index_write]}"
+_fail_writes=0
+mac_ops_index_write() {
+    if [[ -n "${MAC_OPS_VERSION:-}" && ${_fail_writes} -eq 1 ]]; then return 1; fi
+    _real_index_write "$@"
+}
+_fail_writes=1
+rc=0; mac_ops_trash_expire > "${TEST_TMPDIR}/out1" 2>&1 || rc=$?
+out=$(cat "${TEST_TMPDIR}/out1")
+assert_eq "${rc}" "1" "purge returns 1"
+assert_contains "${out}" "Purge skipped" "error says the purge was skipped"
+assert_eq "$(in_trash due.txt)" "kept" "nothing purged"
+assert_eq "$(cat "${STATE_FILE}")" "1.5.1" "version not recorded"
+# Same process, second pass (emergency purge, then the normal one)
+rc=0; mac_ops_trash_expire >/dev/null 2>&1 || rc=$?
+assert_eq "${rc}/$(in_trash due.txt)" "1/kept" "second pass with the write still failing: nothing purged"
+_fail_writes=0
+functions[mac_ops_index_write]="${functions[_real_index_write]}"
+out=$(mac_ops_trash_expire 2>&1)
+assert_contains "${out}" "mac-ops changed from 1.5.1 to 1.6.0" "pass after the write works again: notice"
+assert_eq "$(in_trash due.txt)" "kept" "pass after the write works again: due record postponed, not purged"
+assert_eq "$(cat "${STATE_FILE}")" "1.6.0" "version recorded once the postponement is saved"
+
+print "[TEST] MAC_OPS_VERSION unset (library on its own): behaviour as before"
+reset_trash
+three_records
+FAKE_NOW=${T0}
+out=$(mac_ops_trash_expire 2>&1)
+assert_not_contains "${out}" "mac-ops changed" "no notice"
+assert_eq "$(in_trash due.txt)" "purged" "due record purged as before"
+assert_eq "$([[ -e "${STATE_FILE}" ]] && print exists || print absent)" "absent" "no state file"
+
+print "[TEST] version check survives ERR_EXIT"
+reset_trash
+three_records
+print "1.5.1" > "${STATE_FILE}"
+FAKE_NOW=${T0}
+out=$( (setopt ERR_EXIT; export MAC_OPS_VERSION=1.6.0; mac_ops_trash_expire >/dev/null 2>&1; print survived) )
+assert_eq "${out}" "survived" "version-change pass under ERR_EXIT completes"
 
 # --- Teardown ---
 chmod -R u+rwx "${TEST_TMPDIR}" 2>/dev/null

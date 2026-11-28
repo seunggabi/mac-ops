@@ -357,6 +357,13 @@ for purge_key in "${_MAC_OPS_IDX_KEYS[@]}"; do
 done
 mac_ops_index_write
 
+# Same version as the last pass: the first pass of a new version postpones
+# due records by 24 hours (#60, tests/test-fixes-trash.zsh), this pin is
+# about a plain purge
+local purge_version
+purge_version=$("${MAC_OPS_ROOT}/bin/mac-ops" version 2>/dev/null)
+print -r -- "${purge_version#mac-ops v}" > "${MAC_OPS_HOME}/.trash-version.state"
+
 local purge_output
 purge_output=$("${MAC_OPS_ROOT}/bin/mac-ops" purge 2>&1)
 local purge_exit=$?
