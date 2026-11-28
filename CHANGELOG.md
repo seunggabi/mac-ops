@@ -68,6 +68,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   PID or `all`, sends SIGTERM); `runs [N]`, `-h`/`--help`, `-v`/`--version`,
   `restore --run=<run-id>` and `monitor show` are listed, and `monitor -h`
   is documented as the hourly view it is (#68)
+- zombie, orphan: when the protected-process or user-ignore check is not
+  loaded, no process is signalled, with the reason "protected process check
+  unavailable" / "user ignore check unavailable"; before, zombie-killer sent
+  SIGCHLD to protected and ignored parents and orphan-killer sent SIGTERM to
+  ignored processes. orphan-killer under ERR_EXIT no longer stops at the
+  first refused or dry-run candidate (#77)
 
 ## [1.5.1] - 2026-11-29
 
