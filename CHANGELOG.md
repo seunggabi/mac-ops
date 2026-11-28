@@ -105,6 +105,11 @@ agent install and uninstall.
   (#60)
 - `install`, `monitor setup`: an interrupt (Ctrl-C, TERM, HUP) while the
   plist is rendered no longer leaves the temp file behind (#60)
+- `install`, `monitor setup`: the new plist is rendered beside the installed
+  one and renamed into place, so an installed plist that cannot be written
+  in place (read-only file) no longer leaves the agent unloaded, a temp file
+  that cannot be created leaves the old agent loaded and untouched, and a
+  failed rename loads the previous agent again (#60)
 
 ## [1.5.1] - 2026-11-29
 

@@ -177,6 +177,56 @@ test_install_interrupt_trap() {
 }
 test_install_interrupt_trap
 
+# =============================================================================
+# Item 2: the new plist is written beside the destination and renamed into
+# place, so a plist that cannot be written in place (mode 0444) no longer
+# leaves the agent unloaded; a temp file that cannot be created changes
+# nothing; a failed rename loads the previous agent again.
+# =============================================================================
+test_install_write_beside() {
+    print "[TEST] test_install_write_beside"
+    local fx="${TEST_TMPDIR}/besidefx" out la p
+    # (a) existing plist is read-only, its directory is writable
+    la="${fx}/a/Library/LaunchAgents"; p="${la}/com.mac-ops.cleanup.plist"
+    _sched_old "${fx}/a" cleanup
+    chmod 444 "${p}"
+    out=$(_sched_fx "${fx}/a" 'mac_ops_schedule_install cleanup && print INSTALLED')
+    assert_output_contains "${out}" "INSTALLED" "read-only old plist: install succeeds"
+    assert_eq "$(plutil -lint -s "${p}" >/dev/null 2>&1 && print valid)" "valid" "read-only old plist: replaced by the rendered plist"
+    assert_eq "$([[ -e "${fx}/a/lctl/com.mac-ops.cleanup" ]] && print loaded)" "loaded" "read-only old plist: agent loaded"
+    assert_eq "$(stat -f %Lp "${p}")" "644" "new plist has mode 644"
+    assert_eq "$(print -l "${la}"/.*(N) | grep -c .)" "0" "read-only old plist: no temp file left beside it"
+
+    # (b) no temp file can be created beside the destination: nothing changes
+    la="${fx}/b/Library/LaunchAgents"; p="${la}/com.mac-ops.cleanup.plist"
+    _sched_old "${fx}/b" cleanup
+    chmod 555 "${la}"
+    out=$(_sched_fx "${fx}/b" 'mac_ops_schedule_install cleanup && print INSTALLED')
+    chmod 755 "${la}"
+    assert_output_not_contains "${out}" "INSTALLED" "no temp file: install fails"
+    assert_output_contains "${out}" "not changed" "no temp file: says nothing was changed"
+    assert_eq "$(cat "${p}")" "OLD" "no temp file: old plist unchanged"
+    assert_eq "$([[ -e "${fx}/b/lctl/com.mac-ops.cleanup" ]] && print loaded)" "loaded" "no temp file: old agent still loaded"
+    assert_eq "$(cat "${fx}/b/launchctl.log" 2>/dev/null)" "" "no temp file: no launchctl call"
+
+    # (c) the rename fails: the old plist is loaded again
+    la="${fx}/c/Library/LaunchAgents"; p="${la}/com.mac-ops.cleanup.plist"
+    _sched_old "${fx}/c" cleanup
+    out=$(_sched_fx "${fx}/c" 'mv() { return 1; }; mac_ops_schedule_install cleanup && print INSTALLED')
+    assert_output_not_contains "${out}" "INSTALLED" "rename fails: install fails"
+    assert_output_contains "${out}" "previous agent was loaded again" "rename fails: says the previous agent runs"
+    assert_eq "$(cat "${p}")" "OLD" "rename fails: old plist unchanged"
+    assert_eq "$([[ -e "${fx}/c/lctl/com.mac-ops.cleanup" ]] && print loaded)" "loaded" "rename fails: old agent loaded again"
+    assert_eq "$(print -l "${la}"/.*(N) | grep -c .)" "0" "rename fails: no temp file left"
+
+    # (d) under ERR_EXIT (as bin/mac-ops runs): fresh install and reinstall
+    _sched_old "${fx}/d" cleanup
+    out=$(_sched_fx "${fx}/d" 'setopt ERR_EXIT PIPE_FAIL; mac_ops_schedule_install cleanup; mac_ops_schedule_install monitor; mac_ops_schedule_install monitor; print ALL-INSTALLED')
+    assert_output_contains "${out}" "ALL-INSTALLED" "ERR_EXIT: reinstall and fresh install return 0"
+    rm -rf -- "${fx}"
+}
+test_install_write_beside
+
 # --- Teardown ---
 rm -rf -- "${TEST_TMPDIR}"
 
