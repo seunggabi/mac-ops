@@ -5,6 +5,48 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- `install`, `monitor setup`: the plist placeholders are substituted in one
+  pass, so a program path or `MAC_OPS_HOME` that contains the text
+  `REPLACEME_MAC_OPS_HOME` or `REPLACEME_MAC_OPS_BIN` is written unchanged
+  (#60)
+- `install`, `monitor setup`: an interrupt (Ctrl-C, TERM, HUP) while the
+  plist is rendered no longer leaves the temp file behind (#60)
+- `install`, `monitor setup`: the new plist is rendered beside the installed
+  one and renamed into place, so an installed plist that cannot be written
+  in place (read-only file) no longer leaves the agent unloaded, a temp file
+  that cannot be created leaves the old agent loaded and untouched, and a
+  failed rename loads the previous agent again (#60)
+- `install`, `monitor setup`: a plist that launchctl does not load is no
+  longer left in `~/Library/LaunchAgents`: the previous plist is put back
+  and loaded again, or on a first install the new plist is removed (#60)
+- `uninstall`, `monitor unsetup` (and so `uninstall.sh`): when the label is
+  still loaded after `launchctl unload`, the command logs an ERROR, keeps
+  the plist so the removal can be retried, and exits 1; before, the failure
+  was ignored and the plist deleted while the agent stayed loaded (#60)
+- `status`: an agent whose program path is a directory is reported BROKEN
+  ("plist points at a directory, not an executable file") instead of OK; a
+  directory passes the execute test (#60)
+- launchd logs (`launchd-stdout.log`, `launchd-stderr.log`,
+  `monitor-stdout.log`, `monitor-stderr.log`) were never rotated. A
+  scheduled run (cleanup agent) and `monitor collect` (monitor agent) now
+  rename their agent's log to `<name>.1` when it is larger than 5 MB,
+  keeping one previous file; no new agent (#60)
+- `install`: the Full Disk Access hint names the program the agent runs and,
+  when it is a script, its `#!` interpreter (`/bin/zsh`), because macOS may
+  attribute a script's file access to the interpreter (#60)
+- Argument parsing: `restore -h` printed nothing useful (it took `-h` as the
+  path); `-h`, `--help` or `help` anywhere now prints the help and runs
+  nothing (also `-h monitor` and `monitor --help`; `monitor -h` stays the
+  hourly view). Two command words (`status purge`) are refused with exit 1
+  instead of the last one running (#60)
+- `help`, README: `purge` deletes only expired trash items; no command
+  empties the whole trash (documented, no new command) (#60)
+- `help`, README: a `restore` path that starts with `-` must be written as
+  `./-name` (#60)
+
 ## [1.5.2] - 2026-11-29
 
 Follow-up fixes from the 1.5.0 and 1.5.1 reviews. Two behaviour changes in the
@@ -99,42 +141,6 @@ agent install and uninstall.
   SIGCHLD to protected and ignored parents and orphan-killer sent SIGTERM to
   ignored processes. orphan-killer under ERR_EXIT no longer stops at the
   first refused or dry-run candidate (#77)
-- `install`, `monitor setup`: the plist placeholders are substituted in one
-  pass, so a program path or `MAC_OPS_HOME` that contains the text
-  `REPLACEME_MAC_OPS_HOME` or `REPLACEME_MAC_OPS_BIN` is written unchanged
-  (#60)
-- `install`, `monitor setup`: an interrupt (Ctrl-C, TERM, HUP) while the
-  plist is rendered no longer leaves the temp file behind (#60)
-- `install`, `monitor setup`: the new plist is rendered beside the installed
-  one and renamed into place, so an installed plist that cannot be written
-  in place (read-only file) no longer leaves the agent unloaded, a temp file
-  that cannot be created leaves the old agent loaded and untouched, and a
-  failed rename loads the previous agent again (#60)
-- `install`, `monitor setup`: a plist that launchctl does not load is no
-  longer left in `~/Library/LaunchAgents`: the previous plist is put back
-  and loaded again, or on a first install the new plist is removed (#60)
-- `uninstall`, `monitor unsetup` (and so `uninstall.sh`): when the label is
-  still loaded after `launchctl unload`, the command logs an ERROR, keeps
-  the plist so the removal can be retried, and exits 1; before, the failure
-  was ignored and the plist deleted while the agent stayed loaded (#60)
-- `status`: an agent whose program path is a directory is reported BROKEN
-  ("plist points at a directory, not an executable file") instead of OK; a
-  directory passes the execute test (#60)
-- launchd logs (`launchd-stdout.log`, `launchd-stderr.log`,
-  `monitor-stdout.log`, `monitor-stderr.log`) were never rotated. A
-  scheduled run (cleanup agent) and `monitor collect` (monitor agent) now
-  rename their agent's log to `<name>.1` when it is larger than 5 MB,
-  keeping one previous file; no new agent (#60)
-- `install`: the Full Disk Access hint names the program the agent runs and,
-  when it is a script, its `#!` interpreter (`/bin/zsh`), because macOS may
-  attribute a script's file access to the interpreter (#60)
-- Argument parsing: `restore -h` printed nothing useful (it took `-h` as the
-  path); `-h`, `--help` or `help` anywhere now prints the help and runs
-  nothing (also `-h monitor` and `monitor --help`; `monitor -h` stays the
-  hourly view). Two command words (`status purge`) are refused with exit 1
-  instead of the last one running (#60)
-- `help`, README: `purge` deletes only expired trash items; no command
-  empties the whole trash (documented, no new command) (#60)
 
 ## [1.5.1] - 2026-11-29
 
