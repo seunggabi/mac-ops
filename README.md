@@ -92,7 +92,7 @@ This matches `mac-ops help` in v1.5.0. The last column says what each command ch
 | Command | What it does | Changes |
 |---|---|---|
 | `run` | Run the enabled modules (the default command) | Moves items to the trash and purges expired trash items. Opt-in only: `brew` and Docker `prune` delete permanently, `zombie`/`orphan` with an action send signals |
-| `run --dry-run` | Preview a run | Nothing moved, deleted or signalled |
+| `run --dry-run` | Preview a run. If another run holds the lock, nothing is previewed: it says so on stderr (holder PID, lock age) and exits 1 | Nothing moved, deleted or signalled |
 | `analyze` | Disk space report of the cleanup targets | Read-only |
 | `monitor` / `monitor --hours` | Memory and CPU dashboard from the 7-day history | Read-only |
 | `monitor top [N]` | Top N processes by memory (default 10) | Read-only |

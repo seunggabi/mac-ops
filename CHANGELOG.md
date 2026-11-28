@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `run --dry-run` by hand while another run holds the lock now prints
+  "Nothing was previewed: run PID <pid> holds the run lock (started <age>
+  ago)" on stderr and exits 1 instead of exiting 0 having previewed nothing.
+  A scheduled run and a real run that meet the lock still exit 0 (#68)
+
 ### Fixed
 - cache, browser: every item now passes the protected-path check
   (whitelist) before it is moved; cache bundle directories and browser

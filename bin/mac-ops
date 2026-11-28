@@ -138,6 +138,8 @@ _mac_ops_cmd_run() {
   # 5. Acquire lock (held until mac_ops_run_finish). Colliding with another
   #    run (a scheduled run during a manual one) is not a failure: no
   #    manifest, no notification, exit 0. A lock error is a failed run.
+  #    Exception: an interactive --dry-run that previewed nothing says so
+  #    on stderr and exits 1 (still no manifest, no notification).
   local lock_rc=0
   mac_ops_acquire_lock || lock_rc=$?
   if [[ "${lock_rc}" == "1" ]]; then
@@ -145,6 +147,18 @@ _mac_ops_cmd_run() {
     # interval (it may be hung). Names the holder's PID and the lock age
     mac_ops_run_log_lock_skip
     mac_ops_run_discard
+    if [[ "${MAC_OPS_DRY_RUN}" == "true" && "${MAC_OPS_SCHEDULED}" != "true" ]]; then
+      local holder="of unknown PID" holder_age=""
+      if mac_ops_run_lock_holder; then
+        [[ -n "${_MAC_OPS_LOCK_HOLDER_PID}" ]] && holder="PID ${_MAC_OPS_LOCK_HOLDER_PID}"
+        if [[ -n "${_MAC_OPS_LOCK_HOLDER_AGE}" ]]; then
+          _mac_ops_run_duration "${_MAC_OPS_LOCK_HOLDER_AGE}"
+          holder_age=" (started ${REPLY} ago)"
+        fi
+      fi
+      print -r -- "[ERROR] Nothing was previewed: run ${holder} holds the run lock${holder_age}. Try again when it has finished." >&2
+      return 1
+    fi
     return 0
   elif [[ "${lock_rc}" != "0" ]]; then
     mac_ops_log_error "Cannot acquire the run lock. Exiting."
