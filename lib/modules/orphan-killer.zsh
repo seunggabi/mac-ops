@@ -133,8 +133,10 @@ mac_ops_orphan_killer() {
   for entry in "${candidates[@]}"; do
     pid=""; lstart=""; exe=""
     IFS=$'\t' read -r pid lstart exe <<< "${entry}"
-    _mac_ops_orphan_terminate "${pid}" "${lstart}" "${exe}"
-    rc=$?
+    # A non-zero return is this candidate's outcome, not an error: keep it out
+    # of ERR_EXIT so the other candidates, the counter and the summary survive
+    rc=0
+    _mac_ops_orphan_terminate "${pid}" "${lstart}" "${exe}" || rc=$?
     # 0 = SIGTERM sent, 3 = DRY_RUN (would send)
     if [[ ${rc} -eq 0 || ${rc} -eq 3 ]]; then
       signalled=$((signalled + 1))
@@ -722,8 +724,9 @@ _mac_ops_orphan_terminate() {
     return 3
   fi
 
-  _mac_ops_orphan_verify "${pid}" "${recorded_lstart}" "${recorded_exe}"
-  local verify_rc=$?
+  # Non-zero = refused (1) or no longer qualifies (5); kept out of ERR_EXIT
+  local verify_rc=0
+  _mac_ops_orphan_verify "${pid}" "${recorded_lstart}" "${recorded_exe}" || verify_rc=$?
   if [[ ${verify_rc} -eq 5 ]]; then
     mac_ops_log_warn "Orphan process candidate PID ${pid} (${recorded_exe}): refused, it no longer qualifies on a fresh process table row: ${_MAC_OPS_ORPHAN_REASON}"
     return 1

@@ -329,6 +329,42 @@ assert_eq "${CASE_SIGNALS}|${CASE_COUNTERS}" "|0 0 0 0" "orphan without mac_ops_
 assert_contains "${CASE_OUT}" "Orphan process candidate rejected: PID 9999924 (${O2_WORKER}): process safety check unavailable" "orphan without mac_ops_process_may_signal: ordinary candidate refused"
 print ""
 
+# =============================================================================
+# orphan-killer under ERR_EXIT (#77)
+# Two candidates. The first no longer qualifies on the fresh row read right
+# before the signal (it was re-parented: verify returns 5); the second does.
+# A non-zero terminate/verify return is a per-candidate outcome: the loop goes
+# on, the counter and the summary line survive.
+# =============================================================================
+O3_STALE=/opt/cx/bin/cxstale
+O3_GOOD=/opt/cx/bin/cxgood
+CHAR_ORPHAN_TABLE="9999941 1 ${UID} ?? 3-00:00:00 2048 ${O3_STALE}
+9999942 1 ${UID} ?? 3-00:00:00 2048 ${O3_GOOD}"
+ps_p "-o lstart= -p 9999941" "Sat Nov  7 10:00:00 2026"
+ps_p "-o comm= -p 9999941" "${O3_STALE}"
+ps_p "-o pid=,ppid=,uid=,tty=,etime=,rss=,comm= -p 9999941" "9999941 4242 ${UID} ?? 3-00:00:00 2048 ${O3_STALE}"
+ps_p "-o lstart= -p 9999942" "Sat Nov  7 10:00:00 2026"
+ps_p "-o comm= -p 9999942" "${O3_GOOD}"
+ps_p "-o pid=,ppid=,uid=,tty=,etime=,rss=,comm= -p 9999942" "9999942 1 ${UID} ?? 3-00:00:00 2048 ${O3_GOOD}"
+
+case_orphan_err_exit() { setopt ERR_EXIT; case_orphan }
+
+print "[TEST] orphan_killer_under_err_exit"
+MAC_OPS_DRY_RUN=false char_case case_orphan_err_exit
+assert_no_unexpected "orphan term real under ERR_EXIT"
+assert_eq "${CASE_SIGNALS}" "kill -TERM 9999942" "orphan term real under ERR_EXIT: the stale candidate is refused, the next one still gets SIGTERM"
+assert_eq "${CASE_COUNTERS}" "0 0 1 0" "orphan term real under ERR_EXIT: counters"
+assert_contains "${CASE_OUT}" "Orphan process candidate PID 9999941 (${O3_STALE}): refused, it no longer qualifies on a fresh process table row" "orphan term real under ERR_EXIT: refusal logged"
+assert_contains "${CASE_OUT}" "Orphan process handling completed: 2 candidates out of 2 parent-1 processes, 1 sent SIGTERM" "orphan term real under ERR_EXIT: summary line"
+
+MAC_OPS_DRY_RUN=true char_case case_orphan_err_exit
+assert_no_unexpected "orphan term dry-run under ERR_EXIT"
+assert_eq "${CASE_SIGNALS}" "" "orphan term dry-run under ERR_EXIT: no signal"
+# characterization: current behaviour, see #60 (dry-run counts the would-be SIGTERM as killed)
+assert_eq "${CASE_COUNTERS}" "0 0 2 0" "orphan term dry-run under ERR_EXIT: counters"
+assert_contains "${CASE_OUT}" "Orphan process handling completed: 2 candidates out of 2 parent-1 processes, 2 would be sent SIGTERM (dry-run, no signal sent)" "orphan term dry-run under ERR_EXIT: summary line"
+print ""
+
 # --- Teardown ---
 mkdir -p "/tmp${TEST_TMPDIR:h}"
 command mv "${TEST_TMPDIR}" "/tmp${TEST_TMPDIR}" 2>/dev/null
