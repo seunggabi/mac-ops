@@ -34,14 +34,18 @@ typeset -g _MAC_OPS_RUN_STATE=""
 typeset -g _MAC_OPS_RUN_LOCKED=false
 
 # -----------------------------------------------------------------------------
-# Start a run: run ID (<local time>-<PID>), start time, log position (ERROR
-# and WARN lines after it are counted for the end-of-run notification).
+# Start a run: run ID (<local time>-<PID>), start time, and the run's event
+# file next to the log: every ERROR and WARN logged from here on (parallel
+# modules included) is counted at the logging call, for the manifest and the
+# end-of-run notification. The log position is kept for the case where the
+# event file cannot be created (the counts are then read from the log).
 # -----------------------------------------------------------------------------
 mac_ops_run_start() {
   MAC_OPS_RUN_ID="$(date '+%Y%m%dT%H%M%S')-$$"
   MAC_OPS_RUN_STARTED="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   _MAC_OPS_RUN_STATE="active"
   _MAC_OPS_RUN_LOCKED=false
+  mac_ops_log_events_begin "${MAC_OPS_LOG_DIR}/.events.${MAC_OPS_RUN_ID}" || true
   mac_ops_log_line_count; MAC_OPS_RUN_LOG_START="${REPLY}"
   mac_ops_trash_volume_free_kb; MAC_OPS_RUN_FREE_KB_BEFORE="${REPLY}"
 
@@ -81,6 +85,7 @@ mac_ops_run_finish() {
   fi
 
   mac_ops_notify_run_end "${MAC_OPS_RUN_LOG_START}" "${exit_status}" "${2:-}" "${3:-}"
+  mac_ops_log_events_end
   return 0
 }
 
@@ -93,6 +98,7 @@ mac_ops_run_discard() {
   [[ "${_MAC_OPS_RUN_STATE}" == "active" ]] || return 0
   _MAC_OPS_RUN_STATE="done"
   mac_ops_trash_run_end
+  mac_ops_log_events_end
   return 0
 }
 
@@ -171,8 +177,12 @@ _mac_ops_run_write_manifest() {
   local runs_dir="${MAC_OPS_HOME}/runs"
   local manifest="${runs_dir}/${MAC_OPS_RUN_ID}.json"
   local errors warnings free_after ended
-  mac_ops_log_count_since "${MAC_OPS_RUN_LOG_START}" ERROR; errors="${REPLY}"
-  mac_ops_log_count_since "${MAC_OPS_RUN_LOG_START}" WARN; warnings="${REPLY}"
+  # Counted at the logging call (mac_ops_run_start); read from the log only
+  # when the run has no event file
+  mac_ops_log_events_count ERROR || mac_ops_log_count_since "${MAC_OPS_RUN_LOG_START}" ERROR
+  errors="${REPLY}"
+  mac_ops_log_events_count WARN || mac_ops_log_count_since "${MAC_OPS_RUN_LOG_START}" WARN
+  warnings="${REPLY}"
   mac_ops_trash_volume_free_kb; free_after="${REPLY}"
   ended="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 

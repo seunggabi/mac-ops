@@ -147,28 +147,39 @@ _mac_ops_notify_failure_record() {
   return 0
 }
 
-# End-of-run notification: counts ERROR/WARN lines written to the log since
-# line <log_start> (parallel modules included) and notifies; a run that
-# failed is notified even when nothing was cleaned.
+# End-of-run notification: the ERROR/WARN counts of this run (counted at the
+# logging call, parallel modules included, see mac_ops_log_events_begin; read
+# from the log lines after <log_start> only when the run has no event file)
+# and notifies; a run that failed is notified even when nothing was cleaned.
 # The failure fingerprint is the exit status plus the distinct ERROR
-# messages of this run (timestamps removed), so the same failure every hour
-# is notified once per repeat interval and a new failure at once.
+# messages of this run, so the same failure every hour is notified once per
+# repeat interval and a new failure at once.
 # Args: log_start, exit_status, free_before_bytes (optional), free_after_bytes (optional)
 # Uses MAC_OPS_CLEANED_COUNT, MAC_OPS_CLEANED_BYTES, MAC_OPS_KILLED_COUNT,
 # MAC_OPS_DATA_MOVED_COUNT.
 mac_ops_notify_run_end() {
-  local log_start="$1" exit_status="${2:-0}" errors warnings fingerprint=""
-  mac_ops_log_count_since "${log_start}" ERROR; errors="${REPLY}"
-  mac_ops_log_count_since "${log_start}" WARN; warnings="${REPLY}"
+  local log_start="$1" exit_status="${2:-0}" errors warnings fingerprint="" from_events=false
+  if mac_ops_log_events_count ERROR; then
+    from_events=true
+    errors="${REPLY}"
+    mac_ops_log_events_count WARN; warnings="${REPLY}"
+  else
+    mac_ops_log_count_since "${log_start}" ERROR; errors="${REPLY}"
+    mac_ops_log_count_since "${log_start}" WARN; warnings="${REPLY}"
+  fi
   if [[ "${errors}" != "0" || "${exit_status}" != "0" ]]; then
-    local start="${log_start}"
-    [[ "${start}" =~ ^[0-9]+$ ]] || start=0
-    mac_ops_log_line_count
-    (( REPLY < start )) && start=0
     fingerprint="exit=${exit_status}"$'\n'
-    if [[ -f "${MAC_OPS_LOG_FILE}" ]]; then
-      fingerprint+=$(tail -n +$((start + 1)) "${MAC_OPS_LOG_FILE}" 2>/dev/null \
-        | sed -n 's/^\[[^]]*\] \[ERROR\] //p' | sort -u)
+    if [[ "${from_events}" == true ]]; then
+      fingerprint+=$(mac_ops_log_events_messages ERROR)
+    else
+      local start="${log_start}"
+      [[ "${start}" =~ ^[0-9]+$ ]] || start=0
+      mac_ops_log_line_count
+      (( REPLY < start )) && start=0
+      if [[ -f "${MAC_OPS_LOG_FILE}" ]]; then
+        fingerprint+=$(tail -n +$((start + 1)) "${MAC_OPS_LOG_FILE}" 2>/dev/null \
+          | sed -n 's/^\[[^]]*\] \[ERROR\] //p' | sort -u)
+      fi
     fi
   fi
   mac_ops_notify_completion "${MAC_OPS_CLEANED_COUNT:-0}" "${MAC_OPS_CLEANED_BYTES:-0}" \

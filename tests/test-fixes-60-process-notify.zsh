@@ -250,6 +250,90 @@ assert_contains "${out}" "without: rc=1 reason=protected process check unavailab
 print ""
 
 # =============================================================================
+# Item 3: ERROR/WARN are counted at the logging call. A child zsh runs a real
+# run start/finish (lock, trash, run, notify; osascript recorded). Lines that
+# another process writes to the shared log, and a rotation in the middle of
+# the run, do not change this run's counts.
+# =============================================================================
+print "[TEST] item3_counts_at_the_logging_call"
+FX3="${TEST_TMPDIR}/fx3"
+rm -rf -- "${FX3}"; mkdir -p "${FX3}"
+out=$(HOME="${FX3}/home" MAC_OPS_HOME="${FX3}/ops" MAC_OPS_LOG_DIR="${FX3}/ops/.logs" \
+    MAC_OPS_TRASH_DIR="${FX3}/ops/.trash" MAC_OPS_META_DIR="${FX3}/ops/.metadata" \
+    MAC_OPS_LOCK_FILE="${FX3}/ops/mac-ops.lock" MAC_OPS_SCHEDULED=true MAC_OPS_DRY_RUN=false \
+    zsh -f -c '
+    setopt ERR_EXIT PIPE_FAIL
+    MAC_OPS_ROOT="$1"
+    [[ "${HOME}" == "$2"/* ]] || exit 9
+    for f in core/config core/logger core/lock core/trash core/safety core/run utils/format utils/notify; do
+        source "${MAC_OPS_ROOT}/lib/${f}.zsh"
+    done
+    osascript() { print -r -- "$*" >> "${MAC_OPS_HOME}/osa.calls"; }
+    mac_ops_init_dirs
+    mac_ops_run_start
+    mac_ops_acquire_lock
+    _MAC_OPS_RUN_LOCKED=true
+    [[ -n "${MAC_OPS_LOG_EVENTS_FILE}" && -f "${MAC_OPS_LOG_EVENTS_FILE}" ]] && print "EVENTS_FILE_ACTIVE"
+    events="${MAC_OPS_LOG_EVENTS_FILE}"
+    ( mac_ops_log_error "module failed: boom" ) &
+    ( mac_ops_log_warn "module warned: odd" ) &
+    wait
+    # Another mac-ops process (a manual command) writes to the same log
+    zsh -f -c "print -r -- \"[2026-11-29 03:00:00] [ERROR] someone else failed\" >> \"\$1\"" _ "${MAC_OPS_LOG_FILE}"
+    print -r -- "[2026-11-29 03:00:01] [WARN] someone else warned" >> "${MAC_OPS_LOG_FILE}"
+    mac_ops_log_info "an info line"
+    mac_ops_run_finish 0
+    [[ -e "${events}" ]] && print "EVENTS_FILE_LEFT" || print "EVENTS_FILE_REMOVED"
+    print -r -- "after=${MAC_OPS_LOG_EVENTS_FILE}"
+' _ "${MAC_OPS_ROOT}" "${FX3}" 2>&1)
+manifest=$(cat "${FX3}"/ops/runs/*.json 2>/dev/null)
+assert_contains "${out}" "EVENTS_FILE_ACTIVE" "item 3: the run counts into its own event file"
+assert_contains "${manifest}" '"errors": 1,' "item 3: manifest errors: the run's own ERROR only"
+assert_contains "${manifest}" '"warnings": 1,' "item 3: manifest warnings: the run's own WARN only"
+assert_contains "$(cat "${FX3}/ops/osa.calls" 2>/dev/null)" "1 errors, 1 warnings logged" "item 3: the notification has the same counts"
+assert_contains "${out}" "EVENTS_FILE_REMOVED" "item 3: the event file is removed at the end of the run"
+assert_contains "${out}" "after=" "item 3: counting stops at the end of the run"
+assert_not_contains "${out}" "after=/" "item 3: no event file stays active"
+
+# The fingerprint comes from the run's ERROR messages, not the shared log
+rm -rf -- "${FX3}"; mkdir -p "${FX3}"
+out=$(HOME="${FX3}/home" MAC_OPS_HOME="${FX3}/ops" MAC_OPS_LOG_DIR="${FX3}/ops/.logs" \
+    MAC_OPS_TRASH_DIR="${FX3}/ops/.trash" MAC_OPS_META_DIR="${FX3}/ops/.metadata" \
+    MAC_OPS_LOCK_FILE="${FX3}/ops/mac-ops.lock" MAC_OPS_SCHEDULED=true MAC_OPS_DRY_RUN=false \
+    zsh -f -c '
+    setopt ERR_EXIT PIPE_FAIL
+    MAC_OPS_ROOT="$1"
+    [[ "${HOME}" == "$2"/* ]] || exit 9
+    for f in core/config core/logger core/lock core/trash core/safety core/run utils/format utils/notify; do
+        source "${MAC_OPS_ROOT}/lib/${f}.zsh"
+    done
+    osascript() { print -r -- "$*" >> "${MAC_OPS_HOME}/osa.calls"; }
+    mac_ops_init_dirs
+    for i in 1 2; do
+        mac_ops_run_start
+        ( mac_ops_log_error "module failed: boom" )
+        print -r -- "[2026-11-29 03:00:0${i}] [ERROR] unrelated ${i}" >> "${MAC_OPS_LOG_FILE}"
+        mac_ops_run_finish 0
+    done
+' _ "${MAC_OPS_ROOT}" "${FX3}" 2>&1)
+assert_eq "$(grep -c "Mac-Ops Run Had Errors" "${FX3}/ops/osa.calls" 2>/dev/null)" "1" "item 3: the same run failure is notified once although other ERROR lines differ"
+
+# Without an event file (cannot be created) the counts come from the log
+rm -rf -- "${FX3}"; mkdir -p "${FX3}"
+out=$(HOME="${FX3}/home" MAC_OPS_HOME="${FX3}/ops" MAC_OPS_LOG_DIR="${FX3}/ops/.logs" \
+    zsh -f -c '
+    MAC_OPS_ROOT="$1"
+    source "${MAC_OPS_ROOT}/lib/core/config.zsh"; source "${MAC_OPS_ROOT}/lib/core/logger.zsh"
+    mkdir -p "${MAC_OPS_LOG_DIR}"
+    mac_ops_log_events_begin "${MAC_OPS_LOG_DIR}/missing-dir/.events.x"; print -r -- "begin=$? file=${MAC_OPS_LOG_EVENTS_FILE}"
+    mac_ops_log_events_count ERROR; print -r -- "count_rc=$?"
+' _ "${MAC_OPS_ROOT}" 2>&1)
+assert_contains "${out}" "begin=1 file=" "item 3: an event file that cannot be created is not used"
+assert_contains "${out}" "count_rc=1" "item 3: callers then fall back to the log"
+rm -rf -- "${FX3}"
+print ""
+
+# =============================================================================
 # Item 1: a timed-out parallel module is ended with its child processes. A
 # child zsh (no stubs) starts a "module" subshell with two sleep children, an
 # unrelated sleep, and a module whose child ignores SIGTERM. The signal

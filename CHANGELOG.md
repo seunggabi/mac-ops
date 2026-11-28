@@ -141,6 +141,13 @@ agent install and uninstall.
   still running (same PID and start time). Before, only the module subshell
   was signalled and its children kept running after the run released the
   lock (#60)
+- The error and warning counts of the notification and of the run manifest
+  (`errors`, `warnings`, same fields) are counted where an ERROR or WARN
+  is logged, parallel modules included, instead of by parsing the log
+  file: lines another mac-ops process writes to the same log, and a log
+  rotation during the run, no longer change them. They now also include a
+  WARN logged while the configuration is read (an invalid setting), which
+  the log-position count skipped (#60)
 - zombie, orphan-killer: when the ignore rules were not loaded, or the
   ignore file exists but cannot be read, no process is signalled (reason
   "user ignore rules not loaded"); an unreadable ignore file is logged as
