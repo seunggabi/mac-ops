@@ -344,10 +344,11 @@ _mac_ops_index_unlock() {
 # Run tagging (restore --run, run manifest)
 # =============================================================================
 
-# Run ID written into every index record added from mac_ops_trash_run_begin
-# on (also after mac_ops_trash_run_end, until the next begin). Both are reset
-# when this file is sourced: a value inherited from the environment never
-# tags a move or names the move list.
+# Run ID written into every index record added between mac_ops_trash_run_begin
+# and mac_ops_trash_run_end (a move after the end belongs to no run: the
+# manifest does not list it, so restore --run must not restore it). Both are
+# reset when this file is sourced: a value inherited from the environment
+# never tags a move or names the move list.
 typeset -g _MAC_OPS_TRASH_RUN_ID=""
 # Per-run move list (one line per move, see _mac_ops_trash_note_run_move);
 # "" outside a run and in dry-run
@@ -394,10 +395,11 @@ mac_ops_trash_run_moves() {
 
 # -----------------------------------------------------------------------------
 # Public: drop the current run's move list (written into the manifest or
-# not). The run ID tag stays until the next mac_ops_trash_run_begin.
+# not) and stop tagging: records added after this carry no run ID.
 # Usage: mac_ops_trash_run_end
 # -----------------------------------------------------------------------------
 mac_ops_trash_run_end() {
+  _MAC_OPS_TRASH_RUN_ID=""
   # Guard: only the expected move list pattern is removed
   if [[ -n "${MAC_OPS_RUN_MOVES_FILE}" && "${MAC_OPS_RUN_MOVES_FILE}" == *"/run_"*".moves" ]]; then
     rm -f "${MAC_OPS_RUN_MOVES_FILE}" 2>/dev/null

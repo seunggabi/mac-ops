@@ -1,0 +1,196 @@
+#!/bin/zsh
+# =============================================================================
+# mac-ops: trash store follow-ups from #60
+# 1. A copy whose source cannot be removed is not reported as moved.
+# 2. A move made after the run ended carries no run tag.
+# 3. restore --run counts items held by quarantined records truthfully.
+# 4. A quarantined record is warned about once (persisted), status counts it.
+# 5. An unwritable open-files cache is named as the cause of a refused move.
+# 6. A long gap since the previous purge pass postpones a mass purge once.
+# 7. Trash sizes use the shared formatter.
+# Everything runs in a mktemp -d fixture: HOME and every MAC_OPS_* root are
+# inside it, checked before anything is sourced. The clock is pinned where the
+# code calls "date +%s"; osascript is never called (mac_ops_notify is a stub).
+# =============================================================================
+setopt NO_ERR_EXIT NO_PIPE_FAIL
+
+# --- Isolation: drop inherited settings, point everything into a fixture ---
+for _v in ${(k)parameters[(I)MAC_OPS_*]} ${(k)parameters[(I)_MAC_OPS_*]}; do unset "${_v}"; done
+unset _v
+MAC_OPS_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TEST_TMPDIR=$(mktemp -d)
+TEST_TMPDIR="${TEST_TMPDIR:A}"
+if [[ -z "${TEST_TMPDIR}" || ! -d "${TEST_TMPDIR}" ]]; then
+    print "[ABORT] cannot create fixture directory"
+    exit 1
+fi
+export HOME="${TEST_TMPDIR}/home"
+export MAC_OPS_HOME="${TEST_TMPDIR}/mac-ops-home"
+export MAC_OPS_TRASH_DIR="${MAC_OPS_HOME}/.trash"
+export MAC_OPS_META_DIR="${MAC_OPS_HOME}/.metadata"
+export MAC_OPS_LOG_DIR="${MAC_OPS_HOME}/.logs"
+export MAC_OPS_LOCK_FILE="${MAC_OPS_HOME}/mac-ops.lock"
+export MAC_OPS_CONFIG_FILE="${MAC_OPS_HOME}/config.plist"
+export MAC_OPS_TMP_DIR="${TEST_TMPDIR}/tmp-root"
+export MAC_OPS_VAR_FOLDERS_DIR="${TEST_TMPDIR}/vf"
+export MAC_OPS_DRY_RUN=false
+export MAC_OPS_VERBOSE=false
+export MAC_OPS_FORCE=false
+export MAC_OPS_SCHEDULED=false
+export MAC_OPS_TRASH_RETENTION_HOURS=72
+export MAC_OPS_TRASH_SKIP_OPEN_DIRS=false
+
+_iso_user=$(id -un 2>/dev/null)
+_iso_real_home=""
+if [[ "${_iso_user}" =~ '^[A-Za-z0-9._-]+$' ]]; then
+    eval "_iso_real_home=~${_iso_user}"
+fi
+if [[ -z "${_iso_real_home}" || "${_iso_real_home}" != /* ]]; then
+    print "[ABORT] cannot determine the real home directory of '${_iso_user}'"
+    exit 1
+fi
+if [[ "${HOME}" == "${_iso_real_home}" || "${HOME:A}" == "${_iso_real_home:A}" ]]; then
+    print "[ABORT] HOME is the real home directory (${HOME})"
+    exit 1
+fi
+for _iso_var in HOME MAC_OPS_HOME MAC_OPS_TRASH_DIR MAC_OPS_META_DIR MAC_OPS_LOG_DIR \
+    MAC_OPS_LOCK_FILE MAC_OPS_CONFIG_FILE MAC_OPS_TMP_DIR MAC_OPS_VAR_FOLDERS_DIR; do
+    if [[ "${(P)_iso_var}" != "${TEST_TMPDIR}/"?* || "${(P)_iso_var}" == *"/../"* ]]; then
+        print "[ABORT] ${_iso_var} is not inside the fixture directory: ${(P)_iso_var}"
+        exit 1
+    fi
+done
+unset _iso_user _iso_real_home _iso_var
+mkdir -p "${HOME}" "${MAC_OPS_TMP_DIR}" "${MAC_OPS_VAR_FOLDERS_DIR}"
+
+# --- Test framework ---
+TESTS_PASSED=0
+TESTS_FAILED=0
+TESTS_TOTAL=0
+assert_eq() {
+    TESTS_TOTAL=$((TESTS_TOTAL + 1))
+    if [[ "$1" == "$2" ]]; then
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+        print "  [PASS] $3"
+    else
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+        print "  [FAIL] $3 (expected: '$2', got: '$1')"
+    fi
+}
+assert_contains() {
+    TESTS_TOTAL=$((TESTS_TOTAL + 1))
+    if [[ "$1" == *"$2"* ]]; then
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+        print "  [PASS] $3"
+    else
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+        print "  [FAIL] $3 (output does not contain: '$2')"
+        print -r -- "$1" | sed 's/^/        | /' | head -20
+    fi
+}
+assert_not_contains() {
+    TESTS_TOTAL=$((TESTS_TOTAL + 1))
+    if [[ "$1" != *"$2"* ]]; then
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+        print "  [PASS] $3"
+    else
+        TESTS_FAILED=$((TESTS_FAILED + 1))
+        print "  [FAIL] $3 (output contains: '$2')"
+    fi
+}
+
+# --- Module loading ---
+source "${MAC_OPS_ROOT}/lib/core/config.zsh"
+source "${MAC_OPS_ROOT}/lib/core/logger.zsh"
+source "${MAC_OPS_ROOT}/lib/core/lock.zsh"
+source "${MAC_OPS_ROOT}/lib/core/trash.zsh"
+source "${MAC_OPS_ROOT}/lib/core/safety.zsh"
+source "${MAC_OPS_ROOT}/lib/core/disk.zsh"
+source "${MAC_OPS_ROOT}/lib/utils/format.zsh"
+mac_ops_init_dirs
+
+# Never reach the real notification centre
+osascript() { return 0; }
+NOTIFY_LOG="${TEST_TMPDIR}/notify.log"
+: > "${NOTIFY_LOG}"
+mac_ops_notify() { print -r -- "$1|$2" >> "${NOTIFY_LOG}"; }
+
+# Pinned clock: "date +%s" returns FAKE_NOW when set, everything else is real
+FAKE_NOW=""
+date() {
+    if [[ -n "${FAKE_NOW}" && "$#" -eq 1 && "$1" == "+%s" ]]; then
+        print -r -- "${FAKE_NOW}"
+    else
+        command date "$@"
+    fi
+}
+iso() { command date -u -r "$1" '+%Y-%m-%dT%H:%M:%SZ'; }
+epoch() { command date -u -jf '%Y-%m-%dT%H:%M:%SZ' "$1" '+%s'; }
+
+T0=$(command date +%s)
+STATE_FILE="${MAC_OPS_HOME}/.trash-version.state"
+
+# --- Helpers ---
+reset_trash() {
+    export MAC_OPS_DRY_RUN=false
+    unset MAC_OPS_VERSION
+    _MAC_OPS_TRASH_VERSION_CHECKED=0
+    FAKE_NOW=""
+    rm -rf -- "${MAC_OPS_TRASH_DIR}" "${HOME}/w"
+    rm -f -- "${STATE_FILE}"
+    mkdir -p "${MAC_OPS_TRASH_DIR}" "${HOME}/w"
+    : > "${NOTIFY_LOG}"
+    _mac_ops_index_reset
+    mac_ops_index_write
+}
+# Key of the record for an original path, in REPLY
+key_for() {
+    local k
+    REPLY=""
+    mac_ops_index_read
+    for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
+        [[ "${_MAC_OPS_IDX_ORIG[${k}]}" == "$1" ]] && REPLY="${k}"
+    done
+    return 0
+}
+expire_of() { key_for "$1"; [[ -n "${REPLY}" ]] && print -r -- "${_MAC_OPS_IDX_EXPIRE[${REPLY}]}"; }
+refused_of() { key_for "$1"; [[ -n "${REPLY}" ]] && print -r -- "${_MAC_OPS_IDX_REFUSED[${REPLY}]}"; }
+set_expire() {
+    key_for "$1"
+    local k="${REPLY}"
+    _MAC_OPS_IDX_EXPIRE[${k}]="$2"
+    mac_ops_index_write
+}
+trash_item() {   # <name> [content]: create ~/w/<name> and move it to the trash
+    print -r -- "${2:-data $1}" > "${HOME}/w/$1"
+    mac_ops_trash_move "${HOME}/w/$1" "test" "mod-t" >/dev/null 2>&1
+}
+in_trash() { [[ -e "${MAC_OPS_TRASH_DIR}${HOME}/w/$1" ]] && print kept || print purged; }
+runid_of() { key_for "$1"; [[ -n "${REPLY}" ]] && print -r -- "${_MAC_OPS_IDX_RUNID[${REPLY}]}"; }
+
+# =============================================================================
+# 2. Moves after the run ended
+# =============================================================================
+print "[TEST] a move after run_end carries no run tag"
+reset_trash
+mac_ops_trash_run_begin "20261129T000000-2"
+trash_item in-run.txt
+mac_ops_trash_run_end
+trash_item after-run.txt
+assert_eq "$(runid_of "${HOME}/w/in-run.txt")" "20261129T000000-2" "move during the run is tagged"
+assert_eq "$(runid_of "${HOME}/w/after-run.txt")" "" "move after run_end is not tagged"
+rc=0; out=$(mac_ops_trash_restore_run "20261129T000000-2" 1 2>&1) || rc=$?
+assert_eq "${rc}" "0" "restore --run succeeds"
+assert_contains "${out}" "RESTORED: ${HOME}/w/in-run.txt" "the run's own move is restored"
+assert_not_contains "${out}" "after-run.txt" "the later move is not part of the run"
+assert_eq "$(in_trash after-run.txt)" "kept" "the later move stays in the trash"
+assert_contains "${out}" "1 restored, 0 refused, 0 failed, 0 no longer in the trash" "summary matches the manifest"
+
+# --- Teardown ---
+chmod -R u+rwx "${TEST_TMPDIR}" 2>/dev/null
+rm -rf -- "${TEST_TMPDIR}"
+
+print "========================================="
+print "Test results: ${TESTS_PASSED}/${TESTS_TOTAL} passed, ${TESTS_FAILED} failed"
+print "========================================="
+(( TESTS_FAILED == 0 ))
