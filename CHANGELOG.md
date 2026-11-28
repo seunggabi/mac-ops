@@ -47,6 +47,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are described in `lib/modules/tmp-cleanup.zsh`; the README notes the
   one-day offset of the tmp settings. They are not unified, since that would
   move some items earlier (#60)
+- Behaviour change: a purge pass that runs more than 48 hours after the
+  previous one (recorded in `~/.mac-ops/.trash-purge.state`) and would purge
+  more than half of the trash at once keeps the due items 24 more hours, at
+  most once per item (marked `gap_postponed`), with one WARN. It never purges
+  earlier than before; without a recorded time it does nothing (#60)
+- A verified copy whose source cannot be removed (parent directory not
+  writable) is no longer reported as "Moved to trash" or counted as cleaned.
+  If the source is intact the trashed copy is removed again ("Not moved");
+  if it was partly removed the copy stays, restorable ("Partly moved") (#60)
+- A move made after the run ended no longer carries that run's tag, so
+  `restore --run` restores only what the run's manifest lists (#60)
+- `restore --run` names items whose index record is ignored (quarantined)
+  and counts them as "held by an ignored index record" instead of "no
+  longer in the trash" (#60)
+- An ignored (quarantined) index record is warned about once, not in every
+  process (`~/.mac-ops/.trash-quarantine.state`), and `status` prints an
+  `Ignored:` line with their number (#60)
+- A move refused because `~/.mac-ops/.tmp` cannot hold the open-files list
+  now says so instead of "lsof missing or failed" (#60)
+- `list-trash` and `status` print sizes as "1.5 GB", like every other size
+  (#60)
 
 ### Fixed
 - `install`, `monitor setup`: the plist placeholders are substituted in one
