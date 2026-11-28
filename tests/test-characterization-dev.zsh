@@ -86,7 +86,7 @@ DEV_RUNNING=(npm /opt/cx/bin/npm yarn /opt/cx/bin/yarn pnpm /opt/cx/bin/pnpm
 # cx_open (held open); gradle also has modules-2 (old, dependency artifacts)
 build_dev() {
     local dir="${DEV_DIR[$1]}"
-    char_discard "${dir:h}"
+    char_discard "${dir}"
     make_file "${dir}/cx_old/a" 8
     make_file "${dir}/cx_new/a"
     make_file "${dir}/cx_open/a"
@@ -160,6 +160,55 @@ for DEV_TOOL in npm yarn pnpm pip gradle; do
     assert_first_line cx_old "[DEBUG] Protected, skipped (dev-cleanup): ${dir}/cx_old (reason: open-file list unavailable)" "${DEV_TOOL} no lsof real: reason line"
     print ""
 done
+
+# =============================================================================
+# mac_ops_dev_cleanup over every tool at once (Xcode DerivedData, the five
+# package managers, CocoaPods). CocoaPods hands items to the trash in dry-run
+# too but counts only in real mode.
+# =============================================================================
+PODS="${HOME}/Library/Caches/CocoaPods"
+DERIVED="${HOME}/Library/Developer/Xcode/DerivedData"
+build_dev_all() {
+    local t
+    ALL_BYTES=0
+    for t in npm yarn pnpm pip gradle; do
+        build_dev "${t}"
+        ALL_BYTES=$((ALL_BYTES + OLD_BYTES))
+    done
+    char_discard "${PODS}"; char_discard "${HOME}/Library/Developer"
+    make_file "${PODS}/cx_old/a" 8; make_file "${PODS}/cx_new/a"
+    make_file "${DERIVED}/cx_old/a" 8; make_file "${DERIVED}/cx_new/a"
+    make_old "${PODS}"; make_old "${HOME}/Library/Developer"
+    touch "${PODS}/cx_new/a" "${DERIVED}/cx_new/a"
+    ALL_BYTES=$((ALL_BYTES + $(char_du_bytes "${PODS}/cx_old" "${DERIVED}/cx_old")))
+}
+case_dev_all() {
+    local t
+    char_record_trash
+    CHAR_LSOF_OPEN=""
+    for t in npm yarn pnpm pip gradle; do CHAR_LSOF_OPEN+="${DEV_DIR[$t]}/cx_open/a"$'\n'; done
+    mac_ops_dev_cleanup
+}
+
+print "[TEST] dev_cleanup_entry"
+DEV_ALL_REAL="${DERIVED}/cx_old|Xcode DerivedData cleanup|dev-cleanup
+${PODS}/cx_old|CocoaPods cache cleanup|dev-cleanup"
+for t in npm yarn pnpm pip gradle; do
+    DEV_ALL_REAL+=$'\n'"${DEV_DIR[$t]}/cx_old|${DEV_REASON[$t]}|dev-cleanup"
+done
+build_dev_all
+MAC_OPS_DRY_RUN=true char_case case_dev_all
+assert_no_unexpected "dev entry dry-run"
+# characterization: current behaviour, see #60 (dry-run lists Xcode and CocoaPods items, not the five package managers)
+assert_set "${CASE_MOVES}" "${DERIVED}/cx_old|Xcode DerivedData cleanup|dev-cleanup
+${PODS}/cx_old|CocoaPods cache cleanup|dev-cleanup" "dev entry dry-run: exact candidate set"
+assert_eq "${CASE_COUNTERS}" "0 0 0 0" "dev entry dry-run: counters"
+build_dev_all
+MAC_OPS_DRY_RUN=false char_case case_dev_all
+assert_no_unexpected "dev entry real"
+assert_set "${CASE_MOVES}" "${DEV_ALL_REAL}" "dev entry real: exact candidate set"
+assert_eq "${CASE_COUNTERS}" "7 ${ALL_BYTES} 0 0" "dev entry real: counters (+1 per tool block that moved something)"
+print ""
 
 # --- Teardown ---
 mkdir -p "/tmp${TEST_TMPDIR:h}"

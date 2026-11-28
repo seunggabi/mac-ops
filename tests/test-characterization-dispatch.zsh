@@ -174,7 +174,7 @@ for flag in CACHE_CLEANUP TMP_CLEANUP LOG_CLEANUP ORPHAN_APP_CLEANUP; do
     [[ "${flag}" == ORPHAN_APP_CLEANUP ]] && want=$(print -r -- "${DEFAULT_FILE_FUNCS}" | grep -v orphan_app)
     assert_set "${RAN}" "${want}" "env MAC_OPS_MODULE_${flag}_ENABLED=false: that module no longer runs"
 done
-# characterization: current behaviour, see #60 (an inexact "on" spelling never enables a module)
+# An inexact "on" spelling never enables a module (documented in lib/core/config.zsh)
 run_dispatch "" "MAC_OPS_MODULE_DOCKER_CLEANUP_ENABLED=yes" ""
 assert_set "${RAN}" "${DEFAULT_FILE_FUNCS}" "env DOCKER_CLEANUP_ENABLED=yes: docker does not run"
 run_dispatch "" "MAC_OPS_MODULE_CACHE_CLEANUP_ENABLED=off" ""

@@ -481,6 +481,7 @@ for mode in true false; do
     # characterization: current behaviour, see #60 (no open-file check before the move: com.cxv.openitem)
     assert_set "${CASE_MOVES}" "${OA_CACHE_SET}" "orphan-app DataAction=report (dry-run=${mode}): exact candidate set"
 done
+CASE_OUT=$(print -r -- "${CASE_OUT}" | sed -n '/Orphan data scan: /,$p')
 assert_contains "${CASE_OUT}" "[INFO] Orphan app data reported, not moved: ${OA_SUPPORT}/com.cxv.dataplain (settings/data location, set MAC_OPS_ORPHAN_APP_DATA_ACTION=trash to move)" "orphan-app report: data orphan is reported"
 assert_contains "${CASE_OUT}" "[INFO] Orphan Preference reported, not moved: ${OA_PREFS}/com.cxv.pref.plist (settings/data location" "orphan-app report: preference orphan is reported"
 
@@ -492,6 +493,9 @@ for mode in true false; do
 ${OA_SUPPORT}/com.cxv.dataplain|orphan-app-data|orphan-app-cleanup
 ${OA_PREFS}/com.cxv.pref.plist|orphan-app-preference|orphan-app-cleanup" "orphan-app DataAction=trash (dry-run=${mode}): exact candidate set"
 done
+# The installed-app collection logs the real machine's apps (DEBUG): only the
+# scan output, from the first scan line on, is searched for reason lines
+CASE_OUT=$(print -r -- "${CASE_OUT}" | sed -n '/Orphan data scan: /,$p')
 assert_first_line com.cxv.toonew "[DEBUG] Recently modified, skipped: com.cxv.toonew" "orphan-app: fresh entry, first line"
 assert_first_line com.cxv.innerfresh "[DEBUG] Recently modified file inside, skipped: ${OA_CACHES}/com.cxv.innerfresh/a" "orphan-app: fresh file inside, first line"
 assert_first_line com.cxv.ahnlabx "[DEBUG] Security software keyword protected: com.cxv.ahnlabx" "orphan-app: security entry, first line"
