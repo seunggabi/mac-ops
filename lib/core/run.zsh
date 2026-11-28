@@ -44,7 +44,7 @@ mac_ops_run_start() {
   _MAC_OPS_RUN_STATE="active"
   _MAC_OPS_RUN_LOCKED=false
   mac_ops_log_line_count; MAC_OPS_RUN_LOG_START="${REPLY}"
-  _mac_ops_trash_volume_free_kb; MAC_OPS_RUN_FREE_KB_BEFORE="${REPLY}"
+  mac_ops_trash_volume_free_kb; MAC_OPS_RUN_FREE_KB_BEFORE="${REPLY}"
 
   # Dry-run: no move list and no manifest
   MAC_OPS_RUN_MOVES_FILE=""
@@ -187,7 +187,7 @@ _mac_ops_run_write_manifest() {
   local errors warnings free_after ended
   mac_ops_log_count_since "${MAC_OPS_RUN_LOG_START}" ERROR; errors="${REPLY}"
   mac_ops_log_count_since "${MAC_OPS_RUN_LOG_START}" WARN; warnings="${REPLY}"
-  _mac_ops_trash_volume_free_kb; free_after="${REPLY}"
+  mac_ops_trash_volume_free_kb; free_after="${REPLY}"
   ended="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
   # Moves and per-module counts from the move list

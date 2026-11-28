@@ -1878,6 +1878,15 @@ _mac_ops_trash_volume_free_kb() {
 }
 
 # -----------------------------------------------------------------------------
+# Public: free space (KB) of the volume holding the trash. Result in REPLY
+# (empty if df fails). Used for the run manifest.
+# Usage: mac_ops_trash_volume_free_kb
+# -----------------------------------------------------------------------------
+mac_ops_trash_volume_free_kb() {
+  _mac_ops_trash_volume_free_kb
+}
+
+# -----------------------------------------------------------------------------
 # Remove empty leftover directories in the trash, deepest first, except an
 # indexed trash path (a trashed empty directory must stay restorable) and
 # the parent directories of indexed paths. The caller holds the index lock
