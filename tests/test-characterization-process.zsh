@@ -146,15 +146,15 @@ assert_contains "${CASE_OUT}" "Zombie PID 9999811: parent cxnormal(9999801) is n
 
 MAC_OPS_DRY_RUN=false char_case case_zombie_no_protect
 assert_no_unexpected "zombie without the protected-process check"
-# characterization: current behaviour, see #60 (fails open: the protected parent is signalled)
-assert_set "${CASE_SIGNALS}" "kill -CHLD 9999801
-kill -CHLD 9999802" "zombie without the protected-process check: Finder parent gets SIGCHLD too"
+# Fails closed (#77): without the protected-process check no parent is signalled
+assert_set "${CASE_SIGNALS}" "" "zombie without the protected-process check: no parent gets SIGCHLD"
+assert_contains "${CASE_OUT}" "Zombie PID 9999812: parent Finder(9999802) is never signalled (protected process check unavailable)" "zombie without the protected-process check: reason"
 
 MAC_OPS_DRY_RUN=false char_case case_zombie_no_ignore
 assert_no_unexpected "zombie without the ignore check"
-# characterization: current behaviour, see #60 (fails open: the user-ignored parent is signalled)
-assert_set "${CASE_SIGNALS}" "kill -CHLD 9999801
-kill -CHLD 9999803" "zombie without the ignore check: ignored parent gets SIGCHLD too"
+# Fails closed (#77): without the ignore check no parent is signalled
+assert_set "${CASE_SIGNALS}" "" "zombie without the ignore check: no parent gets SIGCHLD"
+assert_contains "${CASE_OUT}" "Zombie PID 9999813: parent cxignored(9999803) is never signalled (user ignore check unavailable)" "zombie without the ignore check: reason"
 print ""
 
 # =============================================================================
@@ -220,17 +220,16 @@ assert_contains "${CASE_OUT}" "Orphan process candidate rejected: PID 9999901 ($
 
 MAC_OPS_DRY_RUN=false char_case case_orphan_no_protect
 assert_no_unexpected "orphan without the protected-process check"
-# characterization: current behaviour, see #60 (fails closed only because "! <missing command>" is true)
+# Fails closed (#77), and says why: the check is unavailable, the process is not protected
 assert_eq "${CASE_SIGNALS}|${CASE_COUNTERS}" "|0 0 0 0" "orphan without the protected-process check: no signal, nothing counted"
-assert_contains "${CASE_OUT}" "Orphan process candidate rejected: PID 9999901 (${O_WORKER}): protected process" "orphan without the protected-process check: every candidate reads as protected"
-assert_not_contains "${CASE_OUT}" "protected process check unavailable" "orphan without the protected-process check: the reason is the match reason, not 'check unavailable'"
+assert_contains "${CASE_OUT}" "Orphan process candidate rejected: PID 9999901 (${O_WORKER}): protected process check unavailable" "orphan without the protected-process check: every candidate is refused as 'check unavailable'"
+assert_not_contains "${CASE_OUT}"$'\n' "PID 9999901 (${O_WORKER}): protected process"$'\n' "orphan without the protected-process check: the reason is not the match reason"
 
 MAC_OPS_DRY_RUN=false char_case case_orphan_no_ignore
 assert_no_unexpected "orphan without the ignore check"
-# characterization: current behaviour, see #60 (fails open: the user-ignored process is signalled)
-assert_set "${CASE_SIGNALS}" "kill -TERM 9999901
-kill -TERM 9999903" "orphan without the ignore check: ignored process gets SIGTERM too"
-assert_eq "${CASE_COUNTERS}" "0 0 2 0" "orphan without the ignore check: counters"
+# Fails closed (#77): without the ignore check no process is signalled
+assert_set "${CASE_SIGNALS}" "" "orphan without the ignore check: no process gets SIGTERM"
+assert_eq "${CASE_COUNTERS}" "0 0 0 0" "orphan without the ignore check: counters"
 print ""
 
 # =============================================================================
