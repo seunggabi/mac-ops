@@ -1224,13 +1224,13 @@ _mac_ops_open_files_list() {
   _mac_ops_lsof_names | grep '^n/' > "${tmp_list}" 2>/dev/null
   rcs=("${pipestatus[@]}")
 
-  if [[ "${rcs[1]}" == "0" && -s "${tmp_list}" ]] && ! mv -f "${tmp_list}" "${list_file}" 2>/dev/null; then
-    rm -f "${tmp_list}" 2>/dev/null || true
-    _MAC_OPS_OPEN_FILES_ERR="cannot write the open-files list ${list_file}"
-    return 1
-  fi
   if [[ "${rcs[1]}" != "0" || ! -s "${tmp_list}" ]]; then
     rm -f "${tmp_list}" 2>/dev/null || true
+    return 1
+  fi
+  if ! mv -f "${tmp_list}" "${list_file}" 2>/dev/null; then
+    rm -f "${tmp_list}" 2>/dev/null || true
+    _MAC_OPS_OPEN_FILES_ERR="cannot write the open-files list ${list_file}"
     return 1
   fi
 
