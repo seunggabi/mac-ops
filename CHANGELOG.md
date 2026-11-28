@@ -95,46 +95,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and are already part of "System Cache"; they are still listed, marked
   "(included in System Cache)", but no longer added again. The `/tmp` figure
   no longer adds the scan root on top of its own children (#60)
-
-## [1.5.2] - 2026-11-29
-
-Follow-up fixes from the 1.5.0 and 1.5.1 reviews. Two behaviour changes in the
-trash (both only keep items longer), stricter process-kill checks, and safer
-agent install and uninstall.
-
-### Changed
-- CHANGELOG: 1.1.0 to 1.1.8 have one entry each with its release date, and
-  1.1.0, 1.1.5 and 1.3.0 say more exactly what changed (#60)
-- `run --dry-run` by hand while another run holds the lock now prints
-  "Nothing was previewed: run PID <pid> holds the run lock (started <age>
-  ago)" on stderr and exits 1 instead of exiting 0 having previewed nothing.
-  A scheduled run and a real run that meet the lock still exit 0 (#68)
-- `monitor kill` now also skips security software (executable path or name
-  matches the shared security keywords) and the shell it was started from
-  and every parent process of it. Both checks fail closed: when the keyword
-  helper is not loaded or the parent chain cannot be read, nothing is
-  signalled. Before, only the protected-name list was checked (#68)
-- Behaviour change: a restore refused because the original location exists
-  again keeps the trashed copy for a full retention period from the refusal
-  (never shortened), says until when and where it is, and `status` /
-  `list-trash` count such items. Before: the copy expired on its old schedule
-  with no notice (#75)
-- Behaviour change: the first real purge pass of a different mac-ops version
-  keeps anything due in that pass 24 more hours, at most once per item (the
-  item is marked `version_postponed`; a failed version record or two
-  alternating versions cannot postpone it again), and when it postponed
-  something it warns and notifies once (old/new version, item count, items
-  expiring within 24 hours, earliest expiry); a version that cannot be
-  recorded is logged as ERROR and then nothing is notified. When the
-  postponement cannot be saved, only
-  items due less than 24 hours ago are kept, for that pass, with an ERROR
-  and no notice; the rest are purged as before. `status` shows the recorded
-  version. 1.5.1 and earlier record no version, so the first purge after
-  upgrading from them counts as a version change (the notice says "an
-  unknown earlier version"). Before: an upgrade could purge at once with no
-  notice (#75)
-
-### Fixed
 - A parallel module that runs past `ParallelTimeoutSeconds` is now ended
   with its child processes (a `find`, a copy): SIGTERM to the module and
   every process below it, then SIGKILL after 1 s to the same processes
@@ -177,6 +137,46 @@ agent install and uninstall.
   `mac_ops_is_process_protected` in the process modules and `monitor
   kill`; the old name is kept for compatibility. `monitor kill` now refuses
   every PID when the protected-process helper is not loaded (#60)
+
+## [1.5.2] - 2026-11-29
+
+Follow-up fixes from the 1.5.0 and 1.5.1 reviews. Two behaviour changes in the
+trash (both only keep items longer), stricter process-kill checks, and safer
+agent install and uninstall.
+
+### Changed
+- CHANGELOG: 1.1.0 to 1.1.8 have one entry each with its release date, and
+  1.1.0, 1.1.5 and 1.3.0 say more exactly what changed (#60)
+- `run --dry-run` by hand while another run holds the lock now prints
+  "Nothing was previewed: run PID <pid> holds the run lock (started <age>
+  ago)" on stderr and exits 1 instead of exiting 0 having previewed nothing.
+  A scheduled run and a real run that meet the lock still exit 0 (#68)
+- `monitor kill` now also skips security software (executable path or name
+  matches the shared security keywords) and the shell it was started from
+  and every parent process of it. Both checks fail closed: when the keyword
+  helper is not loaded or the parent chain cannot be read, nothing is
+  signalled. Before, only the protected-name list was checked (#68)
+- Behaviour change: a restore refused because the original location exists
+  again keeps the trashed copy for a full retention period from the refusal
+  (never shortened), says until when and where it is, and `status` /
+  `list-trash` count such items. Before: the copy expired on its old schedule
+  with no notice (#75)
+- Behaviour change: the first real purge pass of a different mac-ops version
+  keeps anything due in that pass 24 more hours, at most once per item (the
+  item is marked `version_postponed`; a failed version record or two
+  alternating versions cannot postpone it again), and when it postponed
+  something it warns and notifies once (old/new version, item count, items
+  expiring within 24 hours, earliest expiry); a version that cannot be
+  recorded is logged as ERROR and then nothing is notified. When the
+  postponement cannot be saved, only
+  items due less than 24 hours ago are kept, for that pass, with an ERROR
+  and no notice; the rest are purged as before. `status` shows the recorded
+  version. 1.5.1 and earlier record no version, so the first purge after
+  upgrading from them counts as a version change (the notice says "an
+  unknown earlier version"). Before: an upgrade could purge at once with no
+  notice (#75)
+
+### Fixed
 - cache, browser: every item now passes the protected-path check
   (whitelist) before it is moved; cache bundle directories and browser
   cache items were not checked one by one. An item matched by an ignore
