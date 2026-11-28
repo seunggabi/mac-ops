@@ -251,8 +251,10 @@ mac_ops_is_process_protected() {
 #   refuse    refuse, reason "<what> check unavailable"
 #   as-match  refuse with the same reason as a match
 #   skip      skip the check (fails OPEN)
-# The skip and as-match entries reproduce today's behaviour and are pinned by
-# tests/test-characterization-process.zsh; see #60 before changing them.
+# Every profile uses refuse (#60, #77): when a safety helper is not loaded, no
+# process is signalled. No profile uses skip or as-match; skip would make that
+# check fail open again. tests/test-characterization-process.zsh pins the
+# missing-helper behaviour of both killers.
 #
 # Profiles:
 #   zombie       complete: every name/path check for a zombie's parent
@@ -273,9 +275,9 @@ mac_ops_process_may_signal() {
 
   # orphan-path and orphan-name are partial stages: run both (see above)
   case "${profile}" in
-    zombie)      checks=(security:refuse protected:skip ignore-name:skip) ;;
+    zombie)      checks=(security:refuse protected:refuse ignore-name:refuse) ;;
     orphan-path) checks=(security:refuse) ;;
-    orphan-name) checks=(protected:as-match ignore-name-or-path:skip) ;;
+    orphan-name) checks=(protected:refuse ignore-name-or-path:refuse) ;;
     *)
       REPLY="unknown process safety profile '${profile}'"
       return 2
