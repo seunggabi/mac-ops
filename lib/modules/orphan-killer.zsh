@@ -471,6 +471,8 @@ _mac_ops_orphan_exe_filtered() {
   # Protected processes, then user ignore rules on the executable name or the
   # full executable path (lib/core/safety.zsh). Fails closed when the decision
   # function is not loaded. REPLY stays local to this function.
+  # orphan-name is a PARTIAL stage: it does not check security software. That
+  # is the orphan-path stage in _mac_ops_orphan_classify; both must run.
   local REPLY=""
   if ! { (( ${+functions[mac_ops_process_may_signal]} )) && \
          mac_ops_process_may_signal orphan-name "${proc_name}" "${exe}"; }; then
@@ -516,6 +518,9 @@ _mac_ops_orphan_classify() {
   # Security software (lib/core/safety.zsh). Fails closed: without the
   # security keyword check, or without the decision function, no process is a
   # candidate. REPLY stays local to this function.
+  # orphan-path is a PARTIAL stage: it checks security software only. The
+  # protected and ignore checks are the orphan-name stage in
+  # _mac_ops_orphan_exe_filtered; both must run.
   local REPLY=""
   if ! { (( ${+functions[mac_ops_process_may_signal]} )) && \
          mac_ops_process_may_signal orphan-path "${exe##*/}" "${exe}"; }; then

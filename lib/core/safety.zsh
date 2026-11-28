@@ -253,6 +253,17 @@ mac_ops_is_process_protected() {
 #   skip      skip the check (fails OPEN)
 # The skip and as-match entries reproduce today's behaviour and are pinned by
 # tests/test-characterization-process.zsh; see #60 before changing them.
+#
+# Profiles:
+#   zombie       complete: every name/path check for a zombie's parent
+#   orphan-path  PARTIAL STAGE: security only
+#   orphan-name  PARTIAL STAGE: protected and user ignore only
+# orphan-path and orphan-name are two halves of one decision, split so that
+# orphan-killer logs the same first reason as before. A caller must run BOTH
+# (orphan-killer runs orphan-path in _mac_ops_orphan_classify and orphan-name
+# in _mac_ops_orphan_exe_filtered). Either one alone answers "may signal" for
+# a process the other refuses (orphan-path: a protected name; orphan-name:
+# security software).
 # Usage: mac_ops_process_may_signal <profile> <process name> <executable path>
 # -----------------------------------------------------------------------------
 mac_ops_process_may_signal() {
@@ -260,6 +271,7 @@ mac_ops_process_may_signal() {
   local -a checks
   local token="" check="" missing="" what="" matched="" reason="" unloaded=0
 
+  # orphan-path and orphan-name are partial stages: run both (see above)
   case "${profile}" in
     zombie)      checks=(security:refuse protected:skip ignore-name:skip) ;;
     orphan-path) checks=(security:refuse) ;;
