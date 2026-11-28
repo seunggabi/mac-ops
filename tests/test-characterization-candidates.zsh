@@ -328,8 +328,9 @@ check_cache_reasons() {
     assert_reason cx_open "reason: open by a running process" "${m}: open item reason"
     assert_reason cx_big "Size guard: skipped ${CACHES}/cx_big" "${m}: oversized item reason" WARN
     assert_reason cx_ign "User ignore (path)" "${m}: user-ignored item reason"
-    # characterization: current behaviour, see #60 (an ignored item is announced as being cleaned first)
-    assert_reason cx_ign "Cache directory cleanup: cx_ign" "${m}: user-ignored item is announced as cleaned"
+    # The ignore rules are checked before the clean is announced (#71)
+    assert_not_contains "${CASE_OUT}" "Cache directory cleanup: cx_ign" "${m}: user-ignored item is not announced as cleaned"
+    assert_reason cx_wl "Protected path: ${CACHES}/cx_wl" "${m}: whitelisted bundle directory reason" WARN
     assert_reason cx_topwl "Protected path: ${CACHES}/cx_topwl" "${m}: whitelisted top-level file reason" WARN
     assert_reason com.example.running "Running app cache protected" "${m}: running app reason"
     assert_reason com.example.installed "Installed app cache protected" "${m}: installed app reason"
@@ -349,10 +350,9 @@ for mode in true false; do
     build_cache_fixture
     MAC_OPS_DRY_RUN=${mode} char_case case_cache
     assert_no_unexpected "cache (dry-run=${mode})"
-    # characterization: current behaviour, see #60 (cx_wl: a bundle directory is never checked against the whitelist)
+    # A whitelisted bundle directory (cx_wl) is not a candidate (#71)
     assert_set "${CASE_MOVES}" "${CACHES}/cx_plain|cache-expired|cache-cleanup
 ${CACHES}/cx_age31|cache-expired|cache-cleanup
-${CACHES}/cx_wl|cache-expired|cache-cleanup
 ${CACHES}/pnpm|cache-expired|cache-cleanup
 ${CACHES}/cx_topfile|cache-expired|cache-cleanup" "cache (dry-run=${mode}): exact candidate set"
     check_cache_reasons "${mode}"

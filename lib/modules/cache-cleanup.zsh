@@ -155,19 +155,24 @@ mac_ops_cache_cleanup() {
     fi
 
     if [[ ${age_seconds} -ge ${threshold_seconds} ]]; then
-      dir_size=$(mac_ops_get_dir_size "${bundle_dir}")
+      # Same order as log/tmp: protected path, size guard, user ignore rules,
+      # and only then announce the clean
+      if ! mac_ops_is_path_safe "${bundle_dir}"; then
+        continue
+      fi
 
       # (the guard logs the WARN with the limit, or DEBUG if it vanished)
       if ! mac_ops_check_size_guard "${bundle_dir}"; then
         continue
       fi
 
-      mac_ops_log_info "Cache directory cleanup: ${bundle_name} (${file_count} files, $(mac_ops_format_bytes ${dir_size}))"
-
       if mac_ops_ignore_check_path "${bundle_dir}"; then
         mac_ops_log_debug "User ignore (path): ${bundle_dir}"
         continue
       fi
+
+      dir_size=$(mac_ops_get_dir_size "${bundle_dir}")
+      mac_ops_log_info "Cache directory cleanup: ${bundle_name} (${file_count} files, $(mac_ops_format_bytes ${dir_size}))"
 
       if mac_ops_trash_move "${bundle_dir}" "cache-expired" "cache-cleanup"; then
         MAC_OPS_CLEANED_COUNT=$((${MAC_OPS_CLEANED_COUNT:-0} + file_count))
