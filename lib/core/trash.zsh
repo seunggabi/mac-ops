@@ -2808,10 +2808,12 @@ mac_ops_trash_expire() {
   if [[ ${#remove_keys[@]} -gt 0 || ${restamped} -gt 0 ]]; then
     mac_ops_index_write || true
   fi
-  # Time of this real pass, for the next pass's long-gap guard (a failure
-  # only leaves the guard on its older time: still at most once per record)
-  if [[ "${dry}" != true ]]; then
-    _mac_ops_trash_pass_record "${now_epoch}" || true
+  # Time of this real pass, for the next pass's long-gap guard. A failure
+  # leaves the guard on the older time, so every pass may look like a long
+  # gap: still at most one postponement per record. One ERROR per pass.
+  if [[ "${dry}" != true ]] && ! _mac_ops_trash_pass_record "${now_epoch}"; then
+    _mac_ops_trash_pass_file
+    mac_ops_log_error "Cannot record the purge pass time in ${REPLY:-MAC_OPS_HOME} (not a regular writable file); the next pass may treat every pass as a long gap (each trash record is postponed at most once)"
   fi
 
   # Clean up empty directories
