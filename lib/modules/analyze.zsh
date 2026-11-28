@@ -201,18 +201,44 @@ mac_ops_analyze() {
   fi
 
   # 11. /private/var/folders (current user files only)
+  # Only the top-most directories the user owns are measured: the per-user
+  # directory (<xx>/<id>) and its C, T, X, 0 children are all owned by the
+  # user, and adding each of them counted the same blocks two or three
+  # times. APFS clone directories (*.code_sign_clone) share their blocks
+  # with the original app, so they are reported separately and are not
+  # part of the reclaimable figure.
   category_name="System Temp Folders"
   target_path="${MAC_OPS_VAR_FOLDERS_DIR:-/private/var/folders}"
   if [[ -d "${target_path}" ]]; then
     user_var_size=0
+    local -a var_roots=()
+    local var_root="" var_nested=false clone_dir="" clone_size=0
     while IFS= read -r item; do
+      var_nested=false
+      for var_root in "${var_roots[@]}"; do
+        if [[ "${item}" == "${var_root}/"* ]]; then
+          var_nested=true
+          break
+        fi
+      done
+      [[ "${var_nested}" == "true" ]] && continue
+      var_roots+=("${item}")
       item_size=$(mac_ops_get_dir_size "${item}")
       user_var_size=$((user_var_size + item_size))
-    done < <(find "${target_path}" -maxdepth 3 -type d -user "${current_user}" 2>/dev/null)
+      while IFS= read -r clone_dir; do
+        item_size=$(mac_ops_get_dir_size "${clone_dir}")
+        clone_size=$((clone_size + item_size))
+      done < <(find "${item}" -type d -name '*.code_sign_clone' -prune 2>/dev/null)
+    done < <(find "${target_path}" -maxdepth 3 -type d -user "${current_user}" 2>/dev/null | LC_ALL=C sort)
+    user_var_size=$((user_var_size - clone_size))
+    (( user_var_size < 0 )) && user_var_size=0
     formatted_size=$(mac_ops_format_bytes "${user_var_size}")
     print -- "$(mac_ops_color_blue '●') ${category_name}: ${formatted_size}"
+    if (( clone_size > 0 )); then
+      print -- "  $(mac_ops_color_green '└─') APFS clones (not reclaimable: shares blocks with the original): $(mac_ops_format_bytes "${clone_size}")"
+    fi
     total_bytes=$((total_bytes + user_var_size))
-    mac_ops_log_debug "System temp folders: ${formatted_size}"
+    mac_ops_log_debug "System temp folders: ${formatted_size} (APFS clones excluded: ${clone_size} bytes)"
   else
     print -- "$(mac_ops_color_blue '●') ${category_name}: N/A"
   fi

@@ -87,27 +87,27 @@ A real restore prints `RESTORED: <path>` for each item. It prints `REFUSED (dest
 
 ## Command reference
 
-This matches `mac-ops help` in v1.5.0. The last column says what each command changes on disk or which processes it signals. Apart from that, most commands create `~/.mac-ops` if it is missing and append to its log; `status`, `runs`, `list-trash`, `help` and `version` write nothing.
+This matches `mac-ops help`. The last column says what each command changes on disk or which processes it signals. Apart from that, most commands create `~/.mac-ops` if it is missing and append to its log; `status`, `runs`, `list-trash`, `help` and `version` write nothing.
 
 | Command | What it does | Changes |
 |---|---|---|
 | `run` | Run the enabled modules (the default command) | Moves items to the trash and purges expired trash items. Opt-in only: `brew` and Docker `prune` delete permanently, `zombie`/`orphan` with an action send signals |
-| `run --dry-run` | Preview a run | Nothing moved, deleted or signalled |
+| `run --dry-run` | Preview a run. If another run holds the lock, nothing is previewed: it says so on stderr (holder PID, lock age) and exits 1 | Nothing moved, deleted or signalled |
 | `analyze` | Disk space report of the cleanup targets | Read-only |
-| `monitor` / `monitor --hours` | Memory and CPU dashboard from the 7-day history | Read-only |
+| `monitor` / `monitor show` / `monitor --hours` | Memory and CPU dashboard from the 7-day history (`--hours`: hourly sparklines; after `monitor`, `-h` means `--hours`, not help) | Read-only |
 | `monitor top [N]` | Top N processes by memory (default 10) | Read-only |
-| `monitor kill [M]` | List processes using more than M MB (default 500); asks which PIDs to end | Sends SIGTERM to the PIDs you enter (never to protected processes) |
+| `monitor kill [M]` | List processes using more than M MB (default 500); asks which PIDs to end | Sends SIGTERM to the PIDs you enter, never to protected processes, security software, or the shell you ran it from and its parent processes (if either check cannot run, nothing is signalled) |
 | `monitor collect` | Record one memory/CPU snapshot | Appends to `~/.mac-ops/monitor/<date>.csv`, deletes its own CSVs older than 7 days |
 | `monitor setup` / `unsetup` | Install or remove the snapshot agent (every 5 minutes) | Writes or removes `~/Library/LaunchAgents/com.mac-ops.monitor.plist` and loads or unloads it |
 | `status` | Health, trash and disk status, agent paths | Read-only |
 | `restore <path>` | Put one item back from the trash | Moves it back, refuses if the original location exists |
-| `restore --run <run-id>` | Put back every item of one run that is still in the trash | Same, item by item |
+| `restore --run <run-id>` (or `--run=<run-id>`) | Put back every item of one run that is still in the trash | Same, item by item |
 | `runs [N]` | List the last N runs (default 20) | Read-only |
 | `list-trash` | List the trash with expiry times | Read-only |
 | `purge` | Delete expired trash items now | **Permanently deletes** expired items |
 | `install` / `uninstall` | Enable or disable the hourly job | Writes or removes `~/Library/LaunchAgents/com.mac-ops.cleanup.plist` and loads or unloads it |
 | `config` | Every setting with its effective value and source | Read-only |
-| `help`, `version` | Help text, version | Read-only |
+| `help` (`-h`, `--help`), `version` (`-v`, `--version`) | Help text, version | Read-only |
 
 Options: `--dry-run` (preview; also honoured by `restore`, `purge`, `install`, `uninstall` and `monitor setup` / `unsetup`), `--module=NAME` (run only that module, even when it is disabled), `--verbose`, `--force` (ignore the size guard), and `--scheduled` (set by launchd).
 
@@ -436,7 +436,9 @@ mac-ops install
 mac-ops uninstall
 ```
 
-With a Homebrew install the agent is registered with the version-independent `$(brew --prefix)/opt/mac-ops/libexec/bin/mac-ops` path, so it keeps working after `brew upgrade mac-ops`. `mac-ops status` reports an installed plist whose program path does not exist (BROKEN) or is a versioned `Cellar/mac-ops/<version>` path that the next upgrade deletes (STALE), together with the exact command that fixes it: `mac-ops monitor unsetup && mac-ops monitor setup` for the monitor agent, `mac-ops uninstall && mac-ops install` for the cleanup agent.
+With a Homebrew install the agent is registered with the version-independent `$(brew --prefix)/opt/mac-ops/libexec/bin/mac-ops` path, so it keeps working after `brew upgrade mac-ops`. `mac-ops status` reports an installed plist whose program path does not exist or is not executable (BROKEN, with which of the two in the message) or is a versioned `Cellar/mac-ops/<version>` path that the next upgrade deletes (STALE), together with the exact command that fixes it: `mac-ops monitor unsetup && mac-ops monitor setup` for the monitor agent, `mac-ops uninstall && mac-ops install` for the cleanup agent.
+
+The agents' launchd logs go to `$MAC_OPS_HOME/.logs` (default `~/.mac-ops/.logs`). When `MAC_OPS_HOME` is set to another absolute path at install time, it is also written into the plist's `EnvironmentVariables`, so the scheduled runs use that home too.
 
 ### Removing mac-ops
 
@@ -449,7 +451,7 @@ mac-ops monitor unsetup     # monitor agent (com.mac-ops.monitor), if you set it
 brew uninstall mac-ops
 ```
 
-Remove any crontab lines you added yourself (`crontab -e`). `~/.mac-ops` (trash, logs, run manifests, config) is kept; delete it by hand only when nothing in the trash is needed.
+From a source checkout, `./uninstall.sh` does both agent steps (through `mac-ops uninstall` and `mac-ops monitor unsetup`) and removes crontab lines containing `mac-ops`; both steps run with dry run off, whatever `DryRun` or `MAC_OPS_DRY_RUN` say, and it exits non-zero and names what was not removed if `bin/mac-ops` is missing, a step fails or an agent's plist is still there afterwards. Otherwise remove any crontab lines you added yourself (`crontab -e`). `~/.mac-ops` (trash, logs, run manifests, config) is kept; delete it by hand only when nothing in the trash is needed.
 
 ### Method 2: crontab
 

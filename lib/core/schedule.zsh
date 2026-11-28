@@ -9,9 +9,15 @@
 # Public interface (every result is in the MAC_OPS_SCHEDULE associative array;
 # label and plist are always set):
 #   mac_ops_schedule_install <cleanup|monitor>
-#       Render the template and (re)load the agent. Sets program. Returns 1
-#       (after logging an ERROR) when the template is missing or launchctl
-#       did not load it. A dry run logs what it would do and returns 0.
+#       Render the template and (re)load the agent. Sets program. Values are
+#       XML-escaped and substituted literally; the result is checked with
+#       plutil -lint before the installed plist is touched, so a failed
+#       render leaves the old agent as it was. Log paths are under
+#       MAC_OPS_HOME; a non-default MAC_OPS_HOME is also passed to the agent
+#       (EnvironmentVariables), so the agent and its logs use the same home.
+#       Returns 1 (after logging an ERROR) when the template is missing,
+#       MAC_OPS_HOME is not absolute, the render is not a valid plist or
+#       launchctl did not load it. A dry run logs what it would do, returns 0.
 #   mac_ops_schedule_remove <cleanup|monitor>
 #       Unload the agent and delete its plist. Sets result to "absent" (no
 #       plist), "dry-run" (logged, nothing changed) or "removed". Returns 0.
@@ -26,7 +32,11 @@
 #         program       program path in the plist ("" when unreadable) and
 #                       program_state: OK, BROKEN (unreadable or not an
 #                       existing executable) or STALE (versioned Homebrew
-#                       Cellar path, deleted by the next "brew upgrade")
+#                       Cellar path, deleted by the next "brew upgrade").
+#                       For BROKEN, program_problem says why: unreadable
+#                       (no path in the plist), missing (no such file) or
+#                       not-executable (exists, no execute permission);
+#                       "" otherwise
 #       Returns 0 (1 only for an unknown agent or field name).
 # Everything else here is private. Tests replace _mac_ops_agent_loaded and
 # call _mac_ops_agent_interval / _mac_ops_agent_bin_path directly.
@@ -137,6 +147,42 @@ _mac_ops_agent_interval() {
 }
 
 # -----------------------------------------------------------------------------
+# Escape a value for an XML text node (& first, then < and >).
+# -----------------------------------------------------------------------------
+_mac_ops_xml_escape() {
+  local s="${1//&/&amp;}"
+  s="${s//\</&lt;}"
+  s="${s//\>/&gt;}"
+  print -rn -- "${s}"
+}
+
+# -----------------------------------------------------------------------------
+# Render a plist template into <out> and validate it.
+# Usage: _mac_ops_schedule_render <template> <bin_path> <home_path> <out>
+# The placeholders are replaced with zsh string substitution, so no character
+# of a value has a special meaning (no sed). A home other than
+# ${HOME}/.mac-ops is also added as EnvironmentVariables.MAC_OPS_HOME, so the
+# agent uses the home its log paths point at; the default home adds nothing
+# (the plist is the same as before). Returns 1 unless plutil -lint accepts it.
+# -----------------------------------------------------------------------------
+_mac_ops_schedule_render() {
+  local src="$1" bin="$2" home="$3" out="$4" text e_bin e_home
+  [[ -r "${src}" ]] || return 1
+  text="$(cat -- "${src}"; print -n .)"
+  text="${text%.}"
+  e_bin=$(_mac_ops_xml_escape "${bin}")
+  e_home=$(_mac_ops_xml_escape "${home}")
+  text="${text//REPLACEME_MAC_OPS_BIN/${e_bin}}"
+  text="${text//REPLACEME_MAC_OPS_HOME/${e_home}}"
+  print -rn -- "${text}" > "${out}" || return 1
+  if [[ "${home}" != "${HOME}/.mac-ops" ]]; then
+    plutil -insert EnvironmentVariables.MAC_OPS_HOME -string "${home}" "${out}" >/dev/null 2>&1 || return 1
+  fi
+  plutil -lint -s "${out}" >/dev/null 2>&1 || return 1
+  return 0
+}
+
+# -----------------------------------------------------------------------------
 # Render the agent's launchd plist template and (re)register the agent.
 # Usage: mac_ops_schedule_install <cleanup|monitor>
 # Sets MAC_OPS_SCHEDULE[program] to the executable path written into the
@@ -147,12 +193,17 @@ mac_ops_schedule_install() {
   local plist_name="${MAC_OPS_SCHEDULE[label]}.plist"
   local plist_src="${MAC_OPS_ROOT}/launchd/${plist_name}"
   local plist_dst="${MAC_OPS_SCHEDULE[plist]}"
-  local home_path="${HOME}/.mac-ops"
+  # Log paths in the plist follow MAC_OPS_HOME (default ~/.mac-ops)
+  local home_path="${MAC_OPS_HOME:-${HOME}/.mac-ops}"
   local bin_path
   bin_path=$(_mac_ops_agent_bin_path)
 
   if [[ ! -f "${plist_src}" ]]; then
     mac_ops_log_error "plist template not found: ${plist_src}"
+    return 1
+  fi
+  if [[ "${home_path}" != /* ]]; then
+    mac_ops_log_error "MAC_OPS_HOME must be an absolute path (got: ${home_path}); ${plist_dst} not changed"
     return 1
   fi
 
@@ -162,19 +213,37 @@ mac_ops_schedule_install() {
     return 0
   fi
 
-  # 1. Ensure LaunchAgents directory
+  # 1. Ensure LaunchAgents directory and the log directory launchd writes to
   mkdir -p "${MAC_OPS_SCHEDULE[dir]}" 2>/dev/null || true
+  mkdir -p "${home_path}/.logs" 2>/dev/null || true
 
-  # 2. Unload a previously registered agent first: launchd keeps the old
+  # 2. Render into a temp file and validate it. Nothing installed is touched
+  #    until the rendered plist passes plutil -lint.
+  local rendered tmp_plist
+  if ! tmp_plist=$(mktemp "${TMPDIR:-/tmp}/mac-ops-plist.XXXXXX" 2>/dev/null); then
+    mac_ops_log_error "cannot create a temp file to render ${plist_name}; ${plist_dst} not changed"
+    return 1
+  fi
+  if ! _mac_ops_schedule_render "${plist_src}" "${bin_path}" "${home_path}" "${tmp_plist}"; then
+    rm -f -- "${tmp_plist}"
+    mac_ops_log_error "rendering ${plist_src} did not give a valid plist (MAC_OPS_HOME: ${home_path}); ${plist_dst} not changed"
+    return 1
+  fi
+
+  # 3. Unload a previously registered agent first: launchd keeps the old
   #    definition (and its old executable path) if the label is still loaded
   if [[ -f "${plist_dst}" ]]; then
     launchctl unload "${plist_dst}" 2>/dev/null || true
   fi
 
-  # 3. Copy plist and replace placeholders
-  sed -e "s|REPLACEME_MAC_OPS_BIN|${bin_path}|g" \
-      -e "s|REPLACEME_MAC_OPS_HOME|${home_path}|g" \
-      "${plist_src}" > "${plist_dst}"
+  # 4. Write the validated plist in place (an existing file keeps its mode)
+  if ! cat -- "${tmp_plist}" > "${plist_dst}"; then
+    rm -f -- "${tmp_plist}"
+    mac_ops_log_error "cannot write ${plist_dst}; the agent is NOT running. Fix the cause, then install it again"
+    MAC_OPS_SCHEDULE[program]="${bin_path}"
+    return 1
+  fi
+  rm -f -- "${tmp_plist}"
 
   # 4. launchctl load. A failure is an error: the agent would silently never
   #    run. launchctl load can exit 0 and only print the failure, so its
@@ -267,10 +336,18 @@ mac_ops_schedule_state() {
       program)
         v=""
         MAC_OPS_SCHEDULE[program_state]=""
+        MAC_OPS_SCHEDULE[program_problem]=""
         if [[ "${MAC_OPS_SCHEDULE[installed]}" == "true" ]]; then
           v=$(plutil -extract ProgramArguments.0 raw -o - "${plist}" 2>/dev/null) || v=""
           if [[ -z "${v}" || ! -x "${v}" ]]; then
             MAC_OPS_SCHEDULE[program_state]="BROKEN"
+            if [[ -z "${v}" ]]; then
+              MAC_OPS_SCHEDULE[program_problem]="unreadable"
+            elif [[ -e "${v}" ]]; then
+              MAC_OPS_SCHEDULE[program_problem]="not-executable"
+            else
+              MAC_OPS_SCHEDULE[program_problem]="missing"
+            fi
           elif [[ "${v}" == */Cellar/* ]]; then
             MAC_OPS_SCHEDULE[program_state]="STALE"
           else

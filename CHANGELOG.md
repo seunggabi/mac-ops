@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `run --dry-run` by hand while another run holds the lock now prints
+  "Nothing was previewed: run PID <pid> holds the run lock (started <age>
+  ago)" on stderr and exits 1 instead of exiting 0 having previewed nothing.
+  A scheduled run and a real run that meet the lock still exit 0 (#68)
+- `monitor kill` now also skips security software (executable path or name
+  matches the shared security keywords) and the shell it was started from
+  and every parent process of it. Both checks fail closed: when the keyword
+  helper is not loaded or the parent chain cannot be read, nothing is
+  signalled. Before, only the protected-name list was checked (#68)
+
 ### Fixed
 - cache, browser: every item now passes the protected-path check
   (whitelist) before it is moved; cache bundle directories and browser
@@ -23,6 +34,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - dev: `--dry-run` for npm, yarn, pnpm, pip and Gradle lists the items a
   real run would move and their size, instead of the whole cache
   directory; when nothing would move it prints no "Will clean" line (#71)
+- `uninstall.sh` removes both launchd agents through `mac-ops uninstall`
+  and `mac-ops monitor unsetup` (it used to unload and delete only the
+  cleanup agent with its own `launchctl unload`, leaving the monitor agent
+  running). Both run with `MAC_OPS_DRY_RUN=false`, so a `DryRun` setting
+  (config or environment) does not leave the agents installed behind a
+  success message; afterwards each agent's plist must be gone. When
+  `bin/mac-ops` is missing, either command fails or a plist is still there,
+  it names what was not removed and exits 1. `~/.mac-ops` is still kept (#68)
+- `status`: an agent plist whose program exists but is not executable is
+  reported as "points at a file that is not executable" instead of "a file
+  that does not exist" (still BROKEN, same fix command) (#68)
+- `install` / `monitor setup`: the plist's launchd log paths
+  (`StandardOutPath`, `StandardErrorPath`) are under `MAC_OPS_HOME` instead
+  of always `~/.mac-ops`, and a non-default `MAC_OPS_HOME` is passed to the
+  agent (`EnvironmentVariables`), so scheduled runs use the same home as
+  their launchd logs. With the default `MAC_OPS_HOME` the plist is
+  byte-identical to before (#68)
+- `install` / `monitor setup`: the program and home paths are written into
+  the plist literally (XML-escaped, no `sed`), so `&`, `<`, `>`, `|` or a
+  backslash in `MAC_OPS_HOME` no longer give wrong log paths, an invalid
+  plist or an empty one. The plist is rendered to a temp file and checked
+  with `plutil -lint` before the installed agent is unloaded or its plist
+  replaced; an invalid render or a relative `MAC_OPS_HOME` is an error
+  (exit 1) and leaves the installed agent as it was (#68)
+- `analyze`: "System Temp Folders" (`/private/var/folders`) is measured
+  once. Each user-owned directory and its user-owned children up to depth 3
+  were all added, so the same blocks counted two or three times (or more)
+  in "Total Reclaimable Space". APFS clone directories (`*.code_sign_clone`)
+  are left out of the reclaimable figure and shown on their own line
+  ("not reclaimable: shares blocks with the original") (#68)
+- `help`: `monitor kill [M]` is described as what it does (lists, asks for a
+  PID or `all`, sends SIGTERM); `runs [N]`, `-h`/`--help`, `-v`/`--version`,
+  `restore --run=<run-id>` and `monitor show` are listed, and `monitor -h`
+  is documented as the hourly view it is (#68)
 
 ## [1.5.1] - 2026-11-29
 
