@@ -61,7 +61,13 @@ Agent com.mac-ops.monitor: not installed
 Total items: 12
 Total size:  1.4 GB (indexed; moved to trash, pending purge - not reclaimed yet)
 On disk:     1.4 GB (du of /Users/you/.mac-ops/.trash)
+Next expire: 2026-11-30T10:15:04Z
+Version:     1.5.3 (last real run or purge)
+Ignored:     1 index record (trash path not inside the trash; never purged or
+             restored, not in the counts above) - check or remove by hand: /Users/you/.mac-ops/.trash/.index.json
 ```
+
+`Version:` is the mac-ops version of the last real run or purge (`none recorded` before the first one). `Ignored:` appears only when the index holds records whose trash path is not inside the trash.
 
 When the last scheduled run failed, the agent is not loaded, or the job is overdue, the first line is an `[ALERT] ...` line instead.
 
@@ -83,7 +89,7 @@ WOULD RESTORE: /Users/you/Library/Logs/ExampleApp/sync.log
 Run 20261128T101500-12345: 12 would be restored, 0 refused, 0 failed, 0 no longer in the trash
 ```
 
-A real restore prints `RESTORED: <path>` for each item. It prints `REFUSED (destination exists): <path>` for an item whose original location exists again, leaves that item in the trash, and exits non-zero. A refused item is kept in the trash for a full retention period (72 hours) from the refusal, never less than it already had; the log line `Restore refused: the trashed copy is kept until <time>: <trash path>` says until when and where, so you can compare the two copies by hand. To restore it, move the live copy aside and run the restore again. `status` and `list-trash` show how many items are in that state.
+A real restore prints `RESTORED: <path>` for each item. It prints `REFUSED (destination exists): <path>` for an item whose original location exists again, leaves that item in the trash, and exits non-zero. A refused item is kept in the trash for a full retention period (72 hours) from the refusal, never less than it already had; the log line `Restore refused: the trashed copy is kept until <time>: <trash path>` says until when and where, so you can compare the two copies by hand. Compare the two copies first (key files, counts, sizes, modification times): the live copy is often newer, for example data an app or a sync service has already rebuilt, and moving it aside to let the restore through replaces it with the older trashed copy. Only when the trashed copy is the one you want, move the live copy aside (do not delete it) and run the restore again. `status` and `list-trash` show how many items are in that state.
 
 ## Command reference
 
@@ -261,7 +267,7 @@ The cleaned-item count (run report, notification, `cleaned_items` and the per-mo
 
 `mac-ops status` shows two trash figures: the indexed total (moved to trash, **pending purge** - that space is not reclaimed until the items are purged) and what the trash directory really occupies on disk. `mac-ops purge` logs the measured change in free space (`df`) next to the indexed size, because a `du` figure is not always reclaimable space (APFS clones share blocks).
 
-In the first real purge pass (a run or `mac-ops purge`) of a different mac-ops version - after an upgrade or a downgrade, or the first one ever while the trash holds items - anything that would be purged is kept for 24 more hours instead, so an upgrade is never the moment something disappears. Each item is postponed this way at most once (it is marked `"version_postponed"` in the index); an item already postponed once is purged when due, whatever version runs. When the pass postpones at least one item, it logs one WARN and sends one notification (scheduled runs) naming the old and new version, how many trash items there are, how many expire within 24 hours and the earliest expiry. The version is recorded in `~/.mac-ops/.trash-version.state` and shown by `status`; `--dry-run` reports the notice and records nothing.
+In the first real purge pass (a run or `mac-ops purge`) of a different mac-ops version - after an upgrade or a downgrade, or the first one ever while the trash holds items - anything that would be purged is kept for 24 more hours instead, so an upgrade is never the moment something disappears. Each item is postponed this way at most once (it is marked `"version_postponed"` in the index); an item already postponed once is purged when due, whatever version runs. When the pass postpones at least one item, it logs one WARN and sends one notification (scheduled runs) naming the old and new version, how many trash items there are, how many expire within 24 hours and the earliest expiry. mac-ops 1.5.1 and earlier record no version, so the first purge after upgrading from them counts as a version change and the notice names the old version as "an unknown earlier version". The version is recorded in `~/.mac-ops/.trash-version.state` and shown by `status`; `--dry-run` reports the notice and records nothing.
 
 Expiry is wall-clock time, so a Mac that was off or asleep for days, or a clock that jumps forward, makes many items due at once. When a real purge pass finds that the previous one ran more than 48 hours ago (recorded in `~/.mac-ops/.trash-purge.state`) and more than half of all trash items are due, the due items are kept 24 more hours instead, with one WARN. Each item is postponed this way at most once (`"gap_postponed"` in the index), so this never purges anything earlier, only up to 24 hours later. Without a recorded time (the first pass after an upgrade), with a time in the future, or when the postponement cannot be saved, items are purged when due as before. `--dry-run` reports it and records nothing.
 
@@ -651,7 +657,7 @@ mac-ops/
 
 ## Related
 
-[mac-optimize](https://github.com/seunggabi/mac-optimize) is a Claude Code skill for the other half of the job. mac-ops does unattended hourly maintenance with safe defaults and a 72-hour trash. The skill does an interactive one-off pass: it diagnoses memory, CPU, disk, services and auto-start items, asks you about anything that needs a decision (services, Docker, old build output, unused apps), and reports before/after numbers. When mac-ops is installed, the skill reads `mac-ops status`, `mac-ops config` and `mac-ops runs`, and uses `mac-ops restore --run` to undo a run you pick.
+[mac-optimize](https://github.com/seunggabi/mac-optimize) is a Claude Code skill for the other half of the job. mac-ops does unattended hourly maintenance with safe defaults and a 72-hour trash. The skill does an interactive one-off pass: it diagnoses memory, CPU, disk, services and auto-start items, asks you about anything that needs a decision (services, Docker, old build output, unused apps), and reports before/after numbers with a 100-point score. Start it with `/mac-optimize`, optionally followed by `disk`, `memory`, `brew`, `services`, `security`, `health`, `score`, `report` / `dry-run` (diagnose and report, change nothing) or `help`. It keeps the list of what it moved and the rebuild recipes in `~/.mac-optimize/rebuild/<YYYYMMDD>/`. When mac-ops is installed, the skill reads `mac-ops version`, `status`, `config`, `runs` and `list-trash`, and previews the next run with `mac-ops run --dry-run`. It runs a mac-ops command that changes something (`run`, `purge`, `restore`, `install`, `uninstall`, `monitor kill`, `monitor setup` / `unsetup`) only when you pick it, and uses `mac-ops restore --run` to undo a run you pick only after comparing the trashed copy with the live one. When mac-ops is not installed, it recommends mac-ops if the caches and logs it cleaned will grow back and no other scheduled cleaner is active.
 
 ```bash
 npx -y skills add seunggabi/mac-optimize -g -a claude-code -y
