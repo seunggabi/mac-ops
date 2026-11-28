@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Behaviour change: browser caches have an age limit. Only items with nothing
+  inside modified or read within `Modules.browser-cleanup.MaxAgeDays` /
+  `MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS` days (default 30, as the cache
+  module's MaxAgeDays; a value that is not a whole number >= 1 uses 30) are
+  moved; before there was no age limit and every item was moved while the
+  browser was not running. For close to the old behaviour set
+  `Modules.browser-cleanup.MaxAgeDays` to 1 (the smallest value; items used
+  in the last day are still kept) (#60)
+- Behaviour change: cache: an installed app now also protects the caches of
+  the same vendor prefix (`com.example.*`) and of sub-identifiers, matched
+  case-insensitively, so fewer caches are moved. "Installed" now uses the
+  shared collector of the orphan-app module (adds `/System/Applications`,
+  Spotlight, Homebrew Caskroom, launchd labels and nested helper bundles) on
+  top of the `/Applications` and `~/Applications` scan, and the running-app
+  check is the shared one (sub-identifiers, vendor, app name) instead of an
+  exact bundle-ID match. Both only keep more caches: a fixture differential
+  against the previous version moved a subset of what it moved (#60)
+- log: the logs of a running app are kept (folder name below `~/Library/Logs`,
+  or a file name up to its first `.` or `_`, matched like the cache module's
+  running-app check), and nothing is moved in a run where the running-app
+  list cannot be built (#60)
+- cache, dev: the cleaned-item count is now one per item moved to the
+  trash, as in the log, tmp and browser modules. cache counted every file
+  inside a moved directory; dev added 1 per tool and counted nothing in
+  `--dry-run` (now it counts the items a real run would move). The
+  definition is in the README (#60)
+- docker, README: the prune age limit is the image's creation (build) date,
+  not its pull date (`until=<N>h` matches `Created`); the README, the module
+  header and the module's log lines now say so. No behaviour change (#60)
+- tmp, README: a symlinked scan root such as `/tmp` is not followed (as
+  before); the log now says so on every run, and the README states that
+  nothing in `/tmp` is moved and `Modules.tmp-cleanup.MaxAgeDays` has no
+  effect today (#60)
+- docs: the three age checks of the file modules (exact `N * 86400` seconds;
+  `find -mtime +N`, which `/usr/bin/find` on macOS 27 was measured to read as
+  more than N+1 days; and the calendar cutoff with modified-or-read checks)
+  are described in `lib/modules/tmp-cleanup.zsh`; the README notes the
+  one-day offset of the tmp settings. They are not unified, since that would
+  move some items earlier (#60)
+
 ### Fixed
 - `install`, `monitor setup`: the plist placeholders are substituted in one
   pass, so a program path or `MAC_OPS_HOME` that contains the text
@@ -46,6 +87,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   empties the whole trash (documented, no new command) (#60)
 - `help`, README: a `restore` path that starts with `-` must be written as
   `./-name` (#60)
+- dev: Xcode DerivedData is skipped when its folder has size 0 (only empty
+  trees or 0-byte files), as CoreSimulator and the package caches already
+  were; before, such old empty items were moved (#60)
+- analyze: "Total Reclaimable Space" counts every byte once. The Chrome,
+  Firefox and (default location) Homebrew caches live in `~/Library/Caches`
+  and are already part of "System Cache"; they are still listed, marked
+  "(included in System Cache)", but no longer added again. The `/tmp` figure
+  no longer adds the scan root on top of its own children (#60)
 
 ## [1.5.2] - 2026-11-29
 
@@ -54,42 +103,6 @@ trash (both only keep items longer), stricter process-kill checks, and safer
 agent install and uninstall.
 
 ### Changed
-- docs: the three age checks of the file modules (exact `N * 86400` seconds;
-  `find -mtime +N`, which `/usr/bin/find` on macOS 27 was measured to read as
-  more than N+1 days; and the
-  calendar cutoff with modified-or-read checks) are described in
-  `lib/modules/tmp-cleanup.zsh`; the README notes the one-day offset of the
-  tmp settings. They are not unified, since that would move some items
-  earlier (#60)
-- cache: the installed-app check now uses the shared collector of the
-  orphan-app module (adds `/System/Applications`, Spotlight, Homebrew
-  Caskroom, launchd labels and nested helper bundles) on top of the
-  `/Applications` and `~/Applications` scan, and protects sub-identifiers and
-  same-vendor caches, case-insensitively. The running-app check is the shared
-  one (sub-identifiers, vendor, app name) instead of an exact bundle-ID match.
-  Both can only keep more caches: a fixture differential against the previous
-  version moved a subset of what it moved (#60)
-- browser: cache items have an age limit. An item with anything inside
-  modified or read within `Modules.browser-cleanup.MaxAgeDays` /
-  `MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS` days (default 30, as the cache
-  module's MaxAgeDays; a value that is not a whole number >= 1 uses 30) is
-  kept; before, every item was moved while the browser was not running (#60)
-- log: the logs of a running app are kept (folder name below `~/Library/Logs`,
-  or a file name up to its first `.` or `_`, matched like the cache module's
-  running-app check), and nothing is moved in a run where the running-app
-  list cannot be built (#60)
-- docker, README: the prune age limit is the image's creation (build) date,
-  not its pull date (`until=<N>h` matches `Created`); the README, the module
-  header and the module's log lines now say so. No behaviour change (#60)
-- tmp, README: a symlinked scan root such as `/tmp` is not followed (as
-  before); the log now says so on every run, and the README states that
-  nothing in `/tmp` is moved and `Modules.tmp-cleanup.MaxAgeDays` has no
-  effect today (#60)
-- cache, dev: the cleaned-item count is now one per item moved to the
-  trash, as in the log, tmp and browser modules. cache counted every file
-  inside a moved directory; dev added 1 per tool and counted nothing in
-  `--dry-run` (now it counts the items a real run would move). The
-  definition is in the README (#60)
 - CHANGELOG: 1.1.0 to 1.1.8 have one entry each with its release date, and
   1.1.0, 1.1.5 and 1.3.0 say more exactly what changed (#60)
 - `run --dry-run` by hand while another run holds the lock now prints
