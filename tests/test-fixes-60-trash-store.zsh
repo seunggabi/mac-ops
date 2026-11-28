@@ -337,6 +337,102 @@ out=$(mac_ops_trash_status 2>&1)
 assert_eq "$([[ -e "${QSTATE}" ]] && print exists || print absent)" "absent" "no marker file"
 assert_not_contains "${out}" "Ignored:" "no status line"
 
+# =============================================================================
+# 1. A verified copy whose source cannot be removed
+# =============================================================================
+# The rename fails when the parent directory is not writable, so the slow
+# path copies the item and then cannot remove the source.
+run_moves_count() { [[ -f "${MAC_OPS_RUN_MOVES_FILE}" ]] && wc -l < "${MAC_OPS_RUN_MOVES_FILE}" | tr -d ' ' || print 0; }
+records_for() { key_for "$1"; [[ -n "${REPLY}" ]] && print 1 || print 0; }
+
+print "[TEST] a file in a read-only directory: not moved, no second copy"
+reset_trash
+mkdir -p "${HOME}/w/ro1"
+print -r -- "keep me" > "${HOME}/w/ro1/f.txt"
+chmod 555 "${HOME}/w/ro1"
+mac_ops_trash_run_begin "20261129T000000-1"
+rc=0; out=$(mac_ops_trash_move "${HOME}/w/ro1/f.txt" test mod-t 2>&1) || rc=$?
+moves=$(run_moves_count)
+mac_ops_trash_run_end
+chmod 755 "${HOME}/w/ro1"
+assert_eq "${rc}" "1" "not counted as moved"
+assert_not_contains "${out}" "Moved to trash" "no 'Moved to trash' line"
+assert_contains "${out}" "Not moved, the source cannot be removed" "says it was not moved"
+assert_eq "$(cat "${HOME}/w/ro1/f.txt")" "keep me" "source intact"
+assert_eq "$([[ -e "${MAC_OPS_TRASH_DIR}${HOME}/w/ro1/f.txt" ]] && print copy || print none)" "none" "no copy left in the trash"
+assert_eq "$(records_for "${HOME}/w/ro1/f.txt")" "0" "no index record"
+assert_eq "${moves}" "0" "not in the run's move list"
+
+print "[TEST] nothing removable in a read-only directory: not moved, read-only copy removed"
+reset_trash
+mkdir -p "${HOME}/w/ro2/d/sub"
+print -r -- "inner" > "${HOME}/w/ro2/d/sub/f.txt"
+chmod 555 "${HOME}/w/ro2/d/sub" "${HOME}/w/ro2"
+rc=0; out=$(mac_ops_trash_move "${HOME}/w/ro2/d" test mod-t 2>&1) || rc=$?
+chmod 755 "${HOME}/w/ro2" "${HOME}/w/ro2/d/sub"
+assert_eq "${rc}" "1" "not counted as moved"
+assert_not_contains "${out}" "Moved to trash" "no 'Moved to trash' line"
+assert_contains "${out}" "source kept, trashed copy removed" "says the copy was taken back"
+assert_eq "$(cat "${HOME}/w/ro2/d/sub/f.txt")" "inner" "source intact"
+assert_eq "$([[ -e "${MAC_OPS_TRASH_DIR}${HOME}/w/ro2/d" ]] && print copy || print none)" "none" "read-only copy removed from the trash"
+assert_eq "$(records_for "${HOME}/w/ro2/d")" "0" "no index record"
+
+print "[TEST] a directory in a read-only directory: contents removed, the copy is kept"
+reset_trash
+mkdir -p "${HOME}/w/ro3/d"
+print -r -- "one" > "${HOME}/w/ro3/d/a.txt"
+print -r -- "two" > "${HOME}/w/ro3/d/b.txt"
+chmod 555 "${HOME}/w/ro3"
+mac_ops_trash_run_begin "20261129T000000-1"
+rc=0; out=$(mac_ops_trash_move "${HOME}/w/ro3/d" test mod-t 2>&1) || rc=$?
+moves=$(run_moves_count)
+mac_ops_trash_run_end
+chmod 755 "${HOME}/w/ro3"
+assert_eq "${rc}" "1" "not counted as moved"
+assert_not_contains "${out}" "Moved to trash" "no 'Moved to trash' line"
+assert_contains "${out}" "the full copy is in the trash" "says the copy is the full version"
+assert_eq "$(cat "${MAC_OPS_TRASH_DIR}${HOME}/w/ro3/d/a.txt")/$(cat "${MAC_OPS_TRASH_DIR}${HOME}/w/ro3/d/b.txt")" "one/two" "full copy kept in the trash"
+assert_eq "$(records_for "${HOME}/w/ro3/d")" "1" "copy indexed (restorable)"
+assert_eq "${moves}" "1" "listed in the run's move list (restore --run finds it)"
+
+print "[TEST] a read-only subdirectory: partly removed, the copy is kept"
+reset_trash
+mkdir -p "${HOME}/w/ro4/d/sub"
+print -r -- "gone" > "${HOME}/w/ro4/d/g.txt"
+print -r -- "stuck" > "${HOME}/w/ro4/d/sub/s.txt"
+chmod 555 "${HOME}/w/ro4/d/sub" "${HOME}/w/ro4"
+rc=0; out=$(mac_ops_trash_move "${HOME}/w/ro4/d" test mod-t 2>&1) || rc=$?
+chmod 755 "${HOME}/w/ro4" "${HOME}/w/ro4/d/sub"
+assert_eq "${rc}" "1" "not counted as moved"
+assert_eq "$(cat "${MAC_OPS_TRASH_DIR}${HOME}/w/ro4/d/g.txt")/$(cat "${MAC_OPS_TRASH_DIR}${HOME}/w/ro4/d/sub/s.txt")" "gone/stuck" "full copy kept in the trash"
+assert_eq "$(records_for "${HOME}/w/ro4/d")" "1" "copy indexed (restorable)"
+
+print "[TEST] a symbolic link in a read-only directory: not moved, its target untouched"
+reset_trash
+mkdir -p "${HOME}/w/ro5"
+print -r -- "target" > "${HOME}/w/target5.txt"
+chmod 600 "${HOME}/w/target5.txt"
+ln -s "${HOME}/w/target5.txt" "${HOME}/w/ro5/link"
+chmod 555 "${HOME}/w/ro5"
+rc=0; out=$(mac_ops_trash_move "${HOME}/w/ro5/link" test mod-t 2>&1) || rc=$?
+chmod 755 "${HOME}/w/ro5"
+assert_eq "${rc}" "1" "not counted as moved"
+assert_eq "$([[ -L "${HOME}/w/ro5/link" ]] && print link)" "link" "link kept"
+assert_eq "$(stat -f '%Lp' "${HOME}/w/target5.txt")/$(cat "${HOME}/w/target5.txt")" "600/target" "target mode and content untouched"
+assert_eq "$([[ -e "${MAC_OPS_TRASH_DIR}${HOME}/w/ro5/link" || -L "${MAC_OPS_TRASH_DIR}${HOME}/w/ro5/link" ]] && print copy || print none)" "none" "no copy left in the trash"
+
+print "[TEST] a writable parent: the slow path still moves"
+reset_trash
+print -r -- "slow" > "${HOME}/w/slow.txt"
+functions[_real_rename]="${functions[_mac_ops_trash_rename]}"
+_mac_ops_trash_rename() { [[ "$1" == "${HOME}/w/slow.txt" ]] && return 1; _real_rename "$@"; }
+rc=0; out=$(mac_ops_trash_move "${HOME}/w/slow.txt" test mod-t 2>&1) || rc=$?
+functions[_mac_ops_trash_rename]="${functions[_real_rename]}"
+assert_eq "${rc}" "0" "moved"
+assert_contains "${out}" "Moved to trash: ${HOME}/w/slow.txt" "reported as moved"
+assert_eq "$([[ -e "${HOME}/w/slow.txt" ]] && print left || print gone)" "gone" "source removed"
+assert_eq "$(cat "${MAC_OPS_TRASH_DIR}${HOME}/w/slow.txt")" "slow" "copy in the trash"
+
 # --- Teardown ---
 chmod -R u+rwx "${TEST_TMPDIR}" 2>/dev/null
 rm -rf -- "${TEST_TMPDIR}"

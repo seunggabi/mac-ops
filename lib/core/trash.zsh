@@ -1334,6 +1334,12 @@ _mac_ops_note_data_move() {
 #   Right before the source is removed it is checked again (entry count +
 #   total size); if it changed since the copy, the source is kept and the
 #   trashed copy removed.
+#   If the source then cannot be removed (its parent directory is not
+#   writable, an immutable flag) and is still complete, the trashed copy is
+#   removed again and the item is reported as not moved (1). If only part of
+#   it could be removed, the copy is the only full version: it stays in the
+#   trash, indexed and in the run's move list, with a WARN, and 1 is returned
+#   (not counted as moved either).
 # - A file, or a directory with anything inside it, that a running process
 #   has open is not moved; when that cannot be determined (lsof missing or
 #   failing) nothing is moved either (MAC_OPS_TRASH_SKIP_OPEN_DIRS=false
@@ -1567,12 +1573,61 @@ mac_ops_trash_move() {
     rm -rf -- "${abs_source}" 2>/dev/null || true
   fi
   if [[ -e "${abs_source}" || -L "${abs_source}" ]]; then
-    mac_ops_log_warn "Copied to trash but source could not be removed completely: ${abs_source}"
+    # Nothing of the source was removed: it is complete where it was, so the
+    # trashed copy would only be a second copy nobody asked for
+    local left_sig=""
+    if _mac_ops_tree_signature "${abs_source}"; then
+      left_sig="${REPLY}"
+    fi
+    if [[ -n "${left_sig}" && "${left_sig}" == "${copy_sig}" ]]; then
+      _mac_ops_trash_take_back_copy "${trash_path}" "${added_key}" "${abs_source}"
+      return 1
+    fi
+    # Partly removed: the trashed copy is the only full version, it stays
+    _mac_ops_trash_note_run_move "${abs_source}" "${trash_path}" "${reason}" "${module_name}" "${size_bytes}" "${data_move}"
+    mac_ops_log_warn "Partly moved: the source could not be removed completely (parent directory or a subdirectory not writable?); the full copy is in the trash and stays restorable: ${abs_source} -> ${trash_path}"
+    return 1
   fi
   _mac_ops_trash_note_run_move "${abs_source}" "${trash_path}" "${reason}" "${module_name}" "${size_bytes}" "${data_move}"
 
   mac_ops_log_info "Moved to trash: ${abs_source} (${size_bytes} bytes, reason: ${reason})"
   [[ "${data_move}" == true ]] && _mac_ops_note_data_move "${abs_source}" "${reason}" "${module_name}"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# The source of a verified copy could not be removed and is complete: take the
+# trashed copy back out of the trash (made writable first: cp -Rp keeps
+# read-only modes) and drop its record. The record is dropped only once the
+# copy is gone; a copy that cannot be removed completely keeps its record
+# (purged with it later) and is said so. Logs the outcome.
+# Usage: _mac_ops_trash_take_back_copy <trash_path> <added_key> <source>
+# -----------------------------------------------------------------------------
+_mac_ops_trash_take_back_copy() {
+  local tp="${1}" key="${2}" src="${3}"
+  if ! _mac_ops_index_lock; then
+    mac_ops_log_error "Not moved, the source cannot be removed: ${src}; index lock unavailable, the trashed copy is left for the purge: ${tp}"
+    return 0
+  fi
+  if [[ -n "${tp}" && "${tp}" == "${MAC_OPS_TRASH_DIR}/"* ]] && _mac_ops_trash_path_physical_ok "${tp}"; then
+    # Directories only, never through a symbolic link (find does not follow)
+    if [[ -d "${tp}" && ! -L "${tp}" ]]; then
+      find "${tp}" -type d -exec chmod u+rwx {} + 2>/dev/null || true
+    fi
+    rm -rf -- "${tp}" 2>/dev/null || true
+  fi
+  if [[ -e "${tp}" || -L "${tp}" ]]; then
+    _mac_ops_index_unlock
+    mac_ops_log_error "Not moved, the source cannot be removed (parent directory not writable?): ${src}; the trashed copy could not be removed completely and stays indexed until it expires: ${tp}"
+    return 0
+  fi
+  if [[ -n "${key}" ]]; then
+    _mac_ops_index_load_locked
+    _mac_ops_index_forget "${key}"
+    mac_ops_index_write || true
+  fi
+  _mac_ops_index_unlock
+  mac_ops_log_error "Not moved, the source cannot be removed (parent directory not writable?); source kept, trashed copy removed: ${src}"
   return 0
 }
 
