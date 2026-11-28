@@ -450,6 +450,100 @@ assert_eq "$([[ -L "${HOME}/w/ro5/link" ]] && print link)" "link" "link kept"
 assert_eq "$(stat -f '%Lp' "${HOME}/w/target5.txt")/$(cat "${HOME}/w/target5.txt")" "600/target" "target mode and content untouched"
 assert_eq "$([[ -e "${MAC_OPS_TRASH_DIR}${HOME}/w/ro5/link" || -L "${MAC_OPS_TRASH_DIR}${HOME}/w/ro5/link" ]] && print copy || print none)" "none" "no copy left in the trash"
 
+# Rewrites the source right after its last check before removal (the second
+# signature of the source), so the copy no longer matches what is left
+SIG_SRC=""; SIG_N=0; SIG_NEW=""
+functions[_real_sig]="${functions[_mac_ops_tree_signature]}"
+sig_stub_on() { SIG_SRC="$1"; SIG_NEW="$2"; SIG_N=0
+    _mac_ops_tree_signature() {
+        _real_sig "$@"; local rc=$?
+        if [[ "$1" == "${SIG_SRC}" ]]; then
+            SIG_N=$((SIG_N + 1))
+            (( SIG_N == 2 )) && print -rn -- "${SIG_NEW}" > "${SIG_SRC}"
+        fi
+        return ${rc}
+    }
+}
+sig_stub_off() { functions[_mac_ops_tree_signature]="${functions[_real_sig]}"; }
+
+print "[TEST] the byte comparison behind the take-back"
+st="${TEST_TMPDIR}/st"; rm -rf -- "${st}"; mkdir -p "${st}/a/s" "${st}/t1" "${st}/t2"
+print -r -- one > "${st}/a/f"; print -r -- two > "${st}/a/s/g"; ln -s "${st}/t1" "${st}/a/l"
+cp -Rp "${st}/a" "${st}/b"
+_mac_ops_trash_same_tree "${st}/a" "${st}/b"; assert_eq "$?" "0" "identical trees"
+rm "${st}/b/l"; ln -s "${st}/t2" "${st}/b/l"
+_mac_ops_trash_same_tree "${st}/a" "${st}/b"; assert_eq "$?" "1" "links compared as links (other target)"
+rm "${st}/b/l"; ln -s "${st}/t1" "${st}/b/l"; print -r -- owt > "${st}/b/s/g"
+_mac_ops_trash_same_tree "${st}/a" "${st}/b"; assert_eq "$?" "1" "same size, other bytes"
+print -r -- two > "${st}/b/s/g"; print -r -- x > "${st}/b/extra"
+_mac_ops_trash_same_tree "${st}/a" "${st}/b"; assert_eq "$?" "1" "extra entry"
+rm "${st}/b/extra"; chmod 000 "${st}/b/s"
+_mac_ops_trash_same_tree "${st}/a" "${st}/b"; assert_eq "$?" "2" "unreadable directory: cannot tell"
+chmod 755 "${st}/b/s"
+
+print "[TEST] source overwritten with same-size content before removal: the copy is kept"
+reset_trash
+mkdir -p "${HOME}/w/ro7"
+print -rn -- "AAAA-old" > "${HOME}/w/ro7/f.txt"
+chmod 555 "${HOME}/w/ro7"
+sig_stub_on "${HOME}/w/ro7/f.txt" "BBBB-new"
+rc=0; out=$(mac_ops_trash_move "${HOME}/w/ro7/f.txt" test mod-t 2>&1) || rc=$?
+sig_stub_off
+chmod 755 "${HOME}/w/ro7"
+assert_eq "$(cat "${HOME}/w/ro7/f.txt")" "BBBB-new" "fixture: source rewritten, same size"
+assert_eq "$(cat "${MAC_OPS_TRASH_DIR}${HOME}/w/ro7/f.txt" 2>/dev/null)" "AAAA-old" "the copy of the previous content is still in the trash"
+assert_eq "$(records_for "${HOME}/w/ro7/f.txt")" "1" "and indexed"
+assert_contains "${out}" "source changed during the move; the trashed copy is kept" "message says the source changed"
+assert_not_contains "${out}" "trashed copy removed" "copy not taken back"
+mv "${HOME}/w/ro7/f.txt" "${HOME}/w/ro7/f.new"
+rc=0; mac_ops_trash_restore "${HOME}/w/ro7/f.txt" >/dev/null 2>&1 || rc=$?
+assert_eq "${rc}/$(cat "${HOME}/w/ro7/f.txt")" "0/AAAA-old" "restorable"
+
+print "[TEST] source rewritten with other-size content before removal: message is true"
+reset_trash
+mkdir -p "${HOME}/w/ro8"
+print -rn -- "short" > "${HOME}/w/ro8/f.txt"
+chmod 555 "${HOME}/w/ro8"
+sig_stub_on "${HOME}/w/ro8/f.txt" "much longer content"
+rc=0; out=$(mac_ops_trash_move "${HOME}/w/ro8/f.txt" test mod-t 2>&1) || rc=$?
+sig_stub_off
+chmod 755 "${HOME}/w/ro8"
+assert_eq "${rc}" "1" "not counted as moved"
+assert_contains "${out}" "source changed during the move; the trashed copy is kept" "says the source changed"
+assert_not_contains "${out}" "Partly moved" "not called partly moved"
+assert_eq "$(cat "${MAC_OPS_TRASH_DIR}${HOME}/w/ro8/f.txt")/$(records_for "${HOME}/w/ro8/f.txt")" "short/1" "copy kept and indexed"
+
+print "[TEST] the comparison cannot run: copy kept and reported as before"
+reset_trash
+mkdir -p "${HOME}/w/ro9"
+print -r -- "x" > "${HOME}/w/ro9/f.txt"
+chmod 555 "${HOME}/w/ro9"
+cmp() { return 2; }
+rc=0; out=$(mac_ops_trash_move "${HOME}/w/ro9/f.txt" test mod-t 2>&1) || rc=$?
+unfunction cmp
+chmod 755 "${HOME}/w/ro9"
+assert_eq "$(records_for "${HOME}/w/ro9/f.txt")" "1" "copy kept indexed"
+assert_contains "${out}" "Copied to trash but source could not be removed completely: ${HOME}/w/ro9/f.txt" "main's WARN"
+assert_contains "${out}" "Moved to trash: ${HOME}/w/ro9/f.txt" "reported as main reports it"
+assert_eq "${rc}" "0" "rc as on main"
+
+print "[TEST] the take-back removal fails midway: the record is kept"
+reset_trash
+mkdir -p "${HOME}/w/ro10/d/sub"
+print -r -- "f" > "${HOME}/w/ro10/d/sub/f"; print -r -- "g" > "${HOME}/w/ro10/d/sub/g"
+chmod 555 "${HOME}/w/ro10/d/sub" "${HOME}/w/ro10"
+functions[_real_tb]="${functions[_mac_ops_trash_take_back_copy]}"
+_mac_ops_trash_take_back_copy() { chflags uchg "$1/sub/f"; _real_tb "$@"; }
+rc=0; out=$(mac_ops_trash_move "${HOME}/w/ro10/d" test mod-t 2>&1) || rc=$?
+functions[_mac_ops_trash_take_back_copy]="${functions[_real_tb]}"
+tp="${MAC_OPS_TRASH_DIR}${HOME}/w/ro10/d"
+assert_eq "$([[ -e "${tp}/sub/g" ]] && print g || print no-g)/$([[ -e "${tp}/sub/f" ]] && print f)" "no-g/f" "fixture: removal stopped midway"
+assert_eq "$(records_for "${HOME}/w/ro10/d")" "1" "record kept for what is left"
+assert_contains "${out}" "could not be removed completely and stays indexed" "says so"
+assert_eq "${rc}" "1" "not counted as moved"
+chflags nouchg "${tp}/sub/f"
+chmod 755 "${HOME}/w/ro10" "${HOME}/w/ro10/d/sub"
+
 print "[TEST] a writable parent: the slow path still moves"
 reset_trash
 print -r -- "slow" > "${HOME}/w/slow.txt"

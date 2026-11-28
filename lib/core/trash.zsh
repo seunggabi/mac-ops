@@ -1351,11 +1351,12 @@ _mac_ops_note_data_move() {
 #   total size); if it changed since the copy, the source is kept and the
 #   trashed copy removed.
 #   If the source then cannot be removed (its parent directory is not
-#   writable, an immutable flag) and is still complete, the trashed copy is
-#   removed again and the item is reported as not moved (1). If only part of
-#   it could be removed, the copy is the only full version: it stays in the
-#   trash, indexed and in the run's move list, with a WARN, and 1 is returned
-#   (not counted as moved either).
+#   writable, an immutable flag) and what is left is byte-identical to the
+#   trashed copy, the copy is removed again and the item is reported as not
+#   moved (1). Otherwise the copy stays in the trash, indexed and in the
+#   run's move list: partly removed or changed during the move, with a WARN
+#   that says which, and 1 (not counted as moved); when the comparison cannot
+#   run, reported exactly as before (WARN, "Moved to trash", 0).
 # - A file, or a directory with anything inside it, that a running process
 #   has open is not moved; when that cannot be determined (lsof missing or
 #   failing) nothing is moved either (MAC_OPS_TRASH_SKIP_OPEN_DIRS=false
@@ -1589,19 +1590,33 @@ mac_ops_trash_move() {
     rm -rf -- "${abs_source}" 2>/dev/null || true
   fi
   if [[ -e "${abs_source}" || -L "${abs_source}" ]]; then
-    # Nothing of the source was removed: it is complete where it was, so the
-    # trashed copy would only be a second copy nobody asked for
-    local left_sig=""
-    if _mac_ops_tree_signature "${abs_source}"; then
-      left_sig="${REPLY}"
-    fi
-    if [[ -n "${left_sig}" && "${left_sig}" == "${copy_sig}" ]]; then
+    # The trashed copy is taken back only when what is left of the source is
+    # byte-identical to it: then the copy is a second copy nobody asked for.
+    # Anything else keeps the copy, indexed and in the run's move list.
+    _mac_ops_trash_same_tree "${abs_source}" "${trash_path}"
+    local same_rc=$?
+    if (( same_rc == 0 )); then
       _mac_ops_trash_take_back_copy "${trash_path}" "${added_key}" "${abs_source}"
       return 1
     fi
-    # Partly removed: the trashed copy is the only full version, it stays
     _mac_ops_trash_note_run_move "${abs_source}" "${trash_path}" "${reason}" "${module_name}" "${size_bytes}" "${data_move}"
-    mac_ops_log_warn "Partly moved: the source could not be removed completely (parent directory or a subdirectory not writable?); the full copy is in the trash and stays restorable: ${abs_source} -> ${trash_path}"
+    if (( same_rc != 1 )); then
+      # The comparison could not run: reported exactly as before
+      mac_ops_log_warn "Copied to trash but source could not be removed completely: ${abs_source}"
+      mac_ops_log_info "Moved to trash: ${abs_source} (${size_bytes} bytes, reason: ${reason})"
+      [[ "${data_move}" == true ]] && _mac_ops_note_data_move "${abs_source}" "${reason}" "${module_name}"
+      return 0
+    fi
+    local left_sig="" left_n="" copy_n="${copy_sig%% *}"
+    if _mac_ops_tree_signature "${abs_source}"; then
+      left_sig="${REPLY}"
+      left_n="${left_sig%% *}"
+    fi
+    if [[ "${left_n}" =~ ^[0-9]+$ && "${copy_n}" =~ ^[0-9]+$ ]] && (( left_n < copy_n )); then
+      mac_ops_log_warn "Partly moved: the source could not be removed completely (parent directory or a subdirectory not writable?); the full copy is in the trash and stays restorable: ${abs_source} -> ${trash_path}"
+    else
+      mac_ops_log_warn "Not moved, the source cannot be removed and the source changed during the move; the trashed copy is kept (it holds the content at copy time) and stays restorable: ${abs_source} -> ${trash_path}"
+    fi
     [[ "${data_move}" == true ]] && _mac_ops_note_data_move "${abs_source}" "${reason}" "${module_name}"
     return 1
   fi
@@ -1609,6 +1624,74 @@ mac_ops_trash_move() {
 
   mac_ops_log_info "Moved to trash: ${abs_source} (${size_bytes} bytes, reason: ${reason})"
   [[ "${data_move}" == true ]] && _mac_ops_note_data_move "${abs_source}" "${reason}" "${module_name}"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# One entry of _mac_ops_trash_same_tree (0 same, 1 different, 2 cannot tell)
+# Usage: _mac_ops_trash_same_entry <a> <b>
+# -----------------------------------------------------------------------------
+_mac_ops_trash_same_entry() {
+  local p="${1}" q="${2}" x y crc
+  if [[ -L "${p}" || -L "${q}" ]]; then
+    [[ -L "${p}" && -L "${q}" ]] || return 1
+    x=$(readlink -- "${p}" 2>/dev/null) || return 2
+    y=$(readlink -- "${q}" 2>/dev/null) || return 2
+    [[ "${x}" == "${y}" ]] && return 0
+    return 1
+  fi
+  if [[ -f "${p}" || -f "${q}" ]]; then
+    [[ -f "${p}" && -f "${q}" ]] || return 1
+    cmp -s -- "${p}" "${q}" 2>/dev/null
+    crc=$?
+    (( crc <= 1 )) && return ${crc}
+    return 2
+  fi
+  if [[ -d "${p}" || -d "${q}" ]]; then
+    [[ -d "${p}" && -d "${q}" ]] || return 1
+    [[ -r "${p}" && -x "${p}" && -r "${q}" && -x "${q}" ]] || return 2
+    return 0
+  fi
+  return 2
+}
+
+# -----------------------------------------------------------------------------
+# Are two trees byte-identical? Same relative names, same types; regular
+# files compared with cmp, symbolic links compared as links (their targets
+# as text, never followed), directories must be readable and searchable on
+# both sides. Returns 0 identical, 1 different, 2 cannot tell (anything
+# else: unreadable, a special file, a failing cmp).
+# Usage: _mac_ops_trash_same_tree <a> <b>
+# -----------------------------------------------------------------------------
+_mac_ops_trash_same_tree() {
+  setopt LOCAL_OPTIONS NULL_GLOB GLOB_DOTS NO_ERR_EXIT
+  local a="${1}" b="${2}" rel
+  local -a la lb
+  local -i i
+  local erc
+  _mac_ops_trash_same_entry "${a}" "${b}"; erc=$?
+  (( erc == 0 )) || return ${erc}
+  [[ -d "${a}" && ! -L "${a}" ]] || return 0
+  # "**" does not follow symbolic links; unreadable directories were refused
+  # above for the top and below for every entry before their contents count
+  la=("${a}"/**/*)
+  lb=("${b}"/**/*)
+  la=("${la[@]#"${a}/"}")
+  lb=("${lb[@]#"${b}/"}")
+  for rel in "${la[@]}"; do
+    [[ -d "${a}/${rel}" && ! -L "${a}/${rel}" && ! ( -r "${a}/${rel}" && -x "${a}/${rel}" ) ]] && return 2
+  done
+  for rel in "${lb[@]}"; do
+    [[ -d "${b}/${rel}" && ! -L "${b}/${rel}" && ! ( -r "${b}/${rel}" && -x "${b}/${rel}" ) ]] && return 2
+  done
+  (( ${#la[@]} == ${#lb[@]} )) || return 1
+  for (( i = 1; i <= ${#la[@]}; i++ )); do
+    [[ "${la[i]}" == "${lb[i]}" ]] || return 1
+  done
+  for rel in "${la[@]}"; do
+    _mac_ops_trash_same_entry "${a}/${rel}" "${b}/${rel}"; erc=$?
+    (( erc == 0 )) || return ${erc}
+  done
   return 0
 }
 
