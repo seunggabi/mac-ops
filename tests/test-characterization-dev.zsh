@@ -82,7 +82,10 @@ DEV_DRY=(npm "npm cache" yarn "yarn cache" pnpm "pnpm store" pip "pip cache" gra
 DEV_RUNNING=(npm /opt/cx/bin/npm yarn /opt/cx/bin/yarn pnpm /opt/cx/bin/pnpm
     pip /opt/cx/bin/python3 gradle /opt/cx/bin/java)
 
-# Items: cx_old (old: the only candidate), cx_new (used within 30 days),
+# Age: an item is kept when anything inside is modified or read after the
+# MAC_OPS_DEV_CACHE_MAX_AGE_DAYS (30) cutoff (find -newermt / -newerat in
+# _mac_ops_fc_guard); each tool function computes its own cutoff from it.
+# Items: cx_old and cx_age31 (the candidates), cx_age29 and cx_new (used within 30 days),
 # cx_open (held open); gradle also has modules-2 (old, dependency artifacts)
 build_dev() {
     local dir="${DEV_DIR[$1]}"
@@ -91,9 +94,12 @@ build_dev() {
     make_file "${dir}/cx_new/a"
     make_file "${dir}/cx_open/a"
     [[ "$1" == gradle ]] && make_file "${dir}/modules-2/files/a"
+    make_file "${dir}/cx_age29/a"                        # 29 days (inside 30): kept
+    make_file "${dir}/cx_age31/a"                        # 31 days: moved
     make_old "${dir}"
     touch "${dir}/cx_new/a"
-    OLD_BYTES=$(char_du_bytes "${dir}/cx_old")
+    make_age "${dir}/cx_age29" 29; make_age "${dir}/cx_age31" 31
+    OLD_BYTES=$(char_du_bytes "${dir}/cx_old" "${dir}/cx_age31")
 }
 
 DEV_TOOL=""
@@ -126,12 +132,15 @@ for DEV_TOOL in npm yarn pnpm pip gradle; do
     build_dev "${DEV_TOOL}"
     MAC_OPS_DRY_RUN=false char_case case_dev
     assert_no_unexpected "${DEV_TOOL} idle real"
-    assert_set "${CASE_MOVES}" "${dir}/cx_old|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup" "${DEV_TOOL} idle real: exact candidate set"
+    assert_set "${CASE_MOVES}" "${dir}/cx_old|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup
+${dir}/cx_age31|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup" "${DEV_TOOL} idle real: exact candidate set"
+    # characterization: current behaviour, see #60 (CLEANED_COUNT is +1 per tool, not per moved item)
     assert_eq "${CASE_COUNTERS}" "1 ${OLD_BYTES} 0 0" "${DEV_TOOL} idle real: counters (+1 per tool, bytes of the moved items)"
-    assert_first_line cx_new "[DEBUG] Protected, skipped (dev-cleanup): ${dir}/cx_new (reason: used after *: ${dir}/cx_new/a)" "${DEV_TOOL} idle real: recently used item, first line"
-    assert_first_line cx_open "[DEBUG] Protected, skipped (dev-cleanup): ${dir}/cx_open (reason: open by a running process)" "${DEV_TOOL} idle real: open item, first line"
+    assert_reason cx_new "reason: used after" "${DEV_TOOL} idle real: recently used item reason"
+    assert_reason cx_age29 "reason: used after" "${DEV_TOOL} idle real: 29-day item reason"
+    assert_reason cx_open "reason: open by a running process" "${DEV_TOOL} idle real: open item reason"
     if [[ "${DEV_TOOL}" == gradle ]]; then
-        assert_first_line modules-2 "[DEBUG] Skipping gradle dependency artifacts: modules-2" "gradle idle real: modules-* is kept"
+        assert_reason modules-2 "Skipping gradle dependency artifacts" "gradle idle real: modules-* is kept"
     fi
 
     # --- package manager running ---
@@ -157,7 +166,7 @@ for DEV_TOOL in npm yarn pnpm pip gradle; do
     MAC_OPS_DRY_RUN=false char_case case_dev
     assert_no_unexpected "${DEV_TOOL} no lsof real"
     assert_eq "${CASE_MOVES}|${CASE_COUNTERS}" "|0 0 0 0" "${DEV_TOOL} no lsof real: nothing handed to the trash, nothing counted"
-    assert_first_line cx_old "[DEBUG] Protected, skipped (dev-cleanup): ${dir}/cx_old (reason: open-file list unavailable)" "${DEV_TOOL} no lsof real: reason line"
+    assert_reason cx_old "reason: open-file list unavailable" "${DEV_TOOL} no lsof real: reason line"
     print ""
 done
 
@@ -177,10 +186,12 @@ build_dev_all() {
     done
     char_discard "${PODS}"; char_discard "${HOME}/Library/Developer"
     make_file "${PODS}/cx_old/a" 8; make_file "${PODS}/cx_new/a"
+    make_file "${PODS}/cx_pod29/a"; make_file "${PODS}/cx_pod31/a"     # CocoaPods age: 29 kept, 31 moved
     make_file "${DERIVED}/cx_old/a" 8; make_file "${DERIVED}/cx_new/a"
     make_old "${PODS}"; make_old "${HOME}/Library/Developer"
     touch "${PODS}/cx_new/a" "${DERIVED}/cx_new/a"
-    ALL_BYTES=$((ALL_BYTES + $(char_du_bytes "${PODS}/cx_old" "${DERIVED}/cx_old")))
+    make_age "${PODS}/cx_pod29" 29; make_age "${PODS}/cx_pod31" 31
+    ALL_BYTES=$((ALL_BYTES + $(char_du_bytes "${PODS}/cx_old" "${PODS}/cx_pod31" "${DERIVED}/cx_old")))
 }
 case_dev_all() {
     local t
@@ -191,17 +202,19 @@ case_dev_all() {
 }
 
 print "[TEST] dev_cleanup_entry"
-DEV_ALL_REAL="${DERIVED}/cx_old|Xcode DerivedData cleanup|dev-cleanup
-${PODS}/cx_old|CocoaPods cache cleanup|dev-cleanup"
+DEV_ALL_DRY="${DERIVED}/cx_old|Xcode DerivedData cleanup|dev-cleanup
+${PODS}/cx_old|CocoaPods cache cleanup|dev-cleanup
+${PODS}/cx_pod31|CocoaPods cache cleanup|dev-cleanup"
+DEV_ALL_REAL="${DEV_ALL_DRY}"
 for t in npm yarn pnpm pip gradle; do
     DEV_ALL_REAL+=$'\n'"${DEV_DIR[$t]}/cx_old|${DEV_REASON[$t]}|dev-cleanup"
+    DEV_ALL_REAL+=$'\n'"${DEV_DIR[$t]}/cx_age31|${DEV_REASON[$t]}|dev-cleanup"
 done
 build_dev_all
 MAC_OPS_DRY_RUN=true char_case case_dev_all
 assert_no_unexpected "dev entry dry-run"
 # characterization: current behaviour, see #60 (dry-run lists Xcode and CocoaPods items, not the five package managers)
-assert_set "${CASE_MOVES}" "${DERIVED}/cx_old|Xcode DerivedData cleanup|dev-cleanup
-${PODS}/cx_old|CocoaPods cache cleanup|dev-cleanup" "dev entry dry-run: exact candidate set"
+assert_set "${CASE_MOVES}" "${DEV_ALL_DRY}" "dev entry dry-run: exact candidate set"
 assert_eq "${CASE_COUNTERS}" "0 0 0 0" "dev entry dry-run: counters"
 build_dev_all
 MAC_OPS_DRY_RUN=false char_case case_dev_all

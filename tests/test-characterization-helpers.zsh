@@ -180,8 +180,12 @@ app_exec() { print -r -- "${APPS}/$1.app/Contents/MacOS/$1" }
 #   CHAR_LAUNCHCTL    launchctl list output
 # rm and mv really act, but only on fixture paths.
 # =============================================================================
+# zf_*: zsh/files builtins. lib/core/trash.zsh loads zf_mv and moves with it;
+# a shell function takes precedence over a builtin of the same name, so the
+# guarded functions below see every call (the others refuse by default).
 CHAR_STUBBED=(lsof ps pgrep kill lsappinfo mdfind mdutil defaults docker brew npm yarn pnpm
-    pip pip3 gradle pod xcodebuild osascript launchctl rm mv sleep)
+    pip pip3 gradle pod xcodebuild osascript launchctl rm mv cp rmdir sleep
+    zf_mv zf_rm zf_rmdir zf_mkdir zf_ln zf_chmod zf_chown zf_chgrp zf_sync)
 
 typeset -gA CHAR_PS_P CHAR_DEFAULTS
 CHAR_PS_P=()
@@ -221,6 +225,9 @@ char_install_stubs() {
         return 0
     }
 
+    # The ps stub answers exact argument strings, one per form the modules use
+    # today. A behaviour-preserving change that merges or rewrites ps calls
+    # shows up as an unexpected call: update this table, not the code.
     ps() {
         print -r -- "ps $*" >> "${CALLS}"
         local e i=0
@@ -315,6 +322,22 @@ char_install_stubs() {
         if _char_fixture_args "$@"; then command mv "$@"; else char_unexpected mv "$@"; fi
     }
 
+    cp() {
+        print -r -- "cp $*" >> "${CALLS}"
+        if _char_fixture_args "$@"; then command cp "$@"; else char_unexpected cp "$@"; fi
+    }
+
+    rmdir() {
+        print -r -- "rmdir $*" >> "${CALLS}"
+        if _char_fixture_args "$@"; then command rmdir "$@"; else char_unexpected rmdir "$@"; fi
+    }
+
+    # The trash's atomic rename (zsh/files builtin)
+    zf_mv() {
+        print -r -- "zf_mv $*" >> "${CALLS}"
+        if _char_fixture_args "$@"; then builtin zf_mv "$@"; else char_unexpected zf_mv "$@"; fi
+    }
+
     # Pinned clock: every date call without an explicit time (-r, -j) answers
     # for CHAR_NOW, so cutoffs computed by the modules do not drift
     date() {
@@ -398,9 +421,18 @@ first_line_for() {
     print -r -- "${CASE_OUT}" | grep -E -- "(^|[ /:(])${re}([ /):,]|$)" | head -1
 }
 
-# Pin the first log line about an item: assert_first_line <name> <glob> <message>
-assert_first_line() {
-    assert_like "$(first_line_for "$1")" "$2" "$3"
+# A log line names the item and contains the reason token (and "[LEVEL]"
+# when a level is given). Usage: assert_reason <name> <token> <message> [level]
+assert_reason() {
+    local name="$1" token="$2" msg="$3" level="${4:-}"
+    local re="${1//./\\.}" hit
+    hit=$(print -r -- "${CASE_OUT}" | grep -E -- "(^|[ /:(])${re}([ /):,]|$)" | grep -F -- "${token}")
+    [[ -n "${level}" ]] && hit=$(print -r -- "${hit}" | grep -F -- "[${level}]")
+    if [[ -n "${hit}" ]]; then
+        _char_pass "${msg}"
+    else
+        _char_fail "${msg} (no line naming '${name}' with '${token}'${level:+ at ${level}})"
+    fi
 }
 
 # Pin that no log line names the item

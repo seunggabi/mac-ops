@@ -95,6 +95,38 @@ run_both() {
 }
 
 # =============================================================================
+# Self-test of the filesystem stubs: an argument outside the fixture is
+# refused (recorded as unexpected, nothing done); inside the fixture it acts
+# =============================================================================
+OUTSIDE="/tmp/mac-ops-char-selftest-${RANDOM}${RANDOM}"
+case_stub_selftest() {
+    local d="${TEST_TMPDIR}/selftest"
+    mkdir -p "${d}/sub"; print x > "${d}/a"
+    zf_mv "${d}/a" "${OUTSIDE}";        print "zf_mv out rc=$?"
+    mv "${d}/a" "${OUTSIDE}";           print "mv out rc=$?"
+    cp "${d}/a" "${OUTSIDE}";           print "cp out rc=$?"
+    rm "${OUTSIDE}";                    print "rm out rc=$?"
+    rmdir "${OUTSIDE}";                 print "rmdir out rc=$?"
+    zf_rm "${d}/a";                     print "zf_rm rc=$?"
+    zf_mv "${d}/a" "${d}/b";            print "zf_mv in rc=$? $([[ -f ${d}/b ]] && print moved)"
+    cp "${d}/b" "${d}/c";               print "cp in rc=$? $([[ -f ${d}/c ]] && print copied)"
+    rmdir "${d}/sub";                   print "rmdir in rc=$? $([[ -d ${d}/sub ]] || print removed)"
+}
+
+print "[TEST] stub_selftest"
+char_case case_stub_selftest
+for n in zf_mv mv cp rm rmdir; do
+    assert_contains "${CASE_OUT}" "${n} out rc=1" "stub ${n}: an out-of-fixture argument is refused"
+    assert_contains "${CASE_UNEXPECTED}" "${n} " "stub ${n}: the refusal is recorded as unexpected"
+done
+assert_contains "${CASE_OUT}" "zf_rm rc=1" "stub zf_rm: refused by default"
+assert_contains "${CASE_OUT}" "zf_mv in rc=0 moved" "stub zf_mv: acts inside the fixture"
+assert_contains "${CASE_OUT}" "cp in rc=0 copied" "stub cp: acts inside the fixture"
+assert_contains "${CASE_OUT}" "rmdir in rc=0 removed" "stub rmdir: acts inside the fixture"
+assert_eq "$([[ -e "${OUTSIDE}" ]] && print exists || print absent)" "absent" "stubs: nothing was created outside the fixture"
+print ""
+
+# =============================================================================
 # log-cleanup: 1 per moved file, bytes of each file
 # =============================================================================
 LOGS="${HOME}/Library/Logs"
@@ -110,6 +142,7 @@ print "[TEST] log_counters"
 run_both build_log case_log
 assert_counters "log" "2 ${LOG_BYTES} 0 0" "2 ${LOG_BYTES} 0 0"
 assert_eq "$(in_trash "${LOGS}/App/cx_b.log")$(in_trash "${LOGS}/App/cx_open.log")" "yesno" "log: real run moved the old log, not the open one"
+assert_contains "${CASE_CALLS}" "zf_mv -- ${LOGS}/App/cx_b.log ${MAC_OPS_TRASH_DIR}${LOGS}/App/cx_b.log" "log: the real move went through the guarded zf_mv stub"
 print ""
 
 # =============================================================================
