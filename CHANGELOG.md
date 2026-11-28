@@ -141,6 +141,10 @@ agent install and uninstall.
   still running (same PID and start time). Before, only the module subshell
   was signalled and its children kept running after the run released the
   lock (#60)
+- Failure notifications remember the last 8 distinct failures instead of
+  one, so two failures that alternate are no longer notified on every run;
+  run IDs and timestamps in an ERROR message no longer make every hour a
+  "new" failure. The state file keeps its `<epoch> <sha256>` lines (#60)
 - The error and warning counts of the notification and of the run manifest
   (`errors`, `warnings`, same fields) are counted where an ERROR or WARN
   is logged, parallel modules included, instead of by parsing the log

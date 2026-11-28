@@ -250,6 +250,54 @@ assert_contains "${out}" "without: rc=1 reason=protected process check unavailab
 print ""
 
 # =============================================================================
+# Item 2: failure de-dup keeps a set of recent fingerprints; run IDs and
+# timestamps are not part of a fingerprint
+# =============================================================================
+print "[TEST] item2_notification_dedup_set"
+NSTATE="${MAC_OPS_HOME}/.notify-failure.state"
+# Notified (1) or not (0) for one failed run with this fingerprint
+_i2_fail() {
+    : > "${OSA_CALLS}"
+    MAC_OPS_SCHEDULED=true mac_ops_notify_completion 0 0 0 "" "" 0 1 0 0 "$1" >/dev/null 2>&1
+    grep -c "Mac-Ops Run Had Errors" "${OSA_CALLS}"
+}
+rm -f -- "${NSTATE}"
+got=""
+for fp in "disk A failed" "disk B failed" "disk A failed" "disk B failed"; do got+="$(_i2_fail "${fp}")"; done
+assert_eq "${got}" "1100" "item 2: two alternating failures are each notified once (A B A B)"
+assert_eq "$(grep -cE '^[0-9]+ [0-9a-f]{64}$' "${NSTATE}")" "2" "item 2: the state file holds both fingerprints"
+
+rm -f -- "${NSTATE}"
+got="$(_i2_fail $'exit=0\nRun manifest not written: /x/runs/20261129T030000-111.json')"
+got+="$(_i2_fail $'exit=0\nRun manifest not written: /x/runs/20261129T040000-222.json')"
+assert_eq "${got}" "10" "item 2: an error naming the run ID is the same failure the next hour"
+got="$(_i2_fail $'exit=0\nlock held since 2026-11-29T03:00:00Z')"
+got+="$(_i2_fail $'exit=0\nlock held since 2026-11-29T04:00:00Z')"
+got+="$(_i2_fail $'exit=0\nstale entry from 2026-11-29 03:00:00')"
+got+="$(_i2_fail $'exit=0\nstale entry from 2026-11-29 04:10:59')"
+assert_eq "${got}" "1010" "item 2: ISO and log timestamps are not part of the fingerprint"
+assert_eq "$(_i2_fail $'exit=0\nRun manifest not written: /y/runs/20261129T030000-111.json')" "1" "item 2: a different failure around the run ID is still new"
+
+rm -f -- "${NSTATE}"
+for n in {1..9}; do _i2_fail "failure ${n}" >/dev/null; done
+assert_eq "$(grep -c . "${NSTATE}")" "8" "item 2: at most 8 fingerprints are kept"
+assert_eq "$(_i2_fail "failure 9")$(_i2_fail "failure 2")" "00" "item 2: the 8 newest are remembered"
+assert_eq "$(_i2_fail "failure 1")" "1" "item 2: the oldest beyond 8 is notified again"
+
+# A state file written by the previous version (one line) is still honoured
+_mac_ops_notify_fingerprint_normalize "old failure"; _mac_ops_notify_hash "${REPLY}"
+print -r -- "$(date +%s) ${REPLY}" > "${NSTATE}"
+assert_eq "$(_i2_fail "old failure")" "0" "item 2: a one-line state file from 1.5 is read"
+# Expired and corrupt lines are dropped when a failure is recorded
+_mac_ops_notify_hash "expired"; h_exp="${REPLY}"
+print -r -- "$(( $(date +%s) - 30 * 3600 )) ${h_exp}"$'\n'"garbage" > "${NSTATE}"
+_i2_fail "fresh failure" >/dev/null
+assert_eq "$(grep -c . "${NSTATE}")|$(grep -c "${h_exp}" "${NSTATE}")" "1|0" "item 2: expired and corrupt lines are pruned on write"
+rm -f -- "${NSTATE}"
+unset -f _i2_fail
+print ""
+
+# =============================================================================
 # Item 3: ERROR/WARN are counted at the logging call. A child zsh runs a real
 # run start/finish (lock, trash, run, notify; osascript recorded). Lines that
 # another process writes to the shared log, and a rotation in the middle of
