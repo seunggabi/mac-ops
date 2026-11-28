@@ -9,9 +9,22 @@
 # Not prompt expansion (%x): in the C locale launchd gives the hourly job it
 # rewrites non-ASCII bytes of the path and the source fails.
 source "${0:A:h:h}/utils/json.zsh"
+# mac_ops_format_bytes: trash sizes use the same text as every other size
+source "${0:A:h:h}/utils/format.zsh"
 
 # Index file location (centralized JSON metadata)
 MAC_OPS_INDEX_FILE="${MAC_OPS_TRASH_DIR}/.index.json"
+
+# -----------------------------------------------------------------------------
+# Internal despite their names: mac_ops_index_read, mac_ops_index_write,
+# mac_ops_index_add, mac_ops_trash_reconcile and MAC_OPS_RUN_MOVES_FILE are
+# used only by this file and by the tests (including the CI-only suites).
+# Modules and bin/mac-ops go through mac_ops_trash_move / _expire / _restore /
+# _restore_run / _list / _status and the mac_ops_trash_run_* calls. The names
+# stay because the tests depend on them; do not call them from new code.
+# mac_ops_trash_volume_free_kb is the public one-line wrapper of
+# _mac_ops_trash_volume_free_kb for lib/core/run.zsh (run manifest).
+# -----------------------------------------------------------------------------
 
 # Global associative arrays for in-memory index
 typeset -gA _MAC_OPS_IDX_ORIG
@@ -37,6 +50,11 @@ typeset -gA _MAC_OPS_IDX_REFUSED
 # expiry; losing the field only allows one more postponement, never an
 # earlier purge.
 typeset -gA _MAC_OPS_IDX_VPOSTPONED
+# Time a long-gap purge pass postponed this record (optional field
+# "gap_postponed", see _mac_ops_trash_gap_check_locked). Same rules as
+# "version_postponed": at most one such postponement per record, written into
+# expire_after, so losing the field never makes a record purge earlier.
+typeset -gA _MAC_OPS_IDX_GPOSTPONED
 typeset -ga _MAC_OPS_IDX_KEYS
 # Quarantined records: their trash path is not a canonical path strictly
 # inside the trash (a damaged or forged index). Kept in the field arrays and
@@ -45,6 +63,11 @@ typeset -ga _MAC_OPS_IDX_KEYS
 typeset -ga _MAC_OPS_IDX_QKEYS
 # Quarantined keys already warned about in this process (one WARN each)
 typeset -gA _MAC_OPS_IDX_QWARNED
+# Quarantined keys already warned about by an earlier process: one key per
+# line in ${MAC_OPS_HOME}/.trash-quarantine.state (outside the trash). Written
+# only by a locked, real index load, and only when the set of quarantined
+# keys changed; removed when nothing is quarantined. Missing or unreadable:
+# every process warns again (the behaviour before the file existed).
 
 # Upper bound of a trash retention period (one year). A record that expires
 # later than this from now is re-stamped (see mac_ops_trash_expire).
@@ -79,6 +102,8 @@ typeset -gA _MAC_OPS_RECONCILED_KEYS
 # In-memory open-file list (dry-run only: nothing is written to disk)
 typeset -g _MAC_OPS_OPEN_FILES_MEM=""
 typeset -g _MAC_OPS_OPEN_FILES_MEM_TIME=0
+# Why the last _mac_ops_open_files_list call produced no list (for messages)
+typeset -g _MAC_OPS_OPEN_FILES_ERR=""
 
 # Settings/app-data areas under ${HOME}: every move from one of them is
 # logged at WARN with module and reason and counted separately
@@ -144,14 +169,42 @@ _mac_ops_trash_path_physical_ok() {
 }
 
 # -----------------------------------------------------------------------------
+# Path of the quarantine marker in REPLY; 1 when MAC_OPS_HOME is not absolute.
+# -----------------------------------------------------------------------------
+_mac_ops_index_quarantine_file() {
+  REPLY=""
+  [[ -n "${MAC_OPS_HOME}" && "${MAC_OPS_HOME}" == /* ]] || return 1
+  REPLY="${MAC_OPS_HOME}/.trash-quarantine.state"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
 # Move every loaded record whose trash path fails _mac_ops_trash_path_valid
-# from _MAC_OPS_IDX_KEYS to _MAC_OPS_IDX_QKEYS (WARN once per key and process).
+# from _MAC_OPS_IDX_KEYS to _MAC_OPS_IDX_QKEYS. WARN once per key: not again
+# in this process, and not when an earlier process already warned (the
+# quarantine marker lists the key). With "persist" (a locked, real index
+# load) the marker is brought up to date: rewritten when the set of
+# quarantined keys changed, removed when it is empty. A marker that cannot
+# be written only means the next process warns again.
 # Called after every index load (JSON file and legacy .plist metadata).
+# Usage: _mac_ops_index_quarantine_invalid [persist]
 # -----------------------------------------------------------------------------
 _mac_ops_index_quarantine_invalid() {
-  local key tp
+  # The quarantine step leaves the caller's REPLY alone (an empty index
+  # load never changed it; lookups rely on that)
+  local REPLY=""
+  local key tp qfile="" line
   local -a keep
+  local -A warned_before
   keep=()
+  if _mac_ops_index_quarantine_file; then
+    qfile="${REPLY}"
+    if [[ -f "${qfile}" && -r "${qfile}" ]]; then
+      while IFS= read -r line || [[ -n "${line}" ]]; do
+        [[ -n "${line}" ]] && warned_before[${line}]=1
+      done < "${qfile}" 2>/dev/null
+    fi
+  fi
   for key in "${_MAC_OPS_IDX_KEYS[@]}"; do
     tp="${_MAC_OPS_IDX_TRASH[${key}]}"
     if _mac_ops_trash_path_valid "${tp}"; then
@@ -159,12 +212,36 @@ _mac_ops_index_quarantine_invalid() {
       continue
     fi
     (( ${_MAC_OPS_IDX_QKEYS[(Ie)${key}]} )) || _MAC_OPS_IDX_QKEYS+=("${key}")
-    if [[ -z "${_MAC_OPS_IDX_QWARNED[${key}]+_}" ]]; then
-      _MAC_OPS_IDX_QWARNED[${key}]=1
-      mac_ops_log_warn "Trash index record ${key} ignored: its trash path is not inside ${MAC_OPS_TRASH_DIR} (${tp:-<empty>}); it is never purged or restored. Check or remove it by hand: ${MAC_OPS_INDEX_FILE}"
+    if [[ -z "${_MAC_OPS_IDX_QWARNED[${key}]+_}" && -z "${warned_before[${key}]+_}" ]]; then
+      mac_ops_log_warn "Trash index record ${key} ignored: its trash path is not inside ${MAC_OPS_TRASH_DIR} (${tp:-<empty>}); it is never purged or restored. Check or remove it by hand: ${MAC_OPS_INDEX_FILE} (warned once; 'mac-ops status' counts ignored records)"
     fi
+    _MAC_OPS_IDX_QWARNED[${key}]=1
   done
   _MAC_OPS_IDX_KEYS=("${keep[@]}")
+
+  [[ "${1:-}" == "persist" && -n "${qfile}" ]] || return 0
+  _mac_ops_is_dry_run && return 0
+  # Same set as recorded: nothing to write
+  local -i same=1
+  (( ${#warned_before} == ${#_MAC_OPS_IDX_QKEYS} )) || same=0
+  for key in "${_MAC_OPS_IDX_QKEYS[@]}"; do
+    [[ -n "${warned_before[${key}]+_}" ]] || same=0
+  done
+  (( same )) && return 0
+  if (( ${#_MAC_OPS_IDX_QKEYS} == 0 )); then
+    [[ -f "${qfile}" && ! -L "${qfile}" ]] && rm -f -- "${qfile}" 2>/dev/null
+    return 0
+  fi
+  # Only a regular file is replaced (mv onto a directory would nest it)
+  if [[ -L "${qfile}" ]] || [[ -e "${qfile}" && ! -f "${qfile}" ]]; then
+    return 0
+  fi
+  local tmp=""
+  tmp=$(mktemp "${qfile}.XXXXXX" 2>/dev/null) || return 0
+  if print -rl -- "${_MAC_OPS_IDX_QKEYS[@]}" > "${tmp}" 2>/dev/null && mv -f -- "${tmp}" "${qfile}" 2>/dev/null; then
+    return 0
+  fi
+  rm -f -- "${tmp}" 2>/dev/null
   return 0
 }
 
@@ -344,10 +421,11 @@ _mac_ops_index_unlock() {
 # Run tagging (restore --run, run manifest)
 # =============================================================================
 
-# Run ID written into every index record added from mac_ops_trash_run_begin
-# on (also after mac_ops_trash_run_end, until the next begin). Both are reset
-# when this file is sourced: a value inherited from the environment never
-# tags a move or names the move list.
+# Run ID written into every index record added between mac_ops_trash_run_begin
+# and mac_ops_trash_run_end (a move after the end belongs to no run: the
+# manifest does not list it, so restore --run must not restore it). Both are
+# reset when this file is sourced: a value inherited from the environment
+# never tags a move or names the move list.
 typeset -g _MAC_OPS_TRASH_RUN_ID=""
 # Per-run move list (one line per move, see _mac_ops_trash_note_run_move);
 # "" outside a run and in dry-run
@@ -394,10 +472,11 @@ mac_ops_trash_run_moves() {
 
 # -----------------------------------------------------------------------------
 # Public: drop the current run's move list (written into the manifest or
-# not). The run ID tag stays until the next mac_ops_trash_run_begin.
+# not) and stop tagging: records added after this carry no run ID.
 # Usage: mac_ops_trash_run_end
 # -----------------------------------------------------------------------------
 mac_ops_trash_run_end() {
+  _MAC_OPS_TRASH_RUN_ID=""
   # Guard: only the expected move list pattern is removed
   if [[ -n "${MAC_OPS_RUN_MOVES_FILE}" && "${MAC_OPS_RUN_MOVES_FILE}" == *"/run_"*".moves" ]]; then
     rm -f "${MAC_OPS_RUN_MOVES_FILE}" 2>/dev/null
@@ -520,6 +599,10 @@ _mac_ops_index_parse_file() {
           _mac_ops_json_extract_string "${trimmed}"
           _MAC_OPS_IDX_VPOSTPONED[${current_key}]="${REPLY}"
           ;;
+        '"gap_postponed":'*)
+          _mac_ops_json_extract_string "${trimmed}"
+          _MAC_OPS_IDX_GPOSTPONED[${current_key}]="${REPLY}"
+          ;;
         '}'*) # matches both '}' and '},'
           current_key=""
           ;;
@@ -548,6 +631,7 @@ _mac_ops_index_reset() {
   _MAC_OPS_IDX_RUNID=()
   _MAC_OPS_IDX_REFUSED=()
   _MAC_OPS_IDX_VPOSTPONED=()
+  _MAC_OPS_IDX_GPOSTPONED=()
   return 0
 }
 
@@ -599,7 +683,7 @@ _mac_ops_index_load_locked() {
   _mac_ops_migrate_plist_to_index write || true
   _mac_ops_index_reset
   _mac_ops_index_parse_file "${MAC_OPS_INDEX_FILE}"
-  _mac_ops_index_quarantine_invalid
+  _mac_ops_index_quarantine_invalid persist
   return 0
 }
 
@@ -672,6 +756,10 @@ mac_ops_index_write() {
         _mac_ops_json_escape_line "${_MAC_OPS_IDX_VPOSTPONED[${key}]}"
         printf '      "version_postponed": "%s",\n' "${REPLY}"
       fi
+      if [[ -n "${_MAC_OPS_IDX_GPOSTPONED[${key}]}" ]]; then
+        _mac_ops_json_escape_line "${_MAC_OPS_IDX_GPOSTPONED[${key}]}"
+        printf '      "gap_postponed": "%s",\n' "${REPLY}"
+      fi
       printf '      "expire_after": "%s"\n' "${_MAC_OPS_IDX_EXPIRE[${key}]}"
       printf '    }'
     done
@@ -723,6 +811,7 @@ _mac_ops_index_add_locked() {
   _MAC_OPS_IDX_RUNID[${key}]="${_MAC_OPS_TRASH_RUN_ID:-}"
   _MAC_OPS_IDX_REFUSED[${key}]=""
   _MAC_OPS_IDX_VPOSTPONED[${key}]=""
+  _MAC_OPS_IDX_GPOSTPONED[${key}]=""
 
   if ! mac_ops_index_write; then
     return 1
@@ -773,6 +862,7 @@ _mac_ops_index_forget() {
     unset "_MAC_OPS_IDX_RUNID[${key}]"
     unset "_MAC_OPS_IDX_REFUSED[${key}]"
     unset "_MAC_OPS_IDX_VPOSTPONED[${key}]"
+    unset "_MAC_OPS_IDX_GPOSTPONED[${key}]"
   done
 
   local -a new_keys
@@ -1102,8 +1192,9 @@ _mac_ops_lsof_names() {
 #   Normal mode: cached in MAC_OPS_HOME/.tmp/open-files.list, REPLY = its path
 #   Dry-run:     the cache file is only read if fresh; otherwise the list is
 #                kept in memory (_MAC_OPS_OPEN_FILES_MEM) and REPLY is empty
-# Returns 1 when no list can be produced (lsof missing, failing or silent):
-# the caller must then treat every path as possibly open.
+# Returns 1 when no list can be produced (lsof missing, failing or silent,
+# or the cache file cannot be written): the caller must then treat every path
+# as possibly open. _MAC_OPS_OPEN_FILES_ERR then says why.
 # -----------------------------------------------------------------------------
 _mac_ops_open_files_list() {
   setopt LOCAL_OPTIONS NO_PIPE_FAIL
@@ -1113,6 +1204,7 @@ _mac_ops_open_files_list() {
   local now mtime
   local -a rcs
   REPLY=""
+  _MAC_OPS_OPEN_FILES_ERR="lsof missing or failed"
 
   now=$(date +%s)
   if [[ -s "${list_file}" ]]; then
@@ -1136,12 +1228,14 @@ _mac_ops_open_files_list() {
   fi
 
   if ! mkdir -p "${list_dir}" 2>/dev/null; then
+    _MAC_OPS_OPEN_FILES_ERR="cannot write the open-files list in ${list_dir}"
     return 1
   fi
 
   local tmp_list=""
   tmp_list=$(mktemp "${list_file}.XXXXXX" 2>/dev/null) || tmp_list=""
   if [[ -z "${tmp_list}" ]]; then
+    _MAC_OPS_OPEN_FILES_ERR="cannot write the open-files list in ${list_dir}"
     return 1
   fi
 
@@ -1149,8 +1243,13 @@ _mac_ops_open_files_list() {
   _mac_ops_lsof_names | grep '^n/' > "${tmp_list}" 2>/dev/null
   rcs=("${pipestatus[@]}")
 
-  if [[ "${rcs[1]}" != "0" || ! -s "${tmp_list}" ]] || ! mv -f "${tmp_list}" "${list_file}" 2>/dev/null; then
+  if [[ "${rcs[1]}" != "0" || ! -s "${tmp_list}" ]]; then
     rm -f "${tmp_list}" 2>/dev/null || true
+    return 1
+  fi
+  if ! mv -f "${tmp_list}" "${list_file}" 2>/dev/null; then
+    rm -f "${tmp_list}" 2>/dev/null || true
+    _MAC_OPS_OPEN_FILES_ERR="cannot write the open-files list ${list_file}"
     return 1
   fi
 
@@ -1163,7 +1262,8 @@ _mac_ops_open_files_list() {
 #   open     - the file (or, for a directory, the directory or anything
 #              inside it) is open
 #   closed   - nothing is open
-#   unknown  - the open-file list could not be produced
+#   unknown  - the open-file list could not be produced (why: in
+#              _MAC_OPS_OPEN_FILES_ERR)
 # Usage: _mac_ops_path_open_state <path>
 # -----------------------------------------------------------------------------
 _mac_ops_path_open_state() {
@@ -1250,6 +1350,13 @@ _mac_ops_note_data_move() {
 #   Right before the source is removed it is checked again (entry count +
 #   total size); if it changed since the copy, the source is kept and the
 #   trashed copy removed.
+#   If the source then cannot be removed (its parent directory is not
+#   writable, an immutable flag) and what is left is byte-identical to the
+#   trashed copy, the copy is removed again and the item is reported as not
+#   moved (1). Otherwise the copy stays in the trash, indexed and in the
+#   run's move list: partly removed or changed during the move, with a WARN
+#   that says which, and 1 (not counted as moved); when the comparison cannot
+#   run, reported exactly as before (WARN, "Moved to trash", 0).
 # - A file, or a directory with anything inside it, that a running process
 #   has open is not moved; when that cannot be determined (lsof missing or
 #   failing) nothing is moved either (MAC_OPS_TRASH_SKIP_OPEN_DIRS=false
@@ -1326,7 +1433,7 @@ mac_ops_trash_move() {
           mac_ops_log_info "Skipped, no longer exists (moved or removed since it was selected): ${abs_source} (module: ${module_name})"
           return 1
         fi
-        mac_ops_log_error "Not moved, cannot tell whether a running process has it open (lsof missing or failed): ${abs_source}"
+        mac_ops_log_error "Not moved, cannot tell whether a running process has it open (${_MAC_OPS_OPEN_FILES_ERR:-lsof missing or failed}): ${abs_source}"
         return 1
         ;;
     esac
@@ -1483,12 +1590,145 @@ mac_ops_trash_move() {
     rm -rf -- "${abs_source}" 2>/dev/null || true
   fi
   if [[ -e "${abs_source}" || -L "${abs_source}" ]]; then
-    mac_ops_log_warn "Copied to trash but source could not be removed completely: ${abs_source}"
+    # The trashed copy is taken back only when what is left of the source is
+    # byte-identical to it: then the copy is a second copy nobody asked for.
+    # Anything else keeps the copy, indexed and in the run's move list.
+    _mac_ops_trash_same_tree "${abs_source}" "${trash_path}"
+    local same_rc=$?
+    if (( same_rc == 0 )); then
+      _mac_ops_trash_take_back_copy "${trash_path}" "${added_key}" "${abs_source}"
+      return 1
+    fi
+    _mac_ops_trash_note_run_move "${abs_source}" "${trash_path}" "${reason}" "${module_name}" "${size_bytes}" "${data_move}"
+    if (( same_rc != 1 )); then
+      # The comparison could not run: reported exactly as before
+      mac_ops_log_warn "Copied to trash but source could not be removed completely: ${abs_source}"
+      mac_ops_log_info "Moved to trash: ${abs_source} (${size_bytes} bytes, reason: ${reason})"
+      [[ "${data_move}" == true ]] && _mac_ops_note_data_move "${abs_source}" "${reason}" "${module_name}"
+      return 0
+    fi
+    local left_sig="" left_n="" copy_n="${copy_sig%% *}"
+    if _mac_ops_tree_signature "${abs_source}"; then
+      left_sig="${REPLY}"
+      left_n="${left_sig%% *}"
+    fi
+    if [[ "${left_n}" =~ ^[0-9]+$ && "${copy_n}" =~ ^[0-9]+$ ]] && (( left_n < copy_n )); then
+      mac_ops_log_warn "Partly moved: the source could not be removed completely (parent directory or a subdirectory not writable?); the full copy is in the trash and stays restorable: ${abs_source} -> ${trash_path}"
+    else
+      mac_ops_log_warn "Not moved, the source cannot be removed and the source changed during the move; the trashed copy is kept (it holds the content at copy time) and stays restorable: ${abs_source} -> ${trash_path}"
+    fi
+    [[ "${data_move}" == true ]] && _mac_ops_note_data_move "${abs_source}" "${reason}" "${module_name}"
+    return 1
   fi
   _mac_ops_trash_note_run_move "${abs_source}" "${trash_path}" "${reason}" "${module_name}" "${size_bytes}" "${data_move}"
 
   mac_ops_log_info "Moved to trash: ${abs_source} (${size_bytes} bytes, reason: ${reason})"
   [[ "${data_move}" == true ]] && _mac_ops_note_data_move "${abs_source}" "${reason}" "${module_name}"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# One entry of _mac_ops_trash_same_tree (0 same, 1 different, 2 cannot tell)
+# Usage: _mac_ops_trash_same_entry <a> <b>
+# -----------------------------------------------------------------------------
+_mac_ops_trash_same_entry() {
+  local p="${1}" q="${2}" x y crc
+  if [[ -L "${p}" || -L "${q}" ]]; then
+    [[ -L "${p}" && -L "${q}" ]] || return 1
+    x=$(readlink -- "${p}" 2>/dev/null) || return 2
+    y=$(readlink -- "${q}" 2>/dev/null) || return 2
+    [[ "${x}" == "${y}" ]] && return 0
+    return 1
+  fi
+  if [[ -f "${p}" || -f "${q}" ]]; then
+    [[ -f "${p}" && -f "${q}" ]] || return 1
+    cmp -s -- "${p}" "${q}" 2>/dev/null
+    crc=$?
+    (( crc <= 1 )) && return ${crc}
+    return 2
+  fi
+  if [[ -d "${p}" || -d "${q}" ]]; then
+    [[ -d "${p}" && -d "${q}" ]] || return 1
+    [[ -r "${p}" && -x "${p}" && -r "${q}" && -x "${q}" ]] || return 2
+    return 0
+  fi
+  return 2
+}
+
+# -----------------------------------------------------------------------------
+# Are two trees byte-identical? Same relative names, same types; regular
+# files compared with cmp, symbolic links compared as links (their targets
+# as text, never followed), directories must be readable and searchable on
+# both sides. Returns 0 identical, 1 different, 2 cannot tell (anything
+# else: unreadable, a special file, a failing cmp).
+# Usage: _mac_ops_trash_same_tree <a> <b>
+# -----------------------------------------------------------------------------
+_mac_ops_trash_same_tree() {
+  setopt LOCAL_OPTIONS NULL_GLOB GLOB_DOTS NO_ERR_EXIT
+  local a="${1}" b="${2}" rel
+  local -a la lb
+  local -i i
+  local erc
+  _mac_ops_trash_same_entry "${a}" "${b}"; erc=$?
+  (( erc == 0 )) || return ${erc}
+  [[ -d "${a}" && ! -L "${a}" ]] || return 0
+  # "**" does not follow symbolic links; unreadable directories were refused
+  # above for the top and below for every entry before their contents count
+  la=("${a}"/**/*)
+  lb=("${b}"/**/*)
+  la=("${la[@]#"${a}/"}")
+  lb=("${lb[@]#"${b}/"}")
+  for rel in "${la[@]}"; do
+    [[ -d "${a}/${rel}" && ! -L "${a}/${rel}" && ! ( -r "${a}/${rel}" && -x "${a}/${rel}" ) ]] && return 2
+  done
+  for rel in "${lb[@]}"; do
+    [[ -d "${b}/${rel}" && ! -L "${b}/${rel}" && ! ( -r "${b}/${rel}" && -x "${b}/${rel}" ) ]] && return 2
+  done
+  (( ${#la[@]} == ${#lb[@]} )) || return 1
+  for (( i = 1; i <= ${#la[@]}; i++ )); do
+    [[ "${la[i]}" == "${lb[i]}" ]] || return 1
+  done
+  for rel in "${la[@]}"; do
+    _mac_ops_trash_same_entry "${a}/${rel}" "${b}/${rel}"; erc=$?
+    (( erc == 0 )) || return ${erc}
+  done
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# The source of a verified copy could not be removed and is complete: take the
+# trashed copy back out of the trash (made writable first: cp -Rp keeps
+# read-only modes) and drop its record. The record is dropped only once the
+# copy is gone; a copy that cannot be removed completely keeps its record
+# (purged with it later) and is said so. Logs the outcome.
+# Usage: _mac_ops_trash_take_back_copy <trash_path> <added_key> <source>
+# -----------------------------------------------------------------------------
+_mac_ops_trash_take_back_copy() {
+  local tp="${1}" key="${2}" src="${3}"
+  if ! _mac_ops_index_lock; then
+    mac_ops_log_error "Not moved, the source cannot be removed: ${src}; index lock unavailable, the trashed copy is left for the purge: ${tp}"
+    return 0
+  fi
+  if [[ -n "${tp}" && "${tp}" == "${MAC_OPS_TRASH_DIR}/"* ]] && _mac_ops_trash_path_physical_ok "${tp}"; then
+    # Directories only, never through a symbolic link (find does not follow)
+    if [[ -d "${tp}" && ! -L "${tp}" ]]; then
+      find "${tp}" -type d -exec chmod u+rwx {} + 2>/dev/null || true
+    fi
+    rm -rf -- "${tp}" 2>/dev/null || true
+  fi
+  if [[ -e "${tp}" || -L "${tp}" ]]; then
+    _mac_ops_index_unlock
+    mac_ops_log_warn "Not moved, the source cannot be removed (parent directory not writable?): ${src}; the trashed copy could not be removed completely and stays indexed until it expires: ${tp}"
+    return 0
+  fi
+  if [[ -n "${key}" ]]; then
+    _mac_ops_index_load_locked
+    _mac_ops_index_forget "${key}"
+    mac_ops_index_write || true
+  fi
+  _mac_ops_index_unlock
+  # WARN, as main logged this case: an ERROR would notify after every run
+  mac_ops_log_warn "Not moved, the source cannot be removed (parent directory not writable?); source kept, trashed copy removed: ${src}"
   return 0
 }
 
@@ -2238,6 +2478,141 @@ _mac_ops_trash_version_check_locked() {
   return 0
 }
 
+# =============================================================================
+# Long-gap guard: the time of the previous real purge pass
+# =============================================================================
+
+# Expiry is wall-clock time. When the previous real purge pass ran more than
+# this many hours ago (the Mac was off or asleep for days, or the clock jumped
+# forward) and that pass would purge more than half of all records at once,
+# the due records are kept 24 more hours, once per record.
+typeset -gi MAC_OPS_TRASH_GAP_GUARD_HOURS=48
+
+# -----------------------------------------------------------------------------
+# Path of the pass-time state file in REPLY (${MAC_OPS_HOME}/.trash-purge.state,
+# one line: the epoch of the last real purge pass); 1 when MAC_OPS_HOME is not
+# an absolute path.
+# -----------------------------------------------------------------------------
+_mac_ops_trash_pass_file() {
+  REPLY=""
+  [[ -n "${MAC_OPS_HOME}" && "${MAC_OPS_HOME}" == /* ]] || return 1
+  REPLY="${MAC_OPS_HOME}/.trash-purge.state"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Epoch of the previous real purge pass in REPLY ("" when missing, unreadable
+# or not a number). Read-only.
+# -----------------------------------------------------------------------------
+_mac_ops_trash_pass_read() {
+  local file line=""
+  _mac_ops_trash_pass_file || return 0
+  file="${REPLY}"
+  REPLY=""
+  [[ -f "${file}" && -r "${file}" ]] || return 0
+  if { IFS= read -r line || [[ -n "${line}" ]]; } < "${file}" 2>/dev/null; then
+    [[ "${line}" =~ ^[0-9]{1,12}$ ]] && REPLY="${line}"
+  fi
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Record <epoch> as the time of the last real purge pass (atomic, only a
+# regular file is replaced). Returns 1 when it cannot be written.
+# -----------------------------------------------------------------------------
+_mac_ops_trash_pass_record() {
+  local epoch="${1}" file tmp
+  [[ "${epoch}" =~ ^[0-9]{1,12}$ ]] || return 1
+  _mac_ops_trash_pass_file || return 1
+  file="${REPLY}"
+  [[ -d "${MAC_OPS_HOME}" ]] || return 1
+  if [[ -L "${file}" ]] || [[ -e "${file}" && ! -f "${file}" ]]; then
+    return 1
+  fi
+  tmp=$(mktemp "${file}.XXXXXX" 2>/dev/null) || return 1
+  if print -r -- "${epoch}" > "${tmp}" 2>/dev/null && mv -f -- "${tmp}" "${file}" 2>/dev/null; then
+    return 0
+  fi
+  rm -f -- "${tmp}" 2>/dev/null
+  return 1
+}
+
+# -----------------------------------------------------------------------------
+# Long-gap guard. When the previous real purge pass (its recorded time) was
+# more than MAC_OPS_TRASH_GAP_GUARD_HOURS ago and more than half of all
+# records are due in this pass, every due record that carries no
+# "gap_postponed" mark is kept until 24 hours from now and marked, with one
+# WARN. It only ever moves expire_after of a record that is due now to a
+# later time, at most once per record, so nothing is purged earlier than
+# without it. Off (nothing changes) when the recorded time is missing,
+# invalid or in the future, when the trash is empty, or when the postponed
+# records cannot be written (then they are purged as before). Records indexed
+# by this pass's reconcile are never due in it and are not counted as due.
+# Dry-run: applied in memory only (the preview then matches the real pass),
+# the WARN says so. Called by mac_ops_trash_expire under the index lock,
+# after the version check and before anything is purged.
+# Usage: _mac_ops_trash_gap_check_locked <now_epoch>
+# -----------------------------------------------------------------------------
+_mac_ops_trash_gap_check_locked() {
+  local now_epoch="${1}"
+  [[ "${now_epoch}" =~ ^[0-9]+$ ]] || return 0
+  _mac_ops_trash_pass_read
+  local prev="${REPLY}"
+  [[ -n "${prev}" ]] || return 0
+  (( prev <= now_epoch )) || return 0
+  local -i gap=$(( now_epoch - prev ))
+  (( gap > MAC_OPS_TRASH_GAP_GUARD_HOURS * 3600 )) || return 0
+  local -i total=${#_MAC_OPS_IDX_KEYS[@]}
+  (( total > 0 )) || return 0
+
+  local max_epoch=$(( now_epoch + MAC_OPS_TRASH_MAX_RETENTION_HOURS * 3600 ))
+  local key e
+  local -i due=0
+  local -a cand
+  cand=()
+  for key in "${_MAC_OPS_IDX_KEYS[@]}"; do
+    [[ -n "${_MAC_OPS_RECONCILED_KEYS[${key}]+_}" ]] && continue
+    _mac_ops_iso_to_epoch "${_MAC_OPS_IDX_EXPIRE[${key}]}"
+    e="${REPLY}"
+    # No valid expiry or too far away: re-stamped by the pass, not due
+    [[ -n "${e}" ]] || continue
+    (( e > max_epoch )) && continue
+    (( e <= now_epoch )) || continue
+    due=$((due + 1))
+    [[ -n "${_MAC_OPS_IDX_GPOSTPONED[${key}]}" ]] || cand+=("${key}")
+  done
+  (( due * 2 > total && ${#cand[@]} > 0 )) || return 0
+
+  local floor_iso now_iso prev_iso
+  _mac_ops_epoch_to_iso "$(( now_epoch + 86400 ))"; floor_iso="${REPLY}"
+  _mac_ops_epoch_to_iso "${now_epoch}"; now_iso="${REPLY}"
+  _mac_ops_epoch_to_iso "${prev}"; prev_iso="${REPLY}"
+  [[ -n "${floor_iso}" && -n "${now_iso}" ]] || return 0
+
+  local -A old_expire
+  for key in "${cand[@]}"; do
+    old_expire[${key}]="${_MAC_OPS_IDX_EXPIRE[${key}]}"
+    _MAC_OPS_IDX_EXPIRE[${key}]="${floor_iso}"
+    _MAC_OPS_IDX_GPOSTPONED[${key}]="${now_iso}"
+  done
+
+  local summary="The previous purge pass ran $(( gap / 3600 )) hours ago (${prev_iso:-unknown}) and ${due} of ${total} trash records are due at once (the Mac was off or asleep, or the clock jumped forward)"
+  if _mac_ops_is_dry_run; then
+    mac_ops_log_warn "[DRY_RUN] ${summary}: ${#cand[@]} would be kept until ${floor_iso} (once per record). See 'mac-ops list-trash'"
+    return 0
+  fi
+  if ! mac_ops_index_write; then
+    for key in "${cand[@]}"; do
+      _MAC_OPS_IDX_EXPIRE[${key}]="${old_expire[${key}]}"
+      _MAC_OPS_IDX_GPOSTPONED[${key}]=""
+    done
+    mac_ops_log_error "${summary}: their postponement could not be saved, they are purged as due"
+    return 0
+  fi
+  mac_ops_log_warn "${summary}: ${#cand[@]} are kept until ${floor_iso} (once per record). See 'mac-ops list-trash'; 'mac-ops restore <path>' puts an item back"
+  return 0
+}
+
 # -----------------------------------------------------------------------------
 # Retention period in hours: MAC_OPS_TRASH_RETENTION_HOURS, or 72 when it is
 # not a number or longer than MAC_OPS_TRASH_MAX_RETENTION_HOURS. REPLY.
@@ -2288,6 +2663,8 @@ mac_ops_trash_expire() {
     _mac_ops_index_unlock
     return 1
   fi
+  # Days since the previous pass and most records due at once: postpone once
+  _mac_ops_trash_gap_check_locked "${now_epoch}"
 
   _mac_ops_trash_volume_free_kb
   local free_before_kb="${REPLY}"
@@ -2431,6 +2808,13 @@ mac_ops_trash_expire() {
   if [[ ${#remove_keys[@]} -gt 0 || ${restamped} -gt 0 ]]; then
     mac_ops_index_write || true
   fi
+  # Time of this real pass, for the next pass's long-gap guard. A failure
+  # leaves the guard on the older time, so every pass may look like a long
+  # gap: still at most one postponement per record. One ERROR per pass.
+  if [[ "${dry}" != true ]] && ! _mac_ops_trash_pass_record "${now_epoch}"; then
+    _mac_ops_trash_pass_file
+    mac_ops_log_error "Cannot record the purge pass time in ${REPLY:-MAC_OPS_HOME} (not a regular writable file); the next pass may treat every pass as a long gap (each trash record is postponed at most once)"
+  fi
 
   # Clean up empty directories
   if [[ "${dry}" != true ]]; then
@@ -2525,8 +2909,11 @@ mac_ops_trash_restore() {
 # that run ID), newest move first, each through the single-item restore,
 # under one index lock for the whole batch. An item whose original location
 # exists again is refused. Prints one line per item and a summary; the
-# summary counts <recorded> - (items found) as no longer in the trash.
-# Honours dry-run. Returns 1 when any item was refused or failed.
+# summary counts <recorded> - (items found) as no longer in the trash, except
+# items whose record of this run is quarantined (its trash path is damaged;
+# the file may still be in the trash, re-indexed without the run tag): those
+# are named and counted as held by an ignored index record, never restored
+# here. Honours dry-run. Returns 1 when any item was refused or failed.
 # Usage: mac_ops_trash_restore_run <run-id> <items recorded for the run>
 # -----------------------------------------------------------------------------
 mac_ops_trash_restore_run() {
@@ -2548,6 +2935,14 @@ mac_ops_trash_restore_run() {
   keys=()
   for key in "${_MAC_OPS_IDX_KEYS[@]}"; do
     [[ "${_MAC_OPS_IDX_RUNID[${key}]}" == "${run_id}" ]] && keys+=("${key}")
+  done
+
+  # Quarantined records of this run: never acted on, only reported
+  local -i ignored=0
+  for key in "${_MAC_OPS_IDX_QKEYS[@]}"; do
+    [[ "${_MAC_OPS_IDX_RUNID[${key}]}" == "${run_id}" ]] || continue
+    ignored=$((ignored + 1))
+    print -r -- "SKIPPED (ignored index record, not restored by --run): ${_MAC_OPS_IDX_ORIG[${key}]}"
   done
 
   # Newest move first: when a run moved X/sub and later X, X is restored
@@ -2574,13 +2969,18 @@ mac_ops_trash_restore_run() {
   done
   _mac_ops_index_unlock
 
-  local not_in_trash=$(( recorded - ${#keys} ))
+  local not_in_trash=$(( recorded - ${#keys} - ignored ))
   (( not_in_trash < 0 )) && not_in_trash=0
   gone=$((gone + not_in_trash))
-  local verb="restored"
+  local verb="restored" held=""
   [[ "${MAC_OPS_DRY_RUN}" == "true" ]] && verb="would be restored"
-  print "Run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash"
-  mac_ops_log_info "Restore of run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash"
+  if (( ignored == 1 )); then
+    held=", 1 held by an ignored index record (see the WARN in the log; once a purge pass has re-indexed its file, 'mac-ops restore <path>' restores it by path)"
+  elif (( ignored > 1 )); then
+    held=", ${ignored} held by ignored index records (see the WARN in the log; once a purge pass has re-indexed their files, 'mac-ops restore <path>' restores them by path)"
+  fi
+  print -r -- "Run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash${held}"
+  mac_ops_log_info "Restore of run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash${held}"
   (( refused == 0 && failed == 0 ))
 }
 
@@ -2881,6 +3281,12 @@ mac_ops_trash_status() {
     print "Restore refused: ${refused_count} items (restore refused, kept until ${refused_until} at the earliest;"
     print "             their original location exists again - compare by hand, see 'mac-ops list-trash')"
   fi
+  if [[ ${#_MAC_OPS_IDX_QKEYS[@]} -gt 0 ]]; then
+    local rec="records"
+    [[ ${#_MAC_OPS_IDX_QKEYS[@]} -eq 1 ]] && rec="record"
+    print "Ignored:     ${#_MAC_OPS_IDX_QKEYS[@]} index ${rec} (trash path not inside the trash; never purged or"
+    print "             restored, not in the counts above) - check or remove by hand: ${MAC_OPS_INDEX_FILE}"
+  fi
 
   return 0
 }
@@ -2889,17 +3295,7 @@ mac_ops_trash_status() {
 # Internal helper functions
 # =============================================================================
 
-# Convert bytes to human readable units
+# Bytes as text for list-trash and status ("1.5 GB"): the shared formatter
 _mac_ops_human_size() {
-  local bytes="${1:-0}"
-
-  if [[ ${bytes} -ge 1073741824 ]]; then
-    printf "%.1fGB" "$((bytes * 10 / 1073741824))e-1"
-  elif [[ ${bytes} -ge 1048576 ]]; then
-    printf "%.1fMB" "$((bytes * 10 / 1048576))e-1"
-  elif [[ ${bytes} -ge 1024 ]]; then
-    printf "%.1fKB" "$((bytes * 10 / 1024))e-1"
-  else
-    printf "%dB" "${bytes}"
-  fi
+  mac_ops_format_bytes "${1:-0}"
 }
