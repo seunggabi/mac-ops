@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- CHANGELOG: 1.1.0 to 1.1.8 have one entry each with its release date, and
+  1.1.0, 1.1.5 and 1.3.0 say more exactly what changed (#60)
 - `run --dry-run` by hand while another run holds the lock now prints
   "Nothing was previewed: run PID <pid> holds the run lock (started <age>
   ago)" on stderr and exits 1 instead of exiting 0 having previewed nothing.
@@ -187,8 +189,12 @@ Documentation only: README readability and consistency (#38).
 
 ### Added
 - `~/.mac-ops/ignore` with `[bundle]`, `[process]` and `[path]` sections and
-  glob patterns; `config/ignore.example` (#32)
-- `monitor` command: CPU/memory dashboard with 7-day history (#32)
+  glob patterns; `config/ignore.example`. In this release orphan-app applies
+  `[bundle]` and `[path]`, zombie and orphan apply `[process]`; the other
+  file modules apply `[path]` from 1.3.1 (#32)
+- `monitor` command: CPU/memory dashboard with 7-day history (`monitor`,
+  `monitor --hours`), `monitor top`, `monitor kill` (asks, then SIGTERM)
+  and `monitor collect` (#32)
 
 ### Changed
 - orphan-app also checks Homebrew casks and LaunchDaemons before calling an
@@ -213,19 +219,57 @@ Documentation only: README readability and consistency (#38).
 - Cache protection: caches of installed apps, running apps and caches used
   within `MAC_OPS_CACHE_RECENT_DAYS` are never cleaned (#26)
 
-## [1.1.0] - [1.1.8] - 2026-02-07 to 2026-02-10
+## [1.1.8] - 2026-02-10
 
-### Added
-- Before/after system report at the end of `run` (#3, 1.1.0)
+Packaging only: the Homebrew formula moved to the `seunggabi/tap` tap, so
+the install command is `brew install seunggabi/tap/mac-ops`; a release
+workflow publishes tagged versions (#24).
 
-### Changed
-- All mac-ops directories are owner-only (chmod 700) (1.1.4)
+## [1.1.7] - 2026-02-07
+
+Documentation only: README restructured, a "Danger Process" section on
+what bypasses the safety net (`run --force`, deleting the trash by hand),
+and a demo GIF recorded from `demo/demo.tape` (#20, #22).
+
+## [1.1.6] - 2026-02-07
 
 ### Fixed
-- Homebrew cleanup math expression error (#18, 1.1.6)
+- brew: a run where `brew cleanup` removed nothing no longer fails with a
+  math expression error while counting removed items (#18)
 
-Other 1.1.x releases changed packaging and documentation only: the
-Homebrew tap moved to `seunggabi/tap` with a release workflow (#24, 1.1.8).
+## [1.1.5] - 2026-02-07
+
+### Fixed
+- `mac-ops version` reads the version from the latest git tag instead of
+  a fixed string; 1.1.0 to 1.1.4 reported `1.0.0`. A Homebrew install still
+  showed a wrong version until 1.2.1 (#13)
+
+## [1.1.4] - 2026-02-07
+
+### Changed
+- All mac-ops directories (home, trash, metadata, logs) are owner-only
+  (chmod 700); before, only the log directory was
+
+## [1.1.3] - 2026-02-07
+
+Documentation only: README links the Homebrew tap repository (#11).
+
+## [1.1.2] - 2026-02-07
+
+Packaging only: the formula is no longer kept in this repository; Homebrew
+installs come from the `seunggabi/mac-ops` tap (repository
+`seunggabi/homebrew-mac-ops`), updated by `scripts/deploy-brew.sh` (#7, #9).
+
+## [1.1.1] - 2026-02-07
+
+Packaging only: Homebrew formula and README updated to 1.1.0 (#5).
+
+## [1.1.0] - 2026-02-07
+
+### Added
+- `run` ends with a before/after system report (disk and memory) with the
+  cleanup summary, and the completion notification shows the disk usage
+  change when there is one (#3)
 
 ## [1.0.0] - 2026-02-07
 
