@@ -74,7 +74,11 @@ _mac_ops_dev_xcode() {
 
   # DerivedData: only items with nothing inside modified or read within
   # MAC_OPS_DEV_CACHE_MAX_AGE_DAYS (a project opened last week keeps its index).
-  if [[ -d "${xcode_derived}" ]]; then
+  # A DerivedData folder of size 0 (only empty trees or 0-byte files) is left
+  # alone, as CoreSimulator and the package-manager caches are.
+  local derived_size=0
+  [[ -d "${xcode_derived}" ]] && derived_size=$(mac_ops_get_dir_size "${xcode_derived}")
+  if [[ -d "${xcode_derived}" && ${derived_size} -gt 0 ]]; then
     _mac_ops_dev_trash_items "${xcode_derived}" "Xcode DerivedData cleanup" "${_dev_cutoff}"
     _dev_cleaned="${REPLY}"
 

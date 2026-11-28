@@ -1,0 +1,129 @@
+#!/bin/zsh
+# =============================================================================
+# mac-ops: regression tests for the #60 file-module items
+# (cache-cleanup installed/running checks, DerivedData size-0 gate, browser age
+# limit, log running-app check, analyze double counting, counter units)
+#
+# Built on the characterization harness (tests/test-characterization-helpers.zsh):
+# every external command is stubbed, mac_ops_trash_move is replaced by a
+# recorder where a case says so, and every scan root is a fixture.
+# =============================================================================
+setopt NO_ERR_EXIT NO_PIPE_FAIL
+
+# --- Isolation: drop inherited settings, point everything into a fixture ---
+for _v in ${(k)parameters[(I)MAC_OPS_*]} ${(k)parameters[(I)_MAC_OPS_*]}; do unset "${_v}"; done
+unset _v
+MAC_OPS_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TEST_TMPDIR=$(mktemp -d)
+TEST_TMPDIR="${TEST_TMPDIR:A}"
+if [[ -z "${TEST_TMPDIR}" || ! -d "${TEST_TMPDIR}" ]]; then
+    print "[ABORT] cannot create fixture directory"
+    exit 1
+fi
+export HOME="${TEST_TMPDIR}/home"
+export MAC_OPS_HOME="${TEST_TMPDIR}/mac-ops-home"
+export MAC_OPS_TRASH_DIR="${MAC_OPS_HOME}/.trash"
+export MAC_OPS_META_DIR="${MAC_OPS_HOME}/.metadata"
+export MAC_OPS_LOG_DIR="${MAC_OPS_HOME}/.logs"
+export MAC_OPS_LOCK_FILE="${MAC_OPS_HOME}/mac-ops.lock"
+export MAC_OPS_CONFIG_FILE="${MAC_OPS_HOME}/config.plist"
+export MAC_OPS_TMP_DIR="${TEST_TMPDIR}/tmp-root"
+export MAC_OPS_VAR_FOLDERS_DIR="${TEST_TMPDIR}/vf"
+export MAC_OPS_DRY_RUN=true
+export MAC_OPS_VERBOSE=true
+export MAC_OPS_FORCE=false
+export MAC_OPS_SCHEDULED=false
+export MAC_OPS_TRASH_RETENTION_HOURS=72
+
+_iso_user=$(id -un 2>/dev/null)
+_iso_real_home=""
+if [[ "${_iso_user}" =~ '^[A-Za-z0-9._-]+$' ]]; then
+    eval "_iso_real_home=~${_iso_user}"
+fi
+if [[ -z "${_iso_real_home}" || "${_iso_real_home}" != /* ]]; then
+    print "[ABORT] cannot determine the real home directory of '${_iso_user}'"
+    exit 1
+fi
+if [[ "${HOME}" == "${_iso_real_home}" || "${HOME:A}" == "${_iso_real_home:A}" ]]; then
+    print "[ABORT] HOME is the real home directory (${HOME})"
+    exit 1
+fi
+for _iso_var in HOME MAC_OPS_HOME MAC_OPS_TRASH_DIR MAC_OPS_META_DIR MAC_OPS_LOG_DIR \
+    MAC_OPS_LOCK_FILE MAC_OPS_CONFIG_FILE MAC_OPS_TMP_DIR MAC_OPS_VAR_FOLDERS_DIR; do
+    if [[ "${(P)_iso_var}" != "${TEST_TMPDIR}/"?* || "${(P)_iso_var}" == *"/../"* ]]; then
+        print "[ABORT] ${_iso_var} is not inside the fixture directory: ${(P)_iso_var}"
+        exit 1
+    fi
+done
+unset _iso_user _iso_real_home _iso_var
+mkdir -p "${HOME}" "${MAC_OPS_TMP_DIR}" "${MAC_OPS_VAR_FOLDERS_DIR}"
+CHAR_GUARD_OK=1
+
+source "${MAC_OPS_ROOT}/tests/test-characterization-helpers.zsh"
+for _lib in core/config core/logger core/lock core/trash core/safety core/ignore core/disk \
+    utils/format utils/security-keywords utils/running \
+    modules/tmp-cleanup modules/log-cleanup modules/cache-cleanup modules/browser-cleanup \
+    modules/dev-cleanup modules/orphan-app-cleanup modules/docker-cleanup modules/analyze; do
+    source "${MAC_OPS_ROOT}/lib/${_lib}.zsh" || exit 1
+done
+char_after_source
+char_install_stubs
+MAC_OPS_MAX_SINGLE_FILE_BYTES=65536
+
+print "=== mac-ops #60 file-module fixes ==="
+print ""
+
+CACHES="${HOME}/Library/Caches"
+LOGS="${HOME}/Library/Logs"
+DERIVED="${HOME}/Library/Developer/Xcode/DerivedData"
+CHROME="${CACHES}/Google/Chrome/Default"
+SAFARI="${HOME}/Library/Containers/com.apple.Safari/Data/Library/Caches"
+FIREFOX="${CACHES}/Firefox/Profiles/cx.default-release/cache2"
+
+# A fixture app bundle with a real Info.plist (read by PlistBuddy)
+# Usage: make_app <path.app> <bundle id>
+make_app() {
+    mkdir -p "$1/Contents"
+    print -r -- "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>$2</string></dict></plist>" > "$1/Contents/Info.plist"
+}
+
+# =============================================================================
+# Item: DerivedData has the size-0 gate CoreSimulator and the package caches
+# have. A DerivedData folder holding only empty trees and 0-byte files is left
+# alone; a folder with data still has its old items moved.
+# =============================================================================
+build_derived_empty() {
+    char_discard "${HOME}/Library/Developer"
+    mkdir -p "${DERIVED}/cx_e1/sub"
+    : > "${DERIVED}/cx_z0"
+    make_old "${HOME}/Library/Developer"
+}
+build_derived_data() {
+    char_discard "${HOME}/Library/Developer"
+    make_file "${DERIVED}/cx_data/f" 8
+    mkdir -p "${DERIVED}/cx_e1/sub"
+    make_old "${HOME}/Library/Developer"
+}
+case_derived() { char_record_trash; _mac_ops_dev_xcode }
+
+print "[TEST] derived_data_size_zero"
+for mode in true false; do
+    build_derived_empty
+    MAC_OPS_DRY_RUN=${mode} char_case case_derived
+    assert_no_unexpected "DerivedData, empty-only (dry-run=${mode})"
+    assert_eq "${CASE_MOVES}" "" "DerivedData, empty-only (dry-run=${mode}): nothing handed to the trash"
+    assert_eq "${CASE_COUNTERS}" "0 0 0 0" "DerivedData, empty-only (dry-run=${mode}): nothing counted"
+
+    build_derived_data
+    MAC_OPS_DRY_RUN=${mode} char_case case_derived
+    assert_no_unexpected "DerivedData, with data (dry-run=${mode})"
+    # The gate is on the folder, not per item: once the folder holds data its
+    # old items are moved as on main (cx_e1 included)
+    assert_set "${CASE_MOVES}" "${DERIVED}/cx_data|Xcode DerivedData cleanup|dev-cleanup
+${DERIVED}/cx_e1|Xcode DerivedData cleanup|dev-cleanup" "DerivedData, with data (dry-run=${mode}): old items moved as on main"
+done
+print ""
+
+# --- end of cases ---
+char_summary
+[[ ${TESTS_FAILED} -eq 0 ]]
