@@ -291,20 +291,24 @@ test_analyze_var_folders
 # Fix 2b: the rendered plist's log paths follow MAC_OPS_HOME. With the
 # default MAC_OPS_HOME the bytes are identical to the template rendered with
 # ${HOME}/.mac-ops (what install wrote before). launchctl is a function.
-# Usage: _schedule_install_fx <home> <mac_ops_home or "">
+# Usage: _schedule_install_fx <home> <mac_ops_home or ""> [package_root]
+# launchctl calls are recorded in <home>/launchctl.log; TMPDIR is <home>/tmp
 # =============================================================================
 _schedule_install_fx() {
-    HOME="$1" zsh -f -c '
+    mkdir -p "$1/tmp"
+    HOME="$1" TMPDIR="$1/tmp" zsh -f -c '
         MAC_OPS_ROOT="$1"
         unset MAC_OPS_HOME MAC_OPS_LOG_DIR
         [[ -n "$2" ]] && export MAC_OPS_HOME="$2"
         export MAC_OPS_DRY_RUN=false
-        launchctl() { return 0; }
+        launchctl() { print -r -- "launchctl $*" >> "${HOME}/launchctl.log"; return 0; }
         [[ "$(whence -w launchctl)" == "launchctl: function" ]] || { print REAL_LAUNCHCTL; exit 9; }
         source "${MAC_OPS_ROOT}/lib/core/config.zsh"; source "${MAC_OPS_ROOT}/lib/core/logger.zsh"
         source "${MAC_OPS_ROOT}/lib/core/schedule.zsh"
+        # Optional fixture package root (its launchd/ templates are used)
+        [[ -n "$3" ]] && MAC_OPS_ROOT="$3"
         mac_ops_schedule_install cleanup && mac_ops_schedule_install monitor && print INSTALLED
-    ' _ "${MAC_OPS_ROOT}" "$2" 2>&1
+    ' _ "${MAC_OPS_ROOT}" "$2" "${3:-}" 2>&1
 }
 
 test_schedule_plist_home() {
@@ -329,10 +333,67 @@ test_schedule_plist_home() {
         assert_eq "${out}" "${fx}/custom-ops/.logs/${logname}-stdout.log" "custom MAC_OPS_HOME: ${agent} stdout log under MAC_OPS_HOME"
         out=$(plutil -extract StandardErrorPath raw -o - "${fx}/b/Library/LaunchAgents/com.mac-ops.${agent}.plist" 2>&1)
         assert_eq "${out}" "${fx}/custom-ops/.logs/${logname}-stderr.log" "custom MAC_OPS_HOME: ${agent} stderr log under MAC_OPS_HOME"
+        out=$(plutil -extract EnvironmentVariables.MAC_OPS_HOME raw -o - "${fx}/b/Library/LaunchAgents/com.mac-ops.${agent}.plist" 2>&1)
+        assert_eq "${out}" "${fx}/custom-ops" "custom MAC_OPS_HOME: ${agent} agent gets MAC_OPS_HOME in EnvironmentVariables"
+        out=$(plutil -extract EnvironmentVariables.PATH raw -o - "${fx}/b/Library/LaunchAgents/com.mac-ops.${agent}.plist" 2>&1)
+        assert_eq "${out}" "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin" "custom MAC_OPS_HOME: ${agent} PATH kept"
+        out=$(plutil -extract EnvironmentVariables.MAC_OPS_HOME raw -o - "${fx}/a/Library/LaunchAgents/com.mac-ops.${agent}.plist" >/dev/null 2>&1 && print present)
+        assert_eq "${out}" "" "default MAC_OPS_HOME: ${agent} plist has no MAC_OPS_HOME key"
     done
+    assert_eq "$([[ -d "${fx}/custom-ops/.logs" ]] && print yes)" "yes" "custom MAC_OPS_HOME: log directory created for launchd"
     rm -rf -- "${fx}"
 }
 test_schedule_plist_home
+
+# =============================================================================
+# Review of #70, finding 1: MAC_OPS_HOME is rendered literally and safely.
+# &, <, >, | and backslashes come through unchanged in a valid plist; a
+# render that is not a valid plist (fixture template) or a relative
+# MAC_OPS_HOME leaves the installed plist and the loaded agent untouched.
+# =============================================================================
+test_schedule_plist_render_safe() {
+    print "[TEST] test_schedule_plist_render_safe"
+    local fx="${TEST_TMPDIR}/renderfx" v i=0 out p agent n
+    for v in 'a&b' '<x>' 'p|q' 'z\1y' 'q"u'"'"'o'; do
+        i=$((i + 1)); n="${v//\\/<backslash>}"
+        mkdir -p "${fx}/${i}"
+        out=$(_schedule_install_fx "${fx}/${i}" "${fx}/h/${v}")
+        assert_output_contains "${out}" "INSTALLED" "MAC_OPS_HOME '${n}': install succeeds"
+        for agent in cleanup monitor; do
+            p="${fx}/${i}/Library/LaunchAgents/com.mac-ops.${agent}.plist"
+            assert_eq "$(plutil -lint -s "${p}" >/dev/null 2>&1 && print valid)" "valid" "MAC_OPS_HOME '${n}': ${agent} plist is valid"
+            out=$(plutil -extract StandardErrorPath raw -o - "${p}" 2>&1)
+            assert_output_contains "${out}" "${fx}/h/${v}/.logs/" "MAC_OPS_HOME '${n}': ${agent} log path is the literal value"
+            out=$(plutil -extract EnvironmentVariables.MAC_OPS_HOME raw -o - "${p}" 2>&1)
+            assert_eq "${out}" "${fx}/h/${v}" "MAC_OPS_HOME '${n}': ${agent} agent home is the literal value"
+        done
+        assert_eq "$(print -l "${fx}/${i}/tmp"/*(N) | grep -c .)" "0" "MAC_OPS_HOME '${n}': no temp file left"
+    done
+
+    # A template that does not render to a valid plist: old agent untouched
+    local pkg="${fx}/pkg" old="${fx}/bad/Library/LaunchAgents"
+    mkdir -p "${pkg}/launchd" "${pkg}/bin" "${old}"
+    for agent in cleanup monitor; do
+        print -r -- "<plist><dict><key>broken" > "${pkg}/launchd/com.mac-ops.${agent}.plist"
+    done
+    print -r -- "OLD-PLIST" > "${old}/com.mac-ops.cleanup.plist"
+    out=$(_schedule_install_fx "${fx}/bad" "" "${pkg}")
+    assert_output_not_contains "${out}" "INSTALLED" "invalid render: install fails"
+    assert_output_contains "${out}" "did not give a valid plist" "invalid render: says the plist is not valid"
+    assert_eq "$(cat "${old}/com.mac-ops.cleanup.plist")" "OLD-PLIST" "invalid render: installed plist unchanged"
+    assert_eq "$(cat "${fx}/bad/launchctl.log" 2>/dev/null)" "" "invalid render: no launchctl unload or load"
+    assert_eq "$(print -l "${fx}/bad/tmp"/*(N) | grep -c .)" "0" "invalid render: no temp file left"
+
+    # A relative MAC_OPS_HOME is refused before anything is touched
+    mkdir -p "${fx}/rel/Library/LaunchAgents"
+    print -r -- "OLD-PLIST" > "${fx}/rel/Library/LaunchAgents/com.mac-ops.cleanup.plist"
+    out=$(_schedule_install_fx "${fx}/rel" "relative/ops")
+    assert_output_contains "${out}" "MAC_OPS_HOME must be an absolute path" "relative MAC_OPS_HOME: refused"
+    assert_eq "$(cat "${fx}/rel/Library/LaunchAgents/com.mac-ops.cleanup.plist")" "OLD-PLIST" "relative MAC_OPS_HOME: installed plist unchanged"
+    assert_eq "$(cat "${fx}/rel/launchctl.log" 2>/dev/null)" "" "relative MAC_OPS_HOME: no launchctl call"
+    rm -rf -- "${fx}"
+}
+test_schedule_plist_render_safe
 
 # =============================================================================
 # Fix 2a: a program path that exists but is not executable is BROKEN with

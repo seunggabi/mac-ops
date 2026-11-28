@@ -44,8 +44,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that does not exist" (still BROKEN, same fix command) (#68)
 - `install` / `monitor setup`: the plist's launchd log paths
   (`StandardOutPath`, `StandardErrorPath`) are under `MAC_OPS_HOME` instead
-  of always `~/.mac-ops`. With the default `MAC_OPS_HOME` the plist is
+  of always `~/.mac-ops`, and a non-default `MAC_OPS_HOME` is passed to the
+  agent (`EnvironmentVariables`), so scheduled runs use the same home as
+  their launchd logs. With the default `MAC_OPS_HOME` the plist is
   byte-identical to before (#68)
+- `install` / `monitor setup`: the program and home paths are written into
+  the plist literally (XML-escaped, no `sed`), so `&`, `<`, `>`, `|` or a
+  backslash in `MAC_OPS_HOME` no longer give wrong log paths, an invalid
+  plist or an empty one. The plist is rendered to a temp file and checked
+  with `plutil -lint` before the installed agent is unloaded or its plist
+  replaced; an invalid render or a relative `MAC_OPS_HOME` is an error
+  (exit 1) and leaves the installed agent as it was (#68)
 - `analyze`: "System Temp Folders" (`/private/var/folders`) is measured
   once. Each user-owned directory and its user-owned children up to depth 3
   were all added, so the same blocks counted two or three times (or more)
