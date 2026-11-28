@@ -136,7 +136,8 @@ build_log() {
     make_old "${LOGS}"
     LOG_BYTES=$(char_du_bytes "${LOGS}/App/cx_a.log" "${LOGS}/App/cx_b.log")
 }
-case_log() { CHAR_LSOF_OPEN="${LOGS}/App/cx_open.log"; mac_ops_log_cleanup }
+# A running-app list is seeded: log-cleanup protects every item without one (#60)
+case_log() { CHAR_LSOF_OPEN="${LOGS}/App/cx_open.log"; CHAR_BUNDLES="com.example.running"; mac_ops_log_cleanup }
 
 print "[TEST] log_counters"
 run_both build_log case_log
@@ -193,6 +194,7 @@ SAFARI="${HOME}/Library/Containers/com.apple.Safari/Data/Library/Caches"
 build_browser() {
     char_discard "${CACHES}"; char_discard "${HOME}/Library/Containers"
     make_file "${CHROME}/Cache/cx_a"; make_file "${CHROME}/Code Cache/cx_b" 8; make_file "${SAFARI}/cx_s"
+    make_old "${CACHES}"; make_old "${HOME}/Library/Containers"   # past the browser age limit (#60)
     BROWSER_BYTES=$(char_du_bytes "${CHROME}/Cache/cx_a" "${CHROME}/Code Cache/cx_b" "${SAFARI}/cx_s")
 }
 case_browser() { mac_ops_browser_cleanup }

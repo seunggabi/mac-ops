@@ -196,6 +196,100 @@ assert_no_unexpected "docker report"
 assert_contains "${CASE_OUT}" "unused images created more than 720h ago (creation date, not pull date)" "docker report: the age is the creation date"
 print ""
 
+# =============================================================================
+# Item: browser caches have an age limit (MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS,
+# default 7): an item with anything inside modified or read within the limit
+# is kept. A value that is not a whole number >= 1 falls back to 7.
+# =============================================================================
+build_browser_age() {
+    char_discard "${CACHES}"; char_discard "${HOME}/Library/Containers"
+    make_file "${CHROME}/Cache/cx_old"
+    make_file "${CHROME}/Cache/cx_age6"
+    make_file "${CHROME}/Cache/cx_age8"
+    make_file "${CHROME}/Cache/cx_dir/old"; make_file "${CHROME}/Cache/cx_dir/fresh"
+    make_file "${SAFARI}/cx_sfresh"; make_file "${SAFARI}/cx_sold"
+    make_file "${FIREFOX}/cx_ffresh"; make_file "${FIREFOX}/cx_fold"
+    make_old "${CACHES}"; make_old "${HOME}/Library/Containers"
+    make_age "${CHROME}/Cache/cx_age6" 6; make_age "${CHROME}/Cache/cx_age8" 8
+    touch "${CHROME}/Cache/cx_dir/fresh" "${SAFARI}/cx_sfresh" "${FIREFOX}/cx_ffresh"
+}
+case_browser_age() { char_record_trash; mac_ops_browser_cleanup }
+BROWSER_AGE_SET="${CHROME}/Cache/cx_old|browser-cache|chrome
+${CHROME}/Cache/cx_age8|browser-cache|chrome
+${SAFARI}/cx_sold|browser-cache|safari
+${FIREFOX}/cx_fold|browser-cache|firefox"
+
+print "[TEST] browser_age_limit"
+for mode in true false; do
+    build_browser_age
+    MAC_OPS_DRY_RUN=${mode} char_case case_browser_age
+    assert_no_unexpected "browser age (dry-run=${mode})"
+    assert_set "${CASE_MOVES}" "${BROWSER_AGE_SET}" "browser age (dry-run=${mode}): only items unused for 7 days move"
+    assert_reason cx_age6 "reason: used after" "browser age (dry-run=${mode}): 6-day item kept"
+    assert_reason cx_dir "reason: used after" "browser age (dry-run=${mode}): fresh file inside keeps the item"
+done
+for bad in 0 abc -3 ""; do
+    build_browser_age
+    MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS="${bad}" char_case case_browser_age
+    assert_set "${CASE_MOVES}" "${BROWSER_AGE_SET}" "browser age '${bad}': falls back to 7 days"
+done
+build_browser_age
+MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS=30 char_case case_browser_age
+assert_set "${CASE_MOVES}" "${CHROME}/Cache/cx_old|browser-cache|chrome
+${SAFARI}/cx_sold|browser-cache|safari
+${FIREFOX}/cx_fold|browser-cache|firefox" "browser age 30: the 8-day item is kept too"
+# No cutoff (helper missing): every item is kept
+case_browser_nocutoff() { char_record_trash; _mac_ops_browser_cutoff() { return 0 }; mac_ops_browser_cleanup }
+build_browser_age
+char_case case_browser_nocutoff
+assert_eq "${CASE_MOVES}" "" "browser age: no cutoff, nothing handed to the trash"
+print ""
+
+# =============================================================================
+# Item: log cleanup skips the logs of a running app (folder name, or a file
+# name up to its first "." or "_"), and every log when the running-app list
+# cannot be built
+# =============================================================================
+DIAG="${LOGS}/DiagnosticReports"
+build_log_run() {
+    char_discard "${LOGS}"
+    make_file "${LOGS}/CxIdle/a.log"
+    make_file "${LOGS}/CxRunner/a.log"                    # app name of a running .app
+    make_file "${LOGS}/com.cxrun.app/a.log"               # running bundle ID
+    make_file "${LOGS}/com.cxrun.app.helper/a.log"        # sub-identifier of it
+    make_file "${LOGS}/COM.CXRUN.APP.UPPER/a.log"         # case differs
+    make_file "${LOGS}/cxrunner.log"                      # top-level file, stem = app name
+    make_file "${LOGS}/cxidle.log"
+    make_file "${DIAG}/CxRunner_2020-01-01-000000_host.crash"
+    make_file "${DIAG}/CxIdle_2020-01-01-000000_host.crash"
+    make_old "${LOGS}"
+}
+case_log_run() {
+    char_record_trash
+    CHAR_BUNDLES="com.cxrun.app"
+    CHAR_EXECS="${CHAR_IDLE_EXECS}
+$(app_exec CxRunner)"
+    mac_ops_log_cleanup
+}
+case_log_nolist() { char_record_trash; CHAR_LSAPPINFO_RC=1; mac_ops_log_cleanup }
+
+print "[TEST] log_running_app"
+for mode in true false; do
+    build_log_run
+    MAC_OPS_DRY_RUN=${mode} char_case case_log_run
+    assert_no_unexpected "log running app (dry-run=${mode})"
+    assert_set "${CASE_MOVES}" "${LOGS}/CxIdle/a.log|log-expired|log-cleanup
+${LOGS}/cxidle.log|log-expired|log-cleanup
+${DIAG}/CxIdle_2020-01-01-000000_host.crash|diagnostic-report-expired|log-cleanup" "log running app (dry-run=${mode}): only idle apps' logs move"
+    assert_reason CxRunner "reason: owning app is running: CxRunner" "log running app (dry-run=${mode}): app-name folder reason"
+    assert_reason com.cxrun.app.helper "reason: owning app is running" "log running app (dry-run=${mode}): sub-identifier reason"
+done
+build_log_run
+char_case case_log_nolist
+assert_eq "${CASE_MOVES}" "" "log, running-app list unavailable: nothing handed to the trash"
+assert_contains "${CASE_OUT}" "reason: running-app list unavailable" "log, running-app list unavailable: reason logged"
+print ""
+
 # --- end of cases ---
 char_summary
 [[ ${TESTS_FAILED} -eq 0 ]]

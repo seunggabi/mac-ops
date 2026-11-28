@@ -162,13 +162,13 @@ for mode in true false; do
     build_log_fixture
     MAC_OPS_DRY_RUN=${mode} char_case case_log
     assert_no_unexpected "log (dry-run=${mode})"
-    # characterization: current behaviour, see #60 (log-cleanup has no running-app check: cx_runapp.log)
+    # A log folder of a running app is protected (#60: cx_runapp.log was moved)
     assert_set "${CASE_MOVES}" "${LOGS}/App/cx_plain.log|log-expired|log-cleanup
 ${LOGS}/App/cx_age8.log|log-expired|log-cleanup
-${LOGS}/com.example.running/cx_runapp.log|log-expired|log-cleanup
 ${DIAG}/cx_diagold.crash|diagnostic-report-expired|log-cleanup
 ${DIAG}/cx_diag31.crash|diagnostic-report-expired|log-cleanup" "log (dry-run=${mode}): exact candidate set"
     check_log_reasons "${mode}"
+    assert_reason cx_runapp.log "reason: owning app is running: com.example.running" "log (dry-run=${mode}): running app's log reason"
 done
 
 print ""
@@ -364,7 +364,8 @@ print ""
 
 # =============================================================================
 # browser-cleanup (Safari, Chrome, Firefox)
-# Age: none (every item is a candidate)
+# Age: an item is kept when anything inside is modified or read after the
+# MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS (7) cutoff (_mac_ops_fc_guard, #60)
 # =============================================================================
 CHROME="${CACHES}/Google/Chrome/Default"
 SAFARI="${HOME}/Library/Containers/com.apple.Safari/Data/Library/Caches"
@@ -429,14 +430,14 @@ for mode in true false; do
     build_browser_fixture
     MAC_OPS_DRY_RUN=${mode} char_case case_browser
     assert_no_unexpected "browser (dry-run=${mode})"
-    # characterization: current behaviour, see #60 (no age limit: cx_toonew)
+    # A fresh item (cx_toonew) is kept by the age limit (#60)
     # A whitelisted or ignored item (cx_wl, cx_safwl, cx_safign) is not a candidate (#71)
     assert_set "${CASE_MOVES}" "${CHROME}/Cache/cx_plain|browser-cache|chrome
-${CHROME}/Cache/cx_toonew|browser-cache|chrome
 ${CHROME}/Cache/com.example.installed|browser-cache|chrome
 ${CHROME}/Code Cache/cx_code|browser-cache|chrome
 ${SAFARI}/cx_safari|browser-cache|safari" "browser (dry-run=${mode}): exact candidate set"
     check_browser_reasons "${mode}"
+    assert_reason cx_toonew "reason: used after" "browser (dry-run=${mode}): fresh item reason"
 done
 
 for mode in true false; do

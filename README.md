@@ -217,14 +217,14 @@ Enabled by default: `cache`, `tmp`, `log`, `orphan-app`. The others are off unti
 |--------|-------------|
 | `cache` | Clean `~/Library/Caches` (Apple system caches excluded) |
 | `tmp` | Clean `/private/var/folders` (files you own, up to 6 levels deep, in every area of your folder: `T`, `C`, `X` and `0`) and CrashReporter. `/tmp` itself is not scanned: the scan root `/tmp` is a symbolic link to `/private/tmp`, which `find` does not follow, so nothing in `/tmp` is ever moved (the log says so on every run) |
-| `log` | Clean `~/Library/Logs`, system diagnostic reports |
+| `log` | Clean `~/Library/Logs`, system diagnostic reports; the logs of a running app are kept (folder name, or a file name up to its first `.` or `_`, matched against running apps like the cache module does), and every log is kept in a run where the running-app list cannot be read |
 | `zombie` | Report zombie processes (opt-in: send SIGCHLD to eligible parents; never SIGTERM/SIGKILL) |
 | `orphan` | Report orphan process candidates (sends SIGTERM only with `MAC_OPS_ORPHAN_ACTION=term`, never SIGKILL) |
 | `orphan-app` | Clean residual files from deleted applications |
 | `brew` | Clean Homebrew caches and outdated downloads (skipped while a running process uses an old keg) |
 | `dev` | Clean Xcode DerivedData and simulator caches, npm, yarn, pnpm, pip, Gradle and CocoaPods caches; items used within 30 days are kept; `--dry-run` lists the same items a real run moves; Xcode Archives are only reported |
 | `docker` | Report Docker disk usage (opt-in: prune old unused images and build cache; never containers or volumes) |
-| `browser` | Clean Safari, Chrome, Firefox caches |
+| `browser` | Clean Safari, Chrome, Firefox caches while the browser is not running; an item with anything inside modified or read within `MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS` (default 7) days is kept |
 
 ### Parallel Execution
 
@@ -345,6 +345,9 @@ You can customize cleanup behavior by setting environment variables:
 # Cache cleanup settings
 export MAC_OPS_CACHE_MAX_AGE_DAYS=30   # Move caches older than N days to the trash (default: 30)
 export MAC_OPS_CACHE_RECENT_DAYS=7     # Protect caches used within N days (default: 7)
+
+# Browser cache settings (module off by default; environment variable only, no config.plist key yet)
+export MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS=7  # Keep items used (modified or read) within N days (whole number >= 1, default: 7)
 
 # Orphan process settings
 export MAC_OPS_ORPHAN_ACTION=report          # report (default): list candidates only, term: send SIGTERM to candidates

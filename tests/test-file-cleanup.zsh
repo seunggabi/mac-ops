@@ -509,6 +509,8 @@ CHROME_BASE="${CACHES}/Google/Chrome/Default"
 mkdir -p "${CHROME_BASE}/Cache" "${CHROME_BASE}/Code Cache"
 print "x" > "${CHROME_BASE}/Cache/data_0"
 print "x" > "${CHROME_BASE}/Code Cache/js"
+# Past the browser age limit (#60), so only the running check decides
+touch -t 202001010000 "${CHROME_BASE}/Cache/data_0" "${CHROME_BASE}/Code Cache/js"
 
 seed_running "${IDLE_PROCESSES}
 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
