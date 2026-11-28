@@ -229,6 +229,25 @@ test_monitor_kill_guards() {
 }
 test_monitor_kill_guards
 
+# =============================================================================
+# Fix 5: help text lists what the parser accepts
+# =============================================================================
+test_help_text() {
+    print "[TEST] test_help_text"
+    local out want
+    out=$(zsh "${MAC_OPS_ROOT}/bin/mac-ops" help 2>&1)
+    for want in "monitor, monitor show" "monitor -h is the same" "runs [N]" \
+        "help, -h, --help" "version, -v, --version" "restore --run=<run-id>" \
+        'ask
+                   for a PID or "all", and send SIGTERM'; do
+        assert_output_contains "${out}" "${want}" "help lists: ${want%%$'\n'*}"
+    done
+    assert_output_not_contains "${out}" "Kill processes using" "help no longer says 'Kill processes using'"
+    assert_eq "$(zsh "${MAC_OPS_ROOT}/bin/mac-ops" -h 2>&1)" "${out}" "-h prints the help"
+    assert_eq "$(zsh "${MAC_OPS_ROOT}/bin/mac-ops" -v 2>&1)" "$(zsh "${MAC_OPS_ROOT}/bin/mac-ops" version 2>&1)" "-v prints the version"
+}
+test_help_text
+
 # --- Teardown ---
 rm -rf -- "${TEST_TMPDIR}"
 

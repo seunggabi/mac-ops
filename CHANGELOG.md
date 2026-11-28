@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - dev: `--dry-run` for npm, yarn, pnpm, pip and Gradle lists the items a
   real run would move and their size, instead of the whole cache
   directory; when nothing would move it prints no "Will clean" line (#71)
+- `help`: `monitor kill [M]` is described as what it does (lists, asks for a
+  PID or `all`, sends SIGTERM); `runs [N]`, `-h`/`--help`, `-v`/`--version`,
+  `restore --run=<run-id>` and `monitor show` are listed, and `monitor -h`
+  is documented as the hourly view it is (#68)
 
 ## [1.5.1] - 2026-11-29
 

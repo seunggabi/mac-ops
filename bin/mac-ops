@@ -67,27 +67,33 @@ Usage:
 Commands:
   run              Run cleanup (default command)
   analyze          Disk space analysis report
-  monitor          Memory & CPU usage dashboard (7-day history)
-  monitor --hours  Show hourly sparkline view
+  monitor, monitor show
+                   Memory & CPU usage dashboard (7-day history)
+  monitor --hours  Show hourly sparkline view (monitor -h is the same: after
+                   "monitor", -h means --hours, not help)
   monitor top [N]  Show top N processes by memory (default: 10)
-  monitor kill [M] Kill processes using more than M MB (default: 500)
+  monitor kill [M] List processes using more than M MB (default: 500), ask
+                   for a PID or "all", and send SIGTERM to it (never to
+                   protected processes, security software or this shell)
   monitor collect  Record a snapshot (use for scheduled collection)
   monitor setup    Install launchd agent (collect every 5 min)
   monitor unsetup  Uninstall launchd agent
   status           Show health (last run, its exit status, errors, warnings,
                    data items moved, agents loaded/overdue), trash and disk
   restore <path>   Restore from trash to original location
-  restore --run <run-id>
+  restore --run <run-id>, restore --run=<run-id>
                    Restore every item of one run that is still in the trash
                    (refuses items whose original location exists again)
-  runs             List recent runs (time, exit status, items, data items)
+  runs [N]         List the last N runs (default: 20; time, exit status,
+                   items, data items)
   list-trash       List trash contents
   purge            Purge expired trash items immediately
   install          Install launchd agent
   uninstall        Uninstall launchd agent
   config           Show current configuration
-  help             Show help
-  version          Show version
+  help, -h, --help Show help
+  version, -v, --version
+                   Show version
 
 Options:
   --dry-run        Preview without actual execution
