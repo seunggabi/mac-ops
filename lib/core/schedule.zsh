@@ -27,13 +27,12 @@
 #                       program_state: OK, BROKEN (unreadable or not an
 #                       existing executable) or STALE (versioned Homebrew
 #                       Cellar path, deleted by the next "brew upgrade")
-#       Returns 0 (1 only for an unknown agent name).
+#       Returns 0 (1 only for an unknown agent or field name).
 # Everything else here is private. Tests replace _mac_ops_agent_loaded and
 # call _mac_ops_agent_interval / _mac_ops_agent_bin_path directly.
 # =============================================================================
-# zsh-only parameter flags and the two-variable for loop; false positives in
-# bash mode
-# shellcheck disable=SC2296,SC1036,SC1072,SC1073,SC1058
+# zsh-only parameter flags; false positives in bash mode
+# shellcheck disable=SC2296
 
 typeset -gA MAC_OPS_SCHEDULE
 
@@ -122,10 +121,13 @@ _mac_ops_agent_interval() {
     base="${base}.0"
   fi
   plutil -extract "${base}" xml1 -o - "${plist}" >/dev/null 2>&1 || return 0
-  local key secs
-  for key secs in Month 31536000 Day 2678400 Weekday 604800 Hour 86400 Minute 3600; do
-    if plutil -extract "${base}.${key}" raw -o - "${plist}" >/dev/null 2>&1; then
-      REPLY="${secs}"
+  # <field> <seconds> pairs, coarsest first (zsh arrays are 1-based)
+  local -a pairs
+  pairs=(Month 31536000 Day 2678400 Weekday 604800 Hour 86400 Minute 3600)
+  local i
+  for (( i = 1; i < ${#pairs[@]}; i += 2 )); do
+    if plutil -extract "${base}.${pairs[i]}" raw -o - "${plist}" >/dev/null 2>&1; then
+      REPLY="${pairs[i+1]}"
       return 0
     fi
   done
@@ -223,6 +225,9 @@ mac_ops_schedule_remove() {
 # -----------------------------------------------------------------------------
 # State of an agent. Read-only; looks up only the fields named.
 # Usage: mac_ops_schedule_state <cleanup|monitor> [launch_agents_dir] [loaded] [interval] [installed_at] [program]
+# The second argument is always the directory ("" for the default
+# ~/Library/LaunchAgents); field names start at the third. An unknown field
+# name prints "[ERROR] unknown field <name>" on stderr and returns 1.
 # -----------------------------------------------------------------------------
 mac_ops_schedule_state() {
   _mac_ops_schedule_resolve "${1:-}" "${2:-}" || return 1
@@ -273,6 +278,10 @@ mac_ops_schedule_state() {
           fi
         fi
         MAC_OPS_SCHEDULE[program]="${v}"
+        ;;
+      *)
+        print -r -- "[ERROR] unknown field ${field}" >&2
+        return 1
         ;;
     esac
   done

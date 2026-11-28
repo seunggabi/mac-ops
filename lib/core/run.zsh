@@ -5,6 +5,7 @@
 # end, early return, ERR_EXIT abort and INT/TERM/HUP.
 # Run manifests (${MAC_OPS_HOME}/runs/<run-id>.json), "mac-ops runs" and
 # "mac-ops restore --run <run-id>".
+# Requires lib/core/schedule.zsh to be sourced first (agent state for health).
 # =============================================================================
 # zsh-only parameter flags, glob qualifiers and associative array copies;
 # false positives in bash mode
