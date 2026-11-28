@@ -505,6 +505,8 @@ check_xcode_reasons() {
     assert_reason cx_ahnlab "reason: security software path" "${m}: security item reason"
     assert_reason cx_ign "User ignore (path)" "${m}: user-ignored item reason"
     assert_reason cx_open "reason: open by a running process" "${m}: open item reason"
+    assert_reason cx_big "Size guard: skipped ${DERIVED}/cx_big" "${m}: oversized item reason" WARN
+    assert_reason cx_wl "Protected path: ${DERIVED}/cx_wl" "${m}: whitelisted item reason" WARN
     assert_reason cx_simopen "reason: open by a running process" "${m}: open simulator item reason"
     assert_reason Archives "Xcode Archives: 1 archives" "${m}: archives are reported"
 }
@@ -514,12 +516,10 @@ for mode in true false; do
     build_xcode_fixture
     MAC_OPS_DRY_RUN=${mode} char_case case_xcode
     assert_no_unexpected "xcode (dry-run=${mode})"
-    # characterization: current behaviour, see #60 (dev has no size guard and no whitelist check: cx_big, cx_wl;
-    # CoreSimulator items have no age limit and no ignore check: cx_simnew, cx_simign)
+    # DerivedData items pass the size guard and the whitelist (cx_big, cx_wl are not candidates, #71)
+    # characterization: current behaviour, see #60 (CoreSimulator items have no age limit and no ignore check: cx_simnew, cx_simign)
     assert_set "${CASE_MOVES}" "${DERIVED}/cx_plain|Xcode DerivedData cleanup|dev-cleanup
 ${DERIVED}/cx_age31|Xcode DerivedData cleanup|dev-cleanup
-${DERIVED}/cx_big|Xcode DerivedData cleanup|dev-cleanup
-${DERIVED}/cx_wl|Xcode DerivedData cleanup|dev-cleanup
 ${SIM}/cx_simold|Xcode Simulator cache cleanup|dev-cleanup
 ${SIM}/cx_simnew|Xcode Simulator cache cleanup|dev-cleanup
 ${SIM}/cx_simign|Xcode Simulator cache cleanup|dev-cleanup" "xcode (dry-run=${mode}): exact candidate set"

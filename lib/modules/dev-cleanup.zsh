@@ -8,9 +8,10 @@
 MAC_OPS_DEV_CACHE_MAX_AGE_DAYS=${MAC_OPS_DEV_CACHE_MAX_AGE_DAYS:-30}
 
 # -----------------------------------------------------------------------------
-# Move every top-level item of a cache directory that passes the file-cleanup
-# guard (security software, open items, anything used inside since <cutoff>)
-# and the user ignore rules. Runs in the current shell so mac_ops_trash_move
+# Move every top-level item of a cache directory that passes, in the order
+# log-cleanup and tmp-cleanup use, the file-cleanup guard (security software,
+# open items, anything used inside since <cutoff>), the protected-path check,
+# the size guard and the user ignore rules. Runs in the current shell so mac_ops_trash_move
 # keeps its counters. In dry-run mac_ops_trash_move only reports, so dry-run
 # lists exactly the items a real run would move.
 # REPLY: total size of the items moved (bytes)
@@ -23,6 +24,8 @@ _mac_ops_dev_trash_items() {
   for item in "${_dev_dir}"/*(N); do
     [[ ! -e "${item}" ]] && continue
     _mac_ops_fc_guard "${item}" "dev-cleanup" "${_dev_cutoff}" || continue
+    mac_ops_is_path_safe "${item}" || continue
+    mac_ops_check_size_guard "${item}" || continue
     if mac_ops_ignore_check_path "${item}"; then
       mac_ops_log_debug "User ignore (path): ${item}"
       continue
@@ -396,6 +399,8 @@ _mac_ops_dev_gradle() {
     if ! _mac_ops_fc_guard "${item}" "dev-cleanup" "${_dev_cutoff}"; then
       continue
     fi
+    mac_ops_is_path_safe "${item}" || continue
+    mac_ops_check_size_guard "${item}" || continue
     if mac_ops_ignore_check_path "${item}"; then
       mac_ops_log_debug "User ignore (path): ${item}"
       continue

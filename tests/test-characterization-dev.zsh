@@ -171,6 +171,39 @@ ${dir}/cx_age31|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup" "${DEV_TOOL} idle real: 
 done
 
 # =============================================================================
+# Protected path and size guard, per tool (#71): a whitelisted item (cx_wl)
+# and an item over the size guard (cx_big, 200 KiB against a 64 KiB limit),
+# both old and idle, are refused; the other candidates still move.
+# =============================================================================
+build_dev_guards() {
+    local dir="${DEV_DIR[$1]}"
+    build_dev "$1"
+    make_file "${dir}/cx_wl/a"
+    make_file "${dir}/cx_big/a" 200
+    make_old "${dir}/cx_wl"; make_old "${dir}/cx_big"
+}
+case_dev_guards() {
+    MAC_OPS_MAX_SINGLE_FILE_BYTES=65536
+    MAC_OPS_WHITELIST+=("${DEV_DIR[${DEV_TOOL}]}/cx_wl")
+    case_dev
+}
+
+DEV_STATE=idle
+for DEV_TOOL in npm yarn pnpm pip gradle; do
+    dir="${DEV_DIR[${DEV_TOOL}]}"
+    print "[TEST] dev_${DEV_TOOL}_guards"
+    build_dev_guards "${DEV_TOOL}"
+    MAC_OPS_DRY_RUN=false char_case case_dev_guards
+    assert_no_unexpected "${DEV_TOOL} guards real"
+    assert_set "${CASE_MOVES}" "${dir}/cx_old|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup
+${dir}/cx_age31|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup" "${DEV_TOOL} guards real: whitelisted and oversized items are not candidates"
+    assert_eq "${CASE_COUNTERS}" "1 ${OLD_BYTES} 0 0" "${DEV_TOOL} guards real: counters"
+    assert_reason cx_wl "Protected path: ${dir}/cx_wl" "${DEV_TOOL} guards real: whitelisted item reason" WARN
+    assert_reason cx_big "Size guard: skipped ${dir}/cx_big" "${DEV_TOOL} guards real: oversized item reason" WARN
+    print ""
+done
+
+# =============================================================================
 # mac_ops_dev_cleanup over every tool at once (Xcode DerivedData, the five
 # package managers, CocoaPods). CocoaPods hands items to the trash in dry-run
 # too but counts only in real mode.
