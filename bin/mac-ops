@@ -340,6 +340,10 @@ _mac_ops_report_agents() {
         if [[ -z "${target}" ]]; then
           print "${label}: BROKEN - cannot read the program path from ${plist}"
           print "  Fix: ${fix_cmd}"
+        elif [[ "${MAC_OPS_SCHEDULE[program_problem]}" == "not-executable" ]]; then
+          print "${label}: BROKEN - plist points at a file that is not executable:"
+          print "  ${target}"
+          print "  The agent fails silently on every run. Fix: ${fix_cmd}"
         else
           print "${label}: BROKEN - plist points at a file that does not exist:"
           print "  ${target}"

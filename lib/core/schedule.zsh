@@ -26,7 +26,11 @@
 #         program       program path in the plist ("" when unreadable) and
 #                       program_state: OK, BROKEN (unreadable or not an
 #                       existing executable) or STALE (versioned Homebrew
-#                       Cellar path, deleted by the next "brew upgrade")
+#                       Cellar path, deleted by the next "brew upgrade").
+#                       For BROKEN, program_problem says why: unreadable
+#                       (no path in the plist), missing (no such file) or
+#                       not-executable (exists, no execute permission);
+#                       "" otherwise
 #       Returns 0 (1 only for an unknown agent or field name).
 # Everything else here is private. Tests replace _mac_ops_agent_loaded and
 # call _mac_ops_agent_interval / _mac_ops_agent_bin_path directly.
@@ -268,10 +272,18 @@ mac_ops_schedule_state() {
       program)
         v=""
         MAC_OPS_SCHEDULE[program_state]=""
+        MAC_OPS_SCHEDULE[program_problem]=""
         if [[ "${MAC_OPS_SCHEDULE[installed]}" == "true" ]]; then
           v=$(plutil -extract ProgramArguments.0 raw -o - "${plist}" 2>/dev/null) || v=""
           if [[ -z "${v}" || ! -x "${v}" ]]; then
             MAC_OPS_SCHEDULE[program_state]="BROKEN"
+            if [[ -z "${v}" ]]; then
+              MAC_OPS_SCHEDULE[program_problem]="unreadable"
+            elif [[ -e "${v}" ]]; then
+              MAC_OPS_SCHEDULE[program_problem]="not-executable"
+            else
+              MAC_OPS_SCHEDULE[program_problem]="missing"
+            fi
           elif [[ "${v}" == */Cellar/* ]]; then
             MAC_OPS_SCHEDULE[program_state]="STALE"
           else

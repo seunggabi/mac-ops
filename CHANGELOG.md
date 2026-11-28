@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - dev: `--dry-run` for npm, yarn, pnpm, pip and Gradle lists the items a
   real run would move and their size, instead of the whole cache
   directory; when nothing would move it prints no "Will clean" line (#71)
+- `status`: an agent plist whose program exists but is not executable is
+  reported as "points at a file that is not executable" instead of "a file
+  that does not exist" (still BROKEN, same fix command) (#68)
 - `install` / `monitor setup`: the plist's launchd log paths
   (`StandardOutPath`, `StandardErrorPath`) are under `MAC_OPS_HOME` instead
   of always `~/.mac-ops`. With the default `MAC_OPS_HOME` the plist is

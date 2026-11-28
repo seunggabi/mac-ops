@@ -334,6 +334,53 @@ test_schedule_plist_home() {
 }
 test_schedule_plist_home
 
+# =============================================================================
+# Fix 2a: a program path that exists but is not executable is BROKEN with
+# program_problem=not-executable (not reported as a missing file)
+# =============================================================================
+test_schedule_program_problem() {
+    print "[TEST] test_schedule_program_problem"
+    local fx="${TEST_TMPDIR}/progfx" kind prog out
+    mkdir -p "${fx}/agents" "${fx}/bin"
+    print '#!/bin/sh' > "${fx}/bin/noexec"; chmod 644 "${fx}/bin/noexec"
+    print '#!/bin/sh' > "${fx}/bin/exec"; chmod 755 "${fx}/bin/exec"
+    for kind in noexec missing exec unreadable; do
+        prog="${fx}/bin/${kind}"
+        if [[ "${kind}" == unreadable ]]; then
+            plutil -create xml1 "${fx}/agents/com.mac-ops.cleanup.plist"
+        else
+            sed -e "s|REPLACEME_MAC_OPS_BIN|${prog}|g" -e "s|REPLACEME_MAC_OPS_HOME|${fx}/ops|g" \
+                "${MAC_OPS_ROOT}/launchd/com.mac-ops.cleanup.plist" > "${fx}/agents/com.mac-ops.cleanup.plist"
+        fi
+        out=$(zsh -f -c '
+            setopt ERR_EXIT
+            source "$1/lib/core/schedule.zsh"
+            mac_ops_schedule_state cleanup "$2" program
+            print -r -- "${MAC_OPS_SCHEDULE[program_state]}:${MAC_OPS_SCHEDULE[program_problem]}"
+            source <(sed -n -e "/^_mac_ops_report_agents() {/,/^}/p" "$1/bin/mac-ops")
+            _mac_ops_report_agents "$2"
+        ' _ "${MAC_OPS_ROOT}" "${fx}/agents" 2>&1)
+        case "${kind}" in
+            noexec)
+                assert_output_contains "${out}" "BROKEN:not-executable" "existing non-executable program: BROKEN, not-executable"
+                assert_output_contains "${out}" "BROKEN - plist points at a file that is not executable:" "existing non-executable program: reported as not executable"
+                assert_output_not_contains "${out}" "does not exist" "existing non-executable program: not reported as missing" ;;
+            missing)
+                assert_output_contains "${out}" "BROKEN:missing" "missing program: BROKEN, missing"
+                assert_output_contains "${out}" "com.mac-ops.cleanup: BROKEN - plist points at a file that does not exist:
+  ${prog}
+  The agent fails silently on every run. Fix: mac-ops uninstall && mac-ops install" "missing program: message unchanged" ;;
+            exec)
+                assert_output_contains "${out}" "OK:" "executable program: OK, no problem" ;;
+            unreadable)
+                assert_output_contains "${out}" "BROKEN:unreadable" "no program path: BROKEN, unreadable"
+                assert_output_contains "${out}" "BROKEN - cannot read the program path from" "no program path: message unchanged" ;;
+        esac
+    done
+    rm -rf -- "${fx}"
+}
+test_schedule_program_problem
+
 # --- Teardown ---
 rm -rf -- "${TEST_TMPDIR}"
 
