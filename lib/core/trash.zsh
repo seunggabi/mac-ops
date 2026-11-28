@@ -15,6 +15,17 @@ source "${0:A:h:h}/utils/format.zsh"
 # Index file location (centralized JSON metadata)
 MAC_OPS_INDEX_FILE="${MAC_OPS_TRASH_DIR}/.index.json"
 
+# -----------------------------------------------------------------------------
+# Internal despite their names: mac_ops_index_read, mac_ops_index_write,
+# mac_ops_index_add, mac_ops_trash_reconcile and MAC_OPS_RUN_MOVES_FILE are
+# used only by this file and by the tests (including the CI-only suites).
+# Modules and bin/mac-ops go through mac_ops_trash_move / _expire / _restore /
+# _restore_run / _list / _status and the mac_ops_trash_run_* calls. The names
+# stay because the tests depend on them; do not call them from new code.
+# mac_ops_trash_volume_free_kb is the public one-line wrapper of
+# _mac_ops_trash_volume_free_kb for lib/core/run.zsh (run manifest).
+# -----------------------------------------------------------------------------
+
 # Global associative arrays for in-memory index
 typeset -gA _MAC_OPS_IDX_ORIG
 typeset -gA _MAC_OPS_IDX_TRASH
