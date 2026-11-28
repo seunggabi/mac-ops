@@ -130,6 +130,46 @@ out=$( unfunction mac_ops_is_process_protected; mac_ops_ignore_load >/dev/null 2
 assert_eq "${out}" "1|protected process" "item 5: the decision uses the new helper (old name removed: still refused)"
 print ""
 
+# =============================================================================
+# Item 4: the killers refuse when the ignore rules were not loaded
+# =============================================================================
+print "[TEST] item4_ignore_not_loaded"
+case_zombie_unloaded() { _MAC_OPS_IGNORE_STATE=""; case_zombie }
+case_orphan_unloaded() { _MAC_OPS_IGNORE_STATE=""; case_orphan }
+
+MAC_OPS_DRY_RUN=false char_case case_zombie
+assert_no_unexpected "item 4: zombie, rules loaded"
+assert_eq "${CASE_SIGNALS}" "kill -CHLD 9999851" "item 4: rules loaded (no ignore file): the ordinary parent gets SIGCHLD"
+MAC_OPS_DRY_RUN=false char_case case_zombie_unloaded
+assert_no_unexpected "item 4: zombie, rules not loaded"
+assert_eq "${CASE_SIGNALS}" "" "item 4: zombie without mac_ops_ignore_load: no SIGCHLD"
+assert_contains "${CASE_OUT}" "Zombie PID 9999861: parent czplain(9999851) is never signalled (user ignore rules not loaded)" "item 4: zombie says why"
+MAC_OPS_DRY_RUN=false char_case case_orphan_unloaded
+assert_no_unexpected "item 4: orphan, rules not loaded"
+assert_eq "${CASE_SIGNALS}|${CASE_COUNTERS}" "|0 0 0 0" "item 4: orphan without mac_ops_ignore_load: no SIGTERM, nothing counted"
+assert_contains "${CASE_OUT}" "Orphan process candidate rejected: PID 9999951 (${O_PLAIN}): user ignore rules not loaded" "item 4: orphan says why"
+
+# An ignore file that cannot be read: loud ERROR, nothing signalled
+print -r -- "[process]" > "${MAC_OPS_HOME}/ignore"
+chmod 000 "${MAC_OPS_HOME}/ignore"
+out=$( mac_ops_ignore_load 2>&1; print -r -- "rc=$? state=${_MAC_OPS_IGNORE_STATE}" )
+assert_contains "${out}" "[ERROR] Ignore file cannot be read: ${MAC_OPS_HOME}/ignore" "item 4: an unreadable ignore file is logged as an ERROR"
+assert_contains "${out}" "rc=0 state=failed" "item 4: the load returns 0 (the run goes on) and records the failure"
+MAC_OPS_DRY_RUN=false char_case case_zombie
+assert_eq "${CASE_SIGNALS}" "" "item 4: unreadable ignore file: zombie sends no SIGCHLD"
+MAC_OPS_DRY_RUN=false char_case case_orphan
+assert_eq "${CASE_SIGNALS}" "" "item 4: unreadable ignore file: orphan sends no SIGTERM"
+assert_contains "${CASE_OUT}" "user ignore rules not loaded" "item 4: unreadable ignore file: orphan says why"
+chmod 600 "${MAC_OPS_HOME}/ignore"
+rm -f -- "${MAC_OPS_HOME}/ignore"
+mkdir -p "${MAC_OPS_HOME}/ignore"
+out=$( mac_ops_ignore_load 2>&1; print -r -- "state=${_MAC_OPS_IGNORE_STATE}" )
+assert_contains "${out}" "state=failed" "item 4: a directory in place of the ignore file is a failed load, not 'no rules'"
+rmdir "${MAC_OPS_HOME}/ignore"
+out=$( mac_ops_ignore_load 2>&1; print -r -- "state=${_MAC_OPS_IGNORE_STATE}" )
+assert_contains "${out}" "state=loaded" "item 4: no ignore file is a successful load"
+print ""
+
 # --- Teardown ---
 mkdir -p "/tmp${TEST_TMPDIR:h}"
 command mv "${TEST_TMPDIR}" "/tmp${TEST_TMPDIR}" 2>/dev/null

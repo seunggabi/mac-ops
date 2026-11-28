@@ -261,9 +261,11 @@ mac_ops_is_process_protected() {
 # A profile is a list of <check>:<when the helper is not loaded> tokens.
 # Checks (helper, reason when it matches):
 #   security            _mac_ops_fc_is_security_path <exe>        "security software"
-#   protected           mac_ops_is_process_protected <name>       "protected process"
+#   protected           mac_ops_process_is_protected <name>       "protected process"
 #   ignore-name         mac_ops_ignore_check_process <name>       "user ignore rule"
 #   ignore-name-or-path mac_ops_ignore_check_process <name>|<exe> "user ignore rule"
+# The ignore checks also refuse ("user ignore rules not loaded") unless
+# mac_ops_ignore_loaded says mac_ops_ignore_load ran and succeeded (#60).
 # When the helper is not loaded:
 #   refuse    refuse, reason "<what> check unavailable"
 #   as-match  refuse with the same reason as a match
@@ -326,14 +328,17 @@ mac_ops_process_may_signal() {
         ;;
       ignore-name|ignore-name-or-path)
         what="user ignore" matched="user ignore rule"
-        if (( ${+functions[mac_ops_ignore_check_process]} )); then
+        if (( ! ${+functions[mac_ops_ignore_check_process]} )); then
+          unloaded=1
+        elif ! { (( ${+functions[mac_ops_ignore_loaded]} )) && mac_ops_ignore_loaded; }; then
+          # mac_ops_ignore_load skipped or failed: the rules are unknown
+          reason="user ignore rules not loaded"
+        else
           if mac_ops_ignore_check_process "${name}"; then
             reason="${matched}"
           elif [[ "${check}" == ignore-name-or-path ]] && mac_ops_ignore_check_process "${exe}"; then
             reason="${matched}"
           fi
-        else
-          unloaded=1
         fi
         ;;
       *)

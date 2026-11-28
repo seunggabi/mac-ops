@@ -22,22 +22,38 @@ typeset -ga _MAC_OPS_IGNORE_PATHS
 _MAC_OPS_IGNORE_BUNDLES=()
 _MAC_OPS_IGNORE_PROCESSES=()
 _MAC_OPS_IGNORE_PATHS=()
+# "" = mac_ops_ignore_load never ran (or is running), "loaded" = the rules
+# are in the arrays (no ignore file also counts), "failed" = the ignore file
+# exists but could not be read. Only "loaded" lets the process modules signal
+# (mac_ops_process_may_signal); see mac_ops_ignore_loaded.
+typeset -g _MAC_OPS_IGNORE_STATE=""
 
 # -----------------------------------------------------------------------------
 # Load ignore rules from ~/.mac-ops/ignore
 # Parses [bundle], [process], [path] sections into global arrays.
 # Safe to call multiple times (resets on each call).
+# An ignore file that exists but cannot be read (permissions, a directory)
+# is logged as an ERROR, so the run is reported as failed, and leaves the
+# state "failed": the process modules then signal nothing. Returns 0 either
+# way (the run goes on; the file modules keep their own checks).
 # Usage: mac_ops_ignore_load
 # -----------------------------------------------------------------------------
 mac_ops_ignore_load() {
   local ignore_file="${MAC_OPS_HOME}/ignore"
 
+  _MAC_OPS_IGNORE_STATE=""
   _MAC_OPS_IGNORE_BUNDLES=()
   _MAC_OPS_IGNORE_PROCESSES=()
   _MAC_OPS_IGNORE_PATHS=()
 
-  if [[ ! -f "${ignore_file}" ]]; then
+  if [[ ! -e "${ignore_file}" && ! -L "${ignore_file}" ]]; then
     mac_ops_log_debug "No ignore file: ${ignore_file}"
+    _MAC_OPS_IGNORE_STATE="loaded"
+    return 0
+  fi
+
+  if [[ ! -f "${ignore_file}" || ! -r "${ignore_file}" ]]; then
+    _mac_ops_ignore_load_failed "${ignore_file}"
     return 0
   fi
 
@@ -74,7 +90,27 @@ mac_ops_ignore_load() {
     esac
   done < "${ignore_file}"
 
+  _MAC_OPS_IGNORE_STATE="loaded"
   mac_ops_log_debug "Ignore rules loaded — bundle: ${#_MAC_OPS_IGNORE_BUNDLES[@]}, process: ${#_MAC_OPS_IGNORE_PROCESSES[@]}, path: ${#_MAC_OPS_IGNORE_PATHS[@]}"
+}
+
+# Internal: the ignore file exists but cannot be read (state "failed")
+_mac_ops_ignore_load_failed() {
+  _MAC_OPS_IGNORE_STATE="failed"
+  _MAC_OPS_IGNORE_BUNDLES=()
+  _MAC_OPS_IGNORE_PROCESSES=()
+  _MAC_OPS_IGNORE_PATHS=()
+  mac_ops_log_error "Ignore file cannot be read: ${1}. No process is signalled this run; fix its permissions (it must be a readable file)."
+}
+
+# -----------------------------------------------------------------------------
+# Were the ignore rules loaded? Return 0 only after a successful
+# mac_ops_ignore_load (no ignore file counts as success). The process modules
+# refuse every signal otherwise, like a missing safety helper.
+# Usage: mac_ops_ignore_loaded
+# -----------------------------------------------------------------------------
+mac_ops_ignore_loaded() {
+  [[ "${_MAC_OPS_IGNORE_STATE}" == "loaded" ]]
 }
 
 # -----------------------------------------------------------------------------
