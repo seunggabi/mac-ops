@@ -221,6 +221,34 @@ done
 unset _vr
 print ""
 
+# =============================================================================
+# Item 9: monitor kill refuses every PID when the protected-process helper is
+# not loaded (it used to pass through the inverted return value)
+# =============================================================================
+print "[TEST] item9_monitor_kill_protected_helper"
+out=$(zsh -f -c '
+    MAC_OPS_ROOT="$1"
+    for f in core/config core/logger core/safety utils/format utils/security-keywords modules/monitor; do
+        source "${MAC_OPS_ROOT}/lib/${f}.zsh" || exit 9
+    done
+    EXE="/usr/local/bin/my-node-app"
+    ps() {
+        if [[ "$1" == "-p" && "$2" == 4242 && "$3 $4" == "-o comm=" ]]; then print -r -- "${EXE}"; return 0; fi
+        if [[ "$1" == "-p" && "$3 $4" == "-o ppid=" ]]; then print 1; return 0; fi
+        return 1
+    }
+    _mac_ops_monitor_kill_allowed 4242; print -r -- "with: rc=$? reason=${REPLY}"
+    EXE="/opt/x/bin/Finder"
+    _mac_ops_monitor_kill_allowed 4242; print -r -- "protected: rc=$? reason=${REPLY}"
+    EXE="/usr/local/bin/my-node-app"
+    unfunction mac_ops_process_is_protected
+    _mac_ops_monitor_kill_allowed 4242; print -r -- "without: rc=$? reason=${REPLY}"
+' _ "${MAC_OPS_ROOT}" 2>&1)
+assert_contains "${out}" "with: rc=0 reason=" "item 9: an ordinary process may get SIGTERM"
+assert_contains "${out}" "protected: rc=1 reason=protected process" "item 9: a protected name is refused"
+assert_contains "${out}" "without: rc=1 reason=protected process check unavailable" "item 9: without the protected-process helper every PID is refused"
+print ""
+
 # --- Teardown ---
 mkdir -p "/tmp${TEST_TMPDIR:h}"
 command mv "${TEST_TMPDIR}" "/tmp${TEST_TMPDIR}" 2>/dev/null
