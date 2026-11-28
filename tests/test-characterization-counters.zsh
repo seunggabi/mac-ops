@@ -234,6 +234,24 @@ run_both build_sim_only_held case_xcode
 # Nothing moved, nothing counted (#71)
 assert_counters "dev xcode, only an open simulator item" "0 0 0 0" "0 0 0 0"
 assert_eq "$(in_trash "${SIM}/cx_held")" "no" "dev xcode: nothing was moved"
+
+# CoreSimulator Caches holding only an empty tree and a 0-byte file, both
+# old: the folder's size is 0, so the block is skipped, nothing is handed to
+# the trash and nothing is counted (#71)
+build_sim_only_empty() {
+    char_discard "${HOME}/Library/Developer"
+    mkdir -p "${SIM}/cx_e1/sub"
+    : > "${SIM}/cx_z0"
+    make_old "${HOME}/Library/Developer"
+}
+for mode in true false; do
+    build_sim_only_empty
+    MAC_OPS_DRY_RUN=${mode} char_case case_xcode
+    assert_eq "${CASE_RC}:${CASE_UNEXPECTED}" "0:" "dev xcode, empty-only Caches (dry-run=${mode}): no unexpected external call"
+    assert_not_contains "${CASE_OUT}" "Will move to trash: ${SIM}/" "dev xcode, empty-only Caches (dry-run=${mode}): nothing is handed to the trash"
+    assert_eq "${CASE_COUNTERS}" "0 0 0 0" "dev xcode, empty-only Caches (dry-run=${mode}): counters"
+    assert_eq "$([[ -d "${SIM}/cx_e1/sub" && -f "${SIM}/cx_z0" ]] && print yes || print no)$(in_trash "${SIM}/cx_e1")$(in_trash "${SIM}/cx_z0")" "yesnono" "dev xcode, empty-only Caches (dry-run=${mode}): both items stay in place"
+done
 print ""
 
 # =============================================================================

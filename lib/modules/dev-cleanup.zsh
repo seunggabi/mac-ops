@@ -102,8 +102,12 @@ _mac_ops_dev_xcode() {
   fi
 
   # CoreSimulator Caches: same item checks and age cutoff as DerivedData;
-  # only what was actually moved is counted
-  if [[ -d "${xcode_simulator}" ]]; then
+  # only what was actually moved is counted. A Caches folder of size 0 (only
+  # empty trees or 0-byte files) is left alone, as the package-manager
+  # caches are.
+  local sim_size=0
+  [[ -d "${xcode_simulator}" ]] && sim_size=$(mac_ops_get_dir_size "${xcode_simulator}")
+  if [[ -d "${xcode_simulator}" && ${sim_size} -gt 0 ]]; then
     _mac_ops_dev_trash_items "${xcode_simulator}" "Xcode Simulator cache cleanup" "${_dev_cutoff}"
     _dev_cleaned="${REPLY}"
 
