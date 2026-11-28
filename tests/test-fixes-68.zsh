@@ -287,6 +287,39 @@ test_analyze_var_folders() {
 }
 test_analyze_var_folders
 
+# Directories owned by another user (simulated: find is a function that drops
+# the listed "foreign" paths from -user results): a user directory under a
+# foreign one is its own root, a foreign child of a user root is not a root,
+# and nothing is counted twice
+test_analyze_var_folders_foreign() {
+    print "[TEST] test_analyze_var_folders_foreign"
+    local fx="${TEST_TMPDIR}/analyzeforeignfx" out f
+    mkdir -p "${fx}/home" "${fx}/tmp" "${fx}/vf/ab/mine/T" "${fx}/vf/ab/mine/Z" "${fx}/vf/cd/theirs/T" "${fx}/vf/cd/theirs/C"
+    for f in ab/mine/T/a ab/mine/Z/b cd/theirs/T/c cd/theirs/C/d; do
+        dd if=/dev/zero of="${fx}/vf/${f}" bs=1024 count=1024 2>/dev/null
+    done
+    print -l "${fx}/vf" "${fx}/vf/ab" "${fx}/vf/cd" "${fx}/vf/ab/mine/Z" "${fx}/vf/cd/theirs" "${fx}/vf/cd/theirs/C" > "${fx}/foreign"
+    out=$(HOME="${fx}/home" MAC_OPS_HOME="${fx}/home/.mac-ops" MAC_OPS_LOG_DIR="${fx}/home/.mac-ops/.logs" \
+        MAC_OPS_TRASH_DIR="${fx}/home/.mac-ops/.trash" MAC_OPS_TMP_DIR="${fx}/tmp" MAC_OPS_VAR_FOLDERS_DIR="${fx}/vf" \
+        zsh -f -c '
+        MAC_OPS_ROOT="$1"; fx="$2"
+        for f in core/config core/logger core/disk utils/format; do source "${MAC_OPS_ROOT}/lib/${f}.zsh"; done
+        source "${MAC_OPS_ROOT}/lib/modules/analyze.zsh"
+        brew() { return 1; }
+        docker() { return 1; }
+        find() {
+            if [[ " $* " == *" -user "* ]]; then command find "$@" | grep -vxF -f "${fx}/foreign"
+            else command find "$@"; fi
+        }
+        print -r -- "EXPECT_VF=$(mac_ops_format_bytes $(( $(mac_ops_get_dir_size "${fx}/vf/ab/mine") + $(mac_ops_get_dir_size "${fx}/vf/cd/theirs/T") )))"
+        mac_ops_analyze
+    ' _ "${MAC_OPS_ROOT}" "${fx}" 2>&1)
+    local exp_vf="${${out#*EXPECT_VF=}%%$'\n'*}"
+    assert_output_contains "${out}" "System Temp Folders: ${exp_vf}" "foreign parent and child: each user root counted once (${exp_vf})"
+    rm -rf -- "${fx}"
+}
+test_analyze_var_folders_foreign
+
 # =============================================================================
 # Fix 2b: the rendered plist's log paths follow MAC_OPS_HOME. With the
 # default MAC_OPS_HOME the bytes are identical to the template rendered with
