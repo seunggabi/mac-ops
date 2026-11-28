@@ -417,6 +417,8 @@ Create `~/.mac-ops/ignore` to permanently exempt specific apps, processes, or pa
 
 Copy `config/ignore.example` as a starting template.
 
+A `[process]` pattern is matched against the executable name and its full path (for example `/opt/tool/bin/tool`) by both zombie-killer and orphan-killer. `[path]` patterns apply to the file modules only; put an executable path under `[process]` to protect a process. If the ignore file exists but cannot be read (permissions, a directory), the run logs an ERROR and the process modules signal nothing that run.
+
 ### Cache Protection Policy
 
 The cache cleanup module includes **smart protection** to prevent accidental deletion of active application data:

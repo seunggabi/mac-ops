@@ -170,6 +170,30 @@ out=$( mac_ops_ignore_load 2>&1; print -r -- "state=${_MAC_OPS_IGNORE_STATE}" )
 assert_contains "${out}" "state=loaded" "item 4: no ignore file is a successful load"
 print ""
 
+# =============================================================================
+# Item 7: a [path] rule is for the file modules; process rules are [process]
+# (README "Ignore File", config/ignore.example). The reviewer's fixture put
+# /opt/ig/bin/tool under [path]: the process modules do not read it. The same
+# full path under [process] is honoured by both killers.
+# =============================================================================
+print "[TEST] item7_path_rule_scope"
+_i7_decide() {
+    print -r -- "$1" > "${MAC_OPS_HOME}/ignore"
+    mac_ops_ignore_load >/dev/null 2>&1
+    local p out=""
+    for p in zombie orphan-name; do
+        mac_ops_process_may_signal "${p}" tool /opt/ig/bin/tool
+        out+="${p}=$?:${REPLY} "
+    done
+    print -r -- "${out% }"
+}
+assert_eq "$(_i7_decide $'[path]\n/opt/ig/bin/tool')" "zombie=0: orphan-name=0:" "item 7: a [path] rule does not apply to process names (documented scope)"
+assert_eq "$(_i7_decide $'[process]\n/opt/ig/bin/tool')" "zombie=1:user ignore rule orphan-name=1:user ignore rule" "item 7: the full path under [process] is honoured by zombie and orphan-killer"
+assert_eq "$(_i7_decide $'[process]\ntool')" "zombie=1:user ignore rule orphan-name=1:user ignore rule" "item 7: the bare name under [process] is honoured"
+rm -f -- "${MAC_OPS_HOME}/ignore"
+unset -f _i7_decide
+print ""
+
 # --- Teardown ---
 mkdir -p "/tmp${TEST_TMPDIR:h}"
 command mv "${TEST_TMPDIR}" "/tmp${TEST_TMPDIR}" 2>/dev/null
