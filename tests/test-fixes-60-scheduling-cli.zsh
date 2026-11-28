@@ -227,6 +227,84 @@ test_install_write_beside() {
 }
 test_install_write_beside
 
+# =============================================================================
+# Item 4a: a plist that launchctl does not load is not left installed. A
+# reinstall puts the previous plist back and loads it again; a first
+# install removes the new plist.
+# =============================================================================
+test_install_load_failure() {
+    print "[TEST] test_install_load_failure"
+    local fx="${TEST_TMPDIR}/loadfx" out la p
+    # (a) first install, load fails
+    la="${fx}/a/Library/LaunchAgents"; p="${la}/com.mac-ops.cleanup.plist"
+    out=$(LCTL_LOAD_FAIL=always _sched_fx "${fx}/a" 'mac_ops_schedule_install cleanup && print INSTALLED')
+    assert_output_not_contains "${out}" "INSTALLED" "first install, load fails: install fails"
+    assert_output_contains "${out}" "the new plist was removed, the agent is NOT installed" "first install, load fails: says the plist was removed"
+    assert_eq "$([[ -e "${p}" ]] && print present)" "" "first install, load fails: no plist left in LaunchAgents"
+    assert_eq "$(print -l "${la}"/.*(N) | grep -c .)" "0" "first install, load fails: no temp file left"
+
+    # (b) reinstall, the new plist does not load, the previous one does
+    la="${fx}/b/Library/LaunchAgents"; p="${la}/com.mac-ops.cleanup.plist"
+    _sched_old "${fx}/b" cleanup
+    out=$(LCTL_LOAD_FAIL=once _sched_fx "${fx}/b" 'mac_ops_schedule_install cleanup && print INSTALLED')
+    assert_output_not_contains "${out}" "INSTALLED" "reinstall, load fails: install fails"
+    assert_output_contains "${out}" "the previous plist was put back and loaded again" "reinstall, load fails: says the previous agent runs"
+    assert_eq "$(cat "${p}")" "OLD" "reinstall, load fails: previous plist back in place"
+    assert_eq "$([[ -e "${fx}/b/lctl/com.mac-ops.cleanup" ]] && print loaded)" "loaded" "reinstall, load fails: previous agent loaded"
+    assert_eq "$(print -l "${la}"/.*(N) | grep -c .)" "0" "reinstall, load fails: no temp file left"
+
+    # (c) reinstall, neither plist loads
+    la="${fx}/c/Library/LaunchAgents"; p="${la}/com.mac-ops.cleanup.plist"
+    _sched_old "${fx}/c" cleanup
+    out=$(LCTL_LOAD_FAIL=always _sched_fx "${fx}/c" 'mac_ops_schedule_install cleanup && print INSTALLED')
+    assert_output_contains "${out}" "could not be loaded again; the agent is NOT running" "reinstall, nothing loads: says the agent is not running"
+    assert_eq "$(cat "${p}")" "OLD" "reinstall, nothing loads: previous plist back in place"
+    assert_eq "$(print -l "${la}"/.*(N) | grep -c .)" "0" "reinstall, nothing loads: no temp file left"
+
+    # (d) success removes the copy of the previous plist
+    la="${fx}/d/Library/LaunchAgents"
+    _sched_old "${fx}/d" cleanup
+    out=$(_sched_fx "${fx}/d" 'mac_ops_schedule_install cleanup && print INSTALLED')
+    assert_output_contains "${out}" "INSTALLED" "reinstall: succeeds"
+    assert_eq "$(print -l "${la}"/.*(N) | grep -c .)" "0" "reinstall: copy of the previous plist removed"
+    rm -rf -- "${fx}"
+}
+test_install_load_failure
+
+# =============================================================================
+# Item 4b: uninstall and monitor unsetup fail when the label is still loaded
+# after launchctl unload, and keep the plist; uninstall.sh relies on their
+# exit status. The two command functions are extracted from bin/mac-ops and
+# run under ERR_EXIT (as bin/mac-ops does).
+# =============================================================================
+test_remove_still_loaded() {
+    print "[TEST] test_remove_still_loaded"
+    local fx="${TEST_TMPDIR}/removefx" out agent p cmd
+    local extract='source <(sed -n -e "/^_mac_ops_cmd_uninstall() {/,/^}/p" -e "/^_mac_ops_cmd_monitor() {/,/^}/p" "${MAC_OPS_ROOT}/bin/mac-ops")
+        mac_ops_init_dirs() { :; }; mac_ops_load_config() { :; }
+        setopt ERR_EXIT'
+    for agent in cleanup monitor; do
+        cmd="_mac_ops_cmd_uninstall"; [[ "${agent}" == monitor ]] && cmd="_mac_ops_cmd_monitor unsetup"
+        p="${fx}/${agent}-noop/Library/LaunchAgents/com.mac-ops.${agent}.plist"
+        _sched_old "${fx}/${agent}-noop" "${agent}"
+        out=$(LCTL_UNLOAD_NOOP=1 _sched_fx "${fx}/${agent}-noop" "${extract}
+            ${cmd}; print REMOVED")
+        assert_output_not_contains "${out}" "REMOVED" "${agent}, label stays loaded: command exits non-zero"
+        assert_output_contains "${out}" "did not unload com.mac-ops.${agent}; it is still loaded" "${agent}, label stays loaded: says so"
+        assert_eq "$(cat "${p}" 2>/dev/null)" "OLD" "${agent}, label stays loaded: plist kept for a retry"
+
+        p="${fx}/${agent}-ok/Library/LaunchAgents/com.mac-ops.${agent}.plist"
+        _sched_old "${fx}/${agent}-ok" "${agent}"
+        out=$(_sched_fx "${fx}/${agent}-ok" "${extract}
+            ${cmd}; print REMOVED")
+        assert_output_contains "${out}" "REMOVED" "${agent}, unloaded: command exits 0"
+        assert_eq "$([[ -e "${p}" ]] && print present)" "" "${agent}, unloaded: plist deleted"
+        assert_eq "$([[ -e "${fx}/${agent}-ok/lctl/com.mac-ops.${agent}" ]] && print loaded)" "" "${agent}, unloaded: label not loaded"
+    done
+    rm -rf -- "${fx}"
+}
+test_remove_still_loaded
+
 # --- Teardown ---
 rm -rf -- "${TEST_TMPDIR}"
 

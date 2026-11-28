@@ -399,7 +399,11 @@ _mac_ops_cmd_install() {
 # uninstall command
 # =============================================================================
 _mac_ops_cmd_uninstall() {
-  mac_ops_schedule_remove cleanup
+  # A failed removal (label still loaded, plist not deleted) has logged an
+  # ERROR; exit 1
+  local rc=0
+  mac_ops_schedule_remove cleanup || rc=$?
+  (( rc == 0 )) || return 1
   case "${MAC_OPS_SCHEDULE[result]}" in
     absent)
       mac_ops_log_warn "launchd agent is not installed."
@@ -454,7 +458,9 @@ _mac_ops_cmd_monitor() {
       mac_ops_log_info "Monitor launchd agent installed (every 5 min): ${MAC_OPS_SCHEDULE[plist]} (runs ${MAC_OPS_SCHEDULE[program]})"
       ;;
     unsetup)
-      mac_ops_schedule_remove monitor
+      local remove_rc=0
+      mac_ops_schedule_remove monitor || remove_rc=$?
+      (( remove_rc == 0 )) || return 1
       case "${MAC_OPS_SCHEDULE[result]}" in
         absent)
           mac_ops_log_warn "Monitor launchd agent is not installed."

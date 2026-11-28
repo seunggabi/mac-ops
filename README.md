@@ -438,6 +438,8 @@ mac-ops install
 mac-ops uninstall
 ```
 
+`install` and `monitor setup` write the new plist beside the installed one and rename it into place. If launchctl does not load the new plist, it is not left in `~/Library/LaunchAgents`: the previous plist is put back and loaded again, or on a first install the new plist is removed, and the command exits non-zero.
+
 With a Homebrew install the agent is registered with the version-independent `$(brew --prefix)/opt/mac-ops/libexec/bin/mac-ops` path, so it keeps working after `brew upgrade mac-ops`. `mac-ops status` reports an installed plist whose program path does not exist or is not executable (BROKEN, with which of the two in the message) or is a versioned `Cellar/mac-ops/<version>` path that the next upgrade deletes (STALE), together with the exact command that fixes it: `mac-ops monitor unsetup && mac-ops monitor setup` for the monitor agent, `mac-ops uninstall && mac-ops install` for the cleanup agent.
 
 The agents' launchd logs go to `$MAC_OPS_HOME/.logs` (default `~/.mac-ops/.logs`). When `MAC_OPS_HOME` is set to another absolute path at install time, it is also written into the plist's `EnvironmentVariables`, so the scheduled runs use that home too.
@@ -453,7 +455,7 @@ mac-ops monitor unsetup     # monitor agent (com.mac-ops.monitor), if you set it
 brew uninstall mac-ops
 ```
 
-From a source checkout, `./uninstall.sh` does both agent steps (through `mac-ops uninstall` and `mac-ops monitor unsetup`) and removes crontab lines containing `mac-ops`; both steps run with dry run off, whatever `DryRun` or `MAC_OPS_DRY_RUN` say, and it exits non-zero and names what was not removed if `bin/mac-ops` is missing, a step fails or an agent's plist is still there afterwards. Otherwise remove any crontab lines you added yourself (`crontab -e`). `~/.mac-ops` (trash, logs, run manifests, config) is kept; delete it by hand only when nothing in the trash is needed.
+From a source checkout, `./uninstall.sh` does both agent steps (through `mac-ops uninstall` and `mac-ops monitor unsetup`) and removes crontab lines containing `mac-ops`; both steps run with dry run off, whatever `DryRun` or `MAC_OPS_DRY_RUN` say, and it exits non-zero and names what was not removed if `bin/mac-ops` is missing, a step fails or an agent's plist is still there afterwards. `mac-ops uninstall` and `mac-ops monitor unsetup` themselves fail, keep the plist and say so when the agent is still loaded after `launchctl unload`, so that the removal can be retried. Otherwise remove any crontab lines you added yourself (`crontab -e`). `~/.mac-ops` (trash, logs, run manifests, config) is kept; delete it by hand only when nothing in the trash is needed.
 
 ### Method 2: crontab
 

@@ -110,6 +110,13 @@ agent install and uninstall.
   in place (read-only file) no longer leaves the agent unloaded, a temp file
   that cannot be created leaves the old agent loaded and untouched, and a
   failed rename loads the previous agent again (#60)
+- `install`, `monitor setup`: a plist that launchctl does not load is no
+  longer left in `~/Library/LaunchAgents`: the previous plist is put back
+  and loaded again, or on a first install the new plist is removed (#60)
+- `uninstall`, `monitor unsetup` (and so `uninstall.sh`): when the label is
+  still loaded after `launchctl unload`, the command logs an ERROR, keeps
+  the plist so the removal can be retried, and exits 1; before, the failure
+  was ignored and the plist deleted while the agent stayed loaded (#60)
 
 ## [1.5.1] - 2026-11-29
 

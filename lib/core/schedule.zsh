@@ -19,10 +19,16 @@
 #       (EnvironmentVariables), so the agent and its logs use the same home.
 #       Returns 1 (after logging an ERROR) when the template is missing,
 #       MAC_OPS_HOME is not absolute, the render is not a valid plist or
-#       launchctl did not load it. A dry run logs what it would do, returns 0.
+#       launchctl did not load it. A plist that does not load is not left
+#       installed: the previous plist is put back and loaded again, or the
+#       new plist is removed. A dry run logs what it would do, returns 0.
 #   mac_ops_schedule_remove <cleanup|monitor>
 #       Unload the agent and delete its plist. Sets result to "absent" (no
-#       plist), "dry-run" (logged, nothing changed) or "removed". Returns 0.
+#       plist), "dry-run" (logged, nothing changed) or "removed" and returns
+#       0. Returns 1 after logging an ERROR with result "still-loaded" (the
+#       label is still loaded after launchctl unload; the plist is kept so
+#       the removal can be retried) or "not-removed" (the plist could not be
+#       deleted).
 #   mac_ops_schedule_state <cleanup|monitor> [launch_agents_dir] [field...]
 #       Read-only. Always sets dir and installed (true/false). Each field
 #       named is also looked up, and nothing else is (no other launchctl or
@@ -256,11 +262,11 @@ mac_ops_schedule_install() {
   #    so launchd never reads it. Nothing installed is touched until the
   #    rendered plist passes plutil -lint. An interrupt (INT, TERM, HUP) from
   #    here on removes the temp file; the trap is local to this function.
-  local tmp_plist="" dst_dir="${MAC_OPS_SCHEDULE[dir]}" had_old=false
+  local tmp_plist="" prev_plist="" dst_dir="${MAC_OPS_SCHEDULE[dir]}" had_old=false
   setopt local_options local_traps
-  trap 'rm -f -- ${tmp_plist:+"${tmp_plist}"}; exit 130' INT
-  trap 'rm -f -- ${tmp_plist:+"${tmp_plist}"}; exit 143' TERM
-  trap 'rm -f -- ${tmp_plist:+"${tmp_plist}"}; exit 129' HUP
+  trap 'rm -f -- ${tmp_plist:+"${tmp_plist}"} ${prev_plist:+"${prev_plist}"}; exit 130' INT
+  trap 'rm -f -- ${tmp_plist:+"${tmp_plist}"} ${prev_plist:+"${prev_plist}"}; exit 143' TERM
+  trap 'rm -f -- ${tmp_plist:+"${tmp_plist}"} ${prev_plist:+"${prev_plist}"}; exit 129' HUP
   if ! tmp_plist=$(mktemp "${dst_dir}/.${plist_name}.new.XXXXXX" 2>/dev/null); then
     tmp_plist=""
     mac_ops_log_error "cannot create a temp file in ${dst_dir} to render ${plist_name}; ${plist_dst} not changed"
@@ -274,10 +280,17 @@ mac_ops_schedule_install() {
   # mktemp creates the file 0600; a plist written by cat > had 0644
   chmod 644 "${tmp_plist}" 2>/dev/null || true
 
-  # 3. Unload a previously registered agent first: launchd keeps the old
+  # 3. Keep a copy of a previous plist (put back if the new one does not
+  #    load), then unload the previous agent: launchd keeps the old
   #    definition (and its old executable path) if the label is still loaded
   if [[ -f "${plist_dst}" ]]; then
     had_old=true
+    if ! prev_plist=$(mktemp "${dst_dir}/.${plist_name}.prev.XXXXXX" 2>/dev/null) \
+      || ! cp -p -- "${plist_dst}" "${prev_plist}" 2>/dev/null; then
+      rm -f -- "${tmp_plist}" ${prev_plist:+"${prev_plist}"}
+      mac_ops_log_error "cannot keep a copy of ${plist_dst} in ${dst_dir}; ${plist_dst} not changed"
+      return 1
+    fi
     launchctl unload "${plist_dst}" 2>/dev/null || true
   fi
 
@@ -285,7 +298,7 @@ mac_ops_schedule_install() {
   #    either the old plist or the new one, never a partly written file).
   #    When that fails the old plist is still in place: load it again.
   if ! mv -f -- "${tmp_plist}" "${plist_dst}" 2>/dev/null; then
-    rm -f -- "${tmp_plist}"
+    rm -f -- "${tmp_plist}" ${prev_plist:+"${prev_plist}"}
     MAC_OPS_SCHEDULE[program]="${bin_path}"
     if [[ "${had_old}" == "true" ]] && _mac_ops_schedule_load "${plist_dst}" "${MAC_OPS_SCHEDULE[label]}"; then
       mac_ops_log_error "cannot replace ${plist_dst}; the previous agent was loaded again and is unchanged. Fix the cause, then install it again"
@@ -298,12 +311,28 @@ mac_ops_schedule_install() {
 
   # 5. launchctl load. A failure is an error: the agent would silently never
   #    run. launchctl load can exit 0 and only print the failure, so its
-  #    output is checked, then the label must be listed as loaded.
-  if ! _mac_ops_schedule_load "${plist_dst}" "${MAC_OPS_SCHEDULE[label]}"; then
-    mac_ops_log_error "launchctl load failed for ${plist_dst} (${REPLY}); the agent is NOT running. Fix the cause, then: launchctl load ${plist_dst}"
+  #    output is checked, then the label must be listed as loaded. A plist
+  #    that does not load is not left in LaunchAgents: the previous plist is
+  #    put back and loaded again, or (first install) the new one is removed.
+  local label="${MAC_OPS_SCHEDULE[label]}" load_err
+  if ! _mac_ops_schedule_load "${plist_dst}" "${label}"; then
+    load_err="${REPLY}"
     MAC_OPS_SCHEDULE[program]="${bin_path}"
+    launchctl unload "${plist_dst}" 2>/dev/null || true
+    if [[ "${had_old}" == "true" ]]; then
+      if mv -f -- "${prev_plist}" "${plist_dst}" 2>/dev/null && _mac_ops_schedule_load "${plist_dst}" "${label}"; then
+        mac_ops_log_error "launchctl load failed for the new ${plist_dst} (${load_err}); the previous plist was put back and loaded again, so the agent runs as before the install. Fix the cause, then install it again"
+      else
+        rm -f -- "${prev_plist}"
+        mac_ops_log_error "launchctl load failed for the new ${plist_dst} (${load_err}), and the previous plist could not be loaded again; the agent is NOT running. Fix the cause, then install it again"
+      fi
+    else
+      rm -f -- "${plist_dst}"
+      mac_ops_log_error "launchctl load failed for ${plist_dst} (${load_err}); the new plist was removed, the agent is NOT installed. Fix the cause, then install it again"
+    fi
     return 1
   fi
+  rm -f -- ${prev_plist:+"${prev_plist}"}
 
   MAC_OPS_SCHEDULE[program]="${bin_path}"
   return 0
@@ -312,7 +341,10 @@ mac_ops_schedule_install() {
 # -----------------------------------------------------------------------------
 # Unload the agent and delete its plist.
 # Usage: mac_ops_schedule_remove <cleanup|monitor>
-# Sets MAC_OPS_SCHEDULE[result]: absent, dry-run or removed.
+# Sets MAC_OPS_SCHEDULE[result]: absent, dry-run or removed (return 0), or
+# still-loaded (the label is loaded after the unload; the plist is kept) or
+# not-removed (unloaded, but the plist could not be deleted), both after
+# logging an ERROR, return 1.
 # -----------------------------------------------------------------------------
 mac_ops_schedule_remove() {
   _mac_ops_schedule_resolve "${1:-}" || return 1
@@ -329,11 +361,23 @@ mac_ops_schedule_remove() {
     return 0
   fi
 
-  # 1. launchctl unload
+  # 1. launchctl unload. Its exit status says little (it can fail for a
+  #    label that is not loaded), so the label itself is checked afterwards
   launchctl unload "${plist_path}" 2>/dev/null || true
+  if _mac_ops_agent_loaded "${MAC_OPS_SCHEDULE[label]}"; then
+    # The plist is kept: without it the loaded agent could no longer be
+    # unloaded by path, and a retry of this command would find nothing
+    MAC_OPS_SCHEDULE[result]="still-loaded"
+    mac_ops_log_error "launchctl unload did not unload ${MAC_OPS_SCHEDULE[label]}; it is still loaded and ${plist_path} was kept. Retry, or: launchctl unload ${plist_path}"
+    return 1
+  fi
 
   # 2. Delete plist
-  rm -f "${plist_path}"
+  if ! rm -f -- "${plist_path}" 2>/dev/null || [[ -e "${plist_path}" ]]; then
+    MAC_OPS_SCHEDULE[result]="not-removed"
+    mac_ops_log_error "the agent ${MAC_OPS_SCHEDULE[label]} was unloaded, but ${plist_path} could not be deleted; launchd loads it again at the next login. Delete it by hand"
+    return 1
+  fi
 
   MAC_OPS_SCHEDULE[result]="removed"
   return 0
