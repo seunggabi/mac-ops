@@ -14,6 +14,12 @@
 # sysparams[pid]: real PID of a subshell ($$ stays the parent PID in subshells)
 zmodload zsh/system 2>/dev/null || true
 
+# JSON line helpers and ISO 8601 times (manifest read, status health), found
+# next to this file
+print -v _MAC_OPS_LIB_FILE -rP -- '%x'
+source "${_MAC_OPS_LIB_FILE:A:h:h}/utils/json.zsh"
+unset _MAC_OPS_LIB_FILE
+
 typeset -g MAC_OPS_RUN_ID=""
 typeset -g MAC_OPS_RUN_STARTED=""
 typeset -g MAC_OPS_RUN_LOG_START=0
