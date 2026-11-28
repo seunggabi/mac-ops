@@ -389,16 +389,33 @@ _mac_ops_cmd_install() {
 
   mac_ops_log_info "launchd agent installed: ${plist_dst} (runs ${bin_path})"
 
-  # FDA permission guide
+  # FDA permission guide. The plist runs bin_path; when that is a script,
+  # the program the kernel starts is its #! interpreter, and macOS may
+  # attribute the file access to that interpreter. Both are named.
+  local first_line="" interpreter=""
+  if IFS= read -r first_line < "${bin_path}" 2>/dev/null && [[ "${first_line}" == '#!'* ]]; then
+    interpreter="${first_line#\#!}"
+    interpreter="${interpreter## #}"
+    interpreter="${interpreter%% *}"
+  fi
   print ""
   print "========================================================"
   print " FDA (Full Disk Access) permission is required."
   print ""
   print " System Settings > Privacy & Security > Full Disk Access"
-  print " Please add the following item:"
+  print " Please add the program the agent runs:"
   print ""
   print "   ${bin_path}"
   print ""
+  if [[ -n "${interpreter}" ]]; then
+    print " It is a script; the program macOS starts for it is its interpreter."
+    print " macOS may attribute its file access to the interpreter, so if the"
+    print " item above is not enough, also add (this gives every script run by"
+    print " it Full Disk Access):"
+    print ""
+    print "   ${interpreter}"
+    print ""
+  fi
   print " Without FDA permission, some cache/log paths cannot be accessed."
   print "========================================================"
 }

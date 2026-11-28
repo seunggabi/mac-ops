@@ -520,7 +520,7 @@ Due to macOS TCC policy, **Full Disk Access** permission is required to access c
 System Settings > Privacy & Security > Full Disk Access
 ```
 
-Add Terminal.app (or iTerm, Warp, etc. depending on your terminal). For launchd automatic execution, add the `mac-ops` binary itself to the FDA list.
+Add Terminal.app (or iTerm, Warp, etc. depending on your terminal). For launchd automatic execution, add the program the agent runs (the path `mac-ops install` prints, also shown by `mac-ops status`). `mac-ops` is a zsh script, so the program macOS starts for it is `/bin/zsh`, and macOS may attribute its file access to that interpreter: if adding the script is not enough, add `/bin/zsh` as well. Granting `/bin/zsh` gives Full Disk Access to every zsh script, so add it only if the script alone is not enough.
 
 ### Run dry-run First
 

@@ -125,6 +125,9 @@ agent install and uninstall.
   scheduled run (cleanup agent) and `monitor collect` (monitor agent) now
   rename their agent's log to `<name>.1` when it is larger than 5 MB,
   keeping one previous file; no new agent (#60)
+- `install`: the Full Disk Access hint names the program the agent runs and,
+  when it is a script, its `#!` interpreter (`/bin/zsh`), because macOS may
+  attribute a script's file access to the interpreter (#60)
 
 ## [1.5.1] - 2026-11-29
 

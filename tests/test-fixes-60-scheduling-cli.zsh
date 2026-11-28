@@ -383,6 +383,45 @@ test_rotate_launchd_logs() {
 }
 test_rotate_launchd_logs
 
+# =============================================================================
+# Item 6: the Full Disk Access hint names the program the plist runs and the
+# interpreter from its #! line, since macOS may attribute a script's file
+# access to the interpreter. _mac_ops_cmd_install is extracted from
+# bin/mac-ops; mac_ops_schedule_install is a stub that sets the program.
+# =============================================================================
+test_install_fda_hint() {
+    print "[TEST] test_install_fda_hint"
+    local fx="${TEST_TMPDIR}/fdafx" out prog kind
+    mkdir -p "${fx}"
+    print '#!/bin/zsh' > "${fx}/zsh-script"
+    print '#!/usr/bin/env bash' > "${fx}/env-script"
+    printf '\xcf\xfa\xed\xfe binary' > "${fx}/binary"
+    for kind in zsh-script env-script binary; do
+        prog="${fx}/${kind}"
+        out=$(FDA_PROG="${prog}" zsh -f -c '
+            setopt ERR_EXIT
+            source "$1/lib/core/schedule.zsh"
+            mac_ops_log_info() { print -r -- "[INFO] $*"; }
+            mac_ops_schedule_install() { MAC_OPS_SCHEDULE[program]="${FDA_PROG}"; MAC_OPS_SCHEDULE[plist]=/fx/x.plist; return 0; }
+            source <(sed -n -e "/^_mac_ops_cmd_install() {/,/^}/p" "$1/bin/mac-ops")
+            MAC_OPS_DRY_RUN=false
+            _mac_ops_cmd_install
+        ' _ "${MAC_OPS_ROOT}" 2>&1)
+        assert_output_contains "${out}" "   ${prog}" "${kind}: hint names the program path"
+        case "${kind}" in
+            zsh-script)
+                assert_output_contains "${out}" "   /bin/zsh" "zsh script: hint also names /bin/zsh"
+                assert_output_contains "${out}" "interpreter" "zsh script: says why the interpreter is named" ;;
+            env-script)
+                assert_output_contains "${out}" "   /usr/bin/env" "env script: hint names the #! program as written" ;;
+            binary)
+                assert_output_not_contains "${out}" "interpreter" "binary: no interpreter line" ;;
+        esac
+    done
+    rm -rf -- "${fx}"
+}
+test_install_fda_hint
+
 # --- Teardown ---
 rm -rf -- "${TEST_TMPDIR}"
 
