@@ -233,6 +233,104 @@ mac_ops_is_process_protected() {
 }
 
 # -----------------------------------------------------------------------------
+# May this process be sent a signal? The one answer for the process modules.
+# Return 0 = MAY signal (REPLY is empty)
+# Return 1 = must NOT be signalled (REPLY is the reason, as logged today)
+# Return 2 = unknown profile, also a refusal (REPLY says so)
+# Checks run in the profile's order and stop at the first refusal. Only the
+# name/path rules live here: PID rules (PID 1, own process tree, ancestors)
+# stay with each module.
+#
+# A profile is a list of <check>:<when the helper is not loaded> tokens.
+# Checks (helper, reason when it matches):
+#   security            _mac_ops_fc_is_security_path <exe>        "security software"
+#   protected           mac_ops_is_process_protected <name>       "protected process"
+#   ignore-name         mac_ops_ignore_check_process <name>       "user ignore rule"
+#   ignore-name-or-path mac_ops_ignore_check_process <name>|<exe> "user ignore rule"
+# When the helper is not loaded:
+#   refuse    refuse, reason "<what> check unavailable"
+#   as-match  refuse with the same reason as a match
+#   skip      skip the check (fails OPEN)
+# The skip and as-match entries reproduce today's behaviour and are pinned by
+# tests/test-characterization-process.zsh; see #60 before changing them.
+# Usage: mac_ops_process_may_signal <profile> <process name> <executable path>
+# -----------------------------------------------------------------------------
+mac_ops_process_may_signal() {
+  local profile="${1}" name="${2}" exe="${3}"
+  local -a checks
+  local token="" check="" missing="" what="" matched="" reason="" unloaded=0
+
+  case "${profile}" in
+    zombie)      checks=(security:refuse protected:skip ignore-name:skip) ;;
+    orphan-path) checks=(security:refuse) ;;
+    orphan-name) checks=(protected:as-match ignore-name-or-path:skip) ;;
+    *)
+      REPLY="unknown process safety profile '${profile}'"
+      return 2
+      ;;
+  esac
+
+  for token in "${checks[@]}"; do
+    check="${token%%:*}"
+    missing="${token#*:}"
+    reason=""
+    unloaded=0
+
+    case "${check}" in
+      security)
+        what="security software" matched="security software"
+        if (( ${+functions[_mac_ops_fc_is_security_path]} )); then
+          _mac_ops_fc_is_security_path "${exe}" && reason="${matched}"
+        else
+          unloaded=1
+        fi
+        ;;
+      protected)
+        what="protected process" matched="protected process"
+        if (( ${+functions[mac_ops_is_process_protected]} )); then
+          # mac_ops_is_process_protected returns 1 for a PROTECTED process
+          mac_ops_is_process_protected "${name}" >/dev/null 2>&1 || reason="${matched}"
+        else
+          unloaded=1
+        fi
+        ;;
+      ignore-name|ignore-name-or-path)
+        what="user ignore" matched="user ignore rule"
+        if (( ${+functions[mac_ops_ignore_check_process]} )); then
+          if mac_ops_ignore_check_process "${name}"; then
+            reason="${matched}"
+          elif [[ "${check}" == ignore-name-or-path ]] && mac_ops_ignore_check_process "${exe}"; then
+            reason="${matched}"
+          fi
+        else
+          unloaded=1
+        fi
+        ;;
+      *)
+        REPLY="unknown process safety check '${check}'"
+        return 2
+        ;;
+    esac
+
+    if (( unloaded )); then
+      case "${missing}" in
+        skip)     reason="" ;;
+        as-match) reason="${matched}" ;;
+        *)        reason="${what} check unavailable" ;;
+      esac
+    fi
+
+    if [[ -n "${reason}" ]]; then
+      REPLY="${reason}"
+      return 1
+    fi
+  done
+
+  REPLY=""
+  return 0
+}
+
+# -----------------------------------------------------------------------------
 # Check size guard
 # Return 1 if the item is larger than MAC_OPS_MAX_SINGLE_FILE_BYTES (setting
 # MaxSingleFileBytes; ignored with --force / MAC_OPS_FORCE=true), or if it no

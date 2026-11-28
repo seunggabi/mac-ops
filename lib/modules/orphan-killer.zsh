@@ -468,18 +468,14 @@ _mac_ops_orphan_exe_filtered() {
     return 0
   fi
 
-  # Protected process check (return 0=unprotected, return 1=protected)
-  if ! mac_ops_is_process_protected "${proc_name}" >/dev/null 2>&1; then
-    _MAC_OPS_ORPHAN_REASON="protected process"
+  # Protected processes, then user ignore rules on the executable name or the
+  # full executable path (lib/core/safety.zsh). Fails closed when the decision
+  # function is not loaded. REPLY stays local to this function.
+  local REPLY=""
+  if ! { (( ${+functions[mac_ops_process_may_signal]} )) && \
+         mac_ops_process_may_signal orphan-name "${proc_name}" "${exe}"; }; then
+    _MAC_OPS_ORPHAN_REASON="${REPLY:-process safety check unavailable}"
     return 0
-  fi
-
-  # User ignore rules: executable name or full executable path
-  if typeset -f mac_ops_ignore_check_process >/dev/null 2>&1; then
-    if mac_ops_ignore_check_process "${proc_name}" || mac_ops_ignore_check_process "${exe}"; then
-      _MAC_OPS_ORPHAN_REASON="user ignore rule"
-      return 0
-    fi
   fi
 
   # launchd service label containing the executable name
@@ -517,14 +513,13 @@ _mac_ops_orphan_classify() {
     return 1
   fi
 
-  # Fail closed: without the security keyword check (security-keywords.zsh
-  # not loaded) no process is a candidate
-  if ! (( ${+functions[_mac_ops_fc_is_security_path]} )); then
-    _MAC_OPS_ORPHAN_REASON="security software check unavailable"
-    return 1
-  fi
-  if _mac_ops_fc_is_security_path "${exe}"; then
-    _MAC_OPS_ORPHAN_REASON="security software"
+  # Security software (lib/core/safety.zsh). Fails closed: without the
+  # security keyword check, or without the decision function, no process is a
+  # candidate. REPLY stays local to this function.
+  local REPLY=""
+  if ! { (( ${+functions[mac_ops_process_may_signal]} )) && \
+         mac_ops_process_may_signal orphan-path "${exe##*/}" "${exe}"; }; then
+    _MAC_OPS_ORPHAN_REASON="${REPLY:-process safety check unavailable}"
     return 1
   fi
 

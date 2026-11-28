@@ -121,14 +121,11 @@ _mac_ops_zombie_parent_unsafe() {
     print -- "ancestor of this mac-ops run"
   elif [[ "${parent_exec}" == "unknown" || -z "${parent_name}" ]]; then
     print -- "parent executable unknown"
-  elif ! (( ${+functions[_mac_ops_fc_is_security_path]} )); then
-    print -- "security software check unavailable"
-  elif _mac_ops_fc_is_security_path "${parent_exec}"; then
-    print -- "security software"
-  elif (( ${+functions[mac_ops_is_process_protected]} )) && ! mac_ops_is_process_protected "${parent_name}" 2>/dev/null; then
-    print -- "protected process"
-  elif (( ${+functions[mac_ops_ignore_check_process]} )) && mac_ops_ignore_check_process "${parent_name}"; then
-    print -- "user ignore rule"
+  elif ! (( ${+functions[mac_ops_process_may_signal]} )); then
+    print -- "process safety check unavailable"
+  elif ! mac_ops_process_may_signal zombie "${parent_name}" "${parent_exec}"; then
+    # Security software, protected or user-ignored (lib/core/safety.zsh)
+    print -- "${REPLY}"
   fi
   return 0
 }
