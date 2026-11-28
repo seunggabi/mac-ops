@@ -158,6 +158,19 @@ assert_contains "$(print -r -- "${CASE_OUT}" | grep -F 'Firefox:')" "(included i
 assert_contains "$(print -r -- "${CASE_OUT}" | grep -F 'Temporary Files')" "$(mac_ops_format_bytes $(mac_ops_get_dir_size "${MAC_OPS_TMP_DIR}/cx_tmp"))" "analyze: /tmp figure is its children only"
 print ""
 
+# =============================================================================
+# Item: Docker's age limit is the image creation date; the log says so
+# =============================================================================
+case_docker_report() {
+    docker() { print -r -- "docker $*" >> "${CALLS}"; return 0 }
+    _mac_ops_docker_report 720
+}
+print "[TEST] docker_creation_date_wording"
+char_case case_docker_report
+assert_no_unexpected "docker report"
+assert_contains "${CASE_OUT}" "unused images created more than 720h ago (creation date, not pull date)" "docker report: the age is the creation date"
+print ""
+
 # --- end of cases ---
 char_summary
 [[ ${TESTS_FAILED} -eq 0 ]]

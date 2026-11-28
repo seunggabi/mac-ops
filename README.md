@@ -562,6 +562,8 @@ UserEventAgent, trustd, securityd, syslogd, notifyd, logd, powerd
 
 Report-only by default: logs `docker system df`, the number of stopped containers, unused images older than the age limit and the reclaimable build cache. Stopped containers and volumes are never removed (they can hold data, and Docker deletes permanently). Skipped when Docker is not installed or the daemon does not answer `docker info` within `MAC_OPS_DOCKER_PROBE_TIMEOUT` seconds (default 10); Docker Desktop is never started or quit.
 
+The age limit is the image's **creation (build) date**, not the date it was pulled: Docker's `until=<N>h` filter matches on `Created`. With `Action=prune`, an unused image that was built long ago but pulled today is removed on the next run, and you need to pull or build it again. Build cache entries are filtered by their own creation time the same way.
+
 ```bash
 export MAC_OPS_DOCKER_ACTION=report             # report (default) or prune; only the exact value "prune" acts
 export MAC_OPS_DOCKER_PRUNE_UNTIL_HOURS=720     # prune: only images/build cache created more than N hours ago (default 720 = 30 days)

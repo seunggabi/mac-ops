@@ -17,6 +17,10 @@
 #                        docker builder prune --filter "until=<N>h" -f
 # Only the exact value "prune" acts. Every other value, including an empty
 # one, "Prune" or "prune " with a trailing space, behaves like "report".
+#
+# The age limit is the image's creation (build) date, not its pull date:
+# Docker's until=<N>h filter matches on Created. An unused image built long
+# ago but pulled today is pruned, and has to be pulled or built again.
 
 # zsh-only parameter flags; false positives in bash mode
 # shellcheck disable=SC2296,SC2299
@@ -54,7 +58,7 @@ mac_ops_docker_cleanup() {
   _mac_ops_docker_report "${hours}"
 
   if [[ "${MAC_OPS_DOCKER_ACTION}" != "prune" ]]; then
-    mac_ops_log_info "Docker: report only, nothing removed (set MAC_OPS_DOCKER_ACTION=prune to remove unused images and build cache older than ${hours}h)"
+    mac_ops_log_info "Docker: report only, nothing removed (set MAC_OPS_DOCKER_ACTION=prune to remove unused images and build cache created more than ${hours}h ago; the creation date, not the pull date, counts)"
     return 0
   fi
 
@@ -135,7 +139,7 @@ _mac_ops_docker_report() {
     [[ "${created_epoch}" =~ ^[0-9]+$ ]] || continue
     (( created_epoch < cutoff_epoch )) && old_images=$((old_images + 1))
   done < <(docker image ls --no-trunc --format '{{.ID}}{{"\t"}}{{.CreatedAt}}' 2>/dev/null)
-  mac_ops_log_info "Docker: ${old_images} unused images older than ${hours}h"
+  mac_ops_log_info "Docker: ${old_images} unused images created more than ${hours}h ago (creation date, not pull date)"
 
   build_cache=$(docker system df --format '{{.Type}}{{"\t"}}{{.Reclaimable}}' 2>/dev/null | awk -F'\t' '$1 == "Build Cache" {print $2}')
   mac_ops_log_info "Docker: build cache reclaimable: ${build_cache:-unknown}"
@@ -157,7 +161,7 @@ _mac_ops_docker_prune() {
     return 0
   fi
 
-  mac_ops_log_info "Removing unused images older than ${hours}h (permanent, not moved to the trash)..."
+  mac_ops_log_info "Removing unused images created more than ${hours}h ago (creation date, not pull date; permanent, not moved to the trash)..."
   output=$(docker image prune -a --filter "${filter}" -f 2>&1)
   rc=$?
   if [[ ${rc} -eq 0 ]]; then
