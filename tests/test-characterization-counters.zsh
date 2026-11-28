@@ -180,8 +180,8 @@ case_cache() { CHAR_BUNDLES="com.example.running"; mac_ops_cache_cleanup }
 
 print "[TEST] cache_counters"
 run_both build_cache case_cache
-# characterization: current behaviour, see #60 (CLEANED_COUNT counts files for directories, items for top-level files)
-assert_counters "cache" "5 ${CACHE_BYTES} 0 0" "5 ${CACHE_BYTES} 0 0"
+# One item per moved directory or file (#60; was the file count of a directory)
+assert_counters "cache" "3 ${CACHE_BYTES} 0 0" "3 ${CACHE_BYTES} 0 0"
 assert_eq "$(in_trash "${CACHES}/cx_three")" "yes" "cache: real run moved the directory"
 print ""
 
@@ -204,8 +204,8 @@ assert_eq "$(in_trash "${SAFARI}/cx_s")" "yes" "browser: real run moved the Safa
 print ""
 
 # =============================================================================
-# dev-cleanup, Xcode: +1 per block that moved something, nothing counted in
-# dry-run; CoreSimulator counts only the items it moved (#71)
+# dev-cleanup, Xcode: +1 per moved item, in dry-run too (#60); CoreSimulator
+# counts only the items it moved (#71)
 # =============================================================================
 DERIVED="${HOME}/Library/Developer/Xcode/DerivedData"
 SIM="${HOME}/Library/Developer/CoreSimulator/Caches"
@@ -221,8 +221,8 @@ case_xcode() { CHAR_LSOF_OPEN="${SIM}/cx_held/f"; _mac_ops_dev_xcode }
 
 print "[TEST] dev_xcode_counters"
 run_both build_xcode case_xcode
-# Dry-run counts nothing; CoreSimulator counts the bytes of cx_s, not of cx_held which stays (#71)
-assert_counters "dev xcode" "0 0 0 0" "2 $((DERIVED_BYTES + SIM_BYTES)) 0 0"
+# 1 per moved item in both modes (#60); CoreSimulator counts cx_s, not cx_held which stays (#71)
+assert_counters "dev xcode" "3 $((DERIVED_BYTES + SIM_BYTES)) 0 0" "3 $((DERIVED_BYTES + SIM_BYTES)) 0 0"
 assert_eq "$(in_trash "${SIM}/cx_s")$(in_trash "${SIM}/cx_held")" "yesno" "dev xcode: the open simulator item stays"
 
 build_sim_only_held() {
@@ -275,7 +275,7 @@ assert_eq "${CASE_RC}:${CASE_UNEXPECTED}" "0:" "dev npm dry-run: no unexpected e
 assert_contains "${CASE_OUT}" "[DRY_RUN] Will move to trash: ${NPM_CACHE}/cx_old " "dev npm dry-run: the item is reported"
 assert_eq "$([[ -e "${NPM_CACHE}/cx_old/f" ]] && print yes || print no)$(in_trash "${NPM_CACHE}/cx_old")" "yesno" "dev npm dry-run: the item stays in place, nothing in the trash"
 run_both build_npm case_npm
-assert_counters "dev npm" "0 0 0 0" "1 ${NPM_BYTES} 0 0"
+assert_counters "dev npm" "1 ${NPM_BYTES} 0 0" "1 ${NPM_BYTES} 0 0"
 assert_eq "$(in_trash "${NPM_CACHE}/cx_old")" "yes" "dev npm: real run moved the item"
 print ""
 

@@ -174,8 +174,10 @@ mac_ops_cache_cleanup() {
       dir_size=$(mac_ops_get_dir_size "${bundle_dir}")
       mac_ops_log_info "Cache directory cleanup: ${bundle_name} (${file_count} files, $(mac_ops_format_bytes ${dir_size}))"
 
+      # One item per moved directory, as in every file module (the file
+      # count is only part of the log line above)
       if mac_ops_trash_move "${bundle_dir}" "cache-expired" "cache-cleanup"; then
-        MAC_OPS_CLEANED_COUNT=$((${MAC_OPS_CLEANED_COUNT:-0} + file_count))
+        MAC_OPS_CLEANED_COUNT=$((${MAC_OPS_CLEANED_COUNT:-0} + 1))
         MAC_OPS_CLEANED_BYTES=$((${MAC_OPS_CLEANED_BYTES:-0} + dir_size))
       fi
     else

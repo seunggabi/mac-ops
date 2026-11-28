@@ -54,6 +54,11 @@ trash (both only keep items longer), stricter process-kill checks, and safer
 agent install and uninstall.
 
 ### Changed
+- cache, dev: the cleaned-item count is now one per item moved to the
+  trash, as in the log, tmp and browser modules. cache counted every file
+  inside a moved directory; dev added 1 per tool and counted nothing in
+  `--dry-run` (now it counts the items a real run would move). The
+  definition is in the README (#60)
 - CHANGELOG: 1.1.0 to 1.1.8 have one entry each with its release date, and
   1.1.0, 1.1.5 and 1.3.0 say more exactly what changed (#60)
 - `run --dry-run` by hand while another run holds the lock now prints
