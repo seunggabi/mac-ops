@@ -438,6 +438,19 @@ mac-ops uninstall
 
 With a Homebrew install the agent is registered with the version-independent `$(brew --prefix)/opt/mac-ops/libexec/bin/mac-ops` path, so it keeps working after `brew upgrade mac-ops`. `mac-ops status` reports an installed plist whose program path does not exist (BROKEN) or is a versioned `Cellar/mac-ops/<version>` path that the next upgrade deletes (STALE), together with the exact command that fixes it: `mac-ops monitor unsetup && mac-ops monitor setup` for the monitor agent, `mac-ops uninstall && mac-ops install` for the cleanup agent.
 
+### Removing mac-ops
+
+`mac-ops uninstall` removes only the hourly cleanup agent. The monitor agent is separate, so remove both before removing the package; otherwise launchd keeps starting a program that no longer exists:
+
+```bash
+mac-ops list-trash          # restore anything you still need first
+mac-ops uninstall           # cleanup agent (com.mac-ops.cleanup)
+mac-ops monitor unsetup     # monitor agent (com.mac-ops.monitor), if you set it up
+brew uninstall mac-ops
+```
+
+Remove any crontab lines you added yourself (`crontab -e`). `~/.mac-ops` (trash, logs, run manifests, config) is kept; delete it by hand only when nothing in the trash is needed.
+
 ### Method 2: crontab
 
 ```bash

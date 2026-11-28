@@ -64,6 +64,7 @@ mac-ops/
 - **lib/core/**: Configuration, logging, locking, the trash and its index, safety checks, run lifecycle and module dispatch
 - **lib/modules/**: Individual cleanup modules (each handles one cleanup task)
 - **lib/utils/**: Shared helpers: size formatting and colors, notifications, running-app detection, security keywords
+- **Scheduling**: installing, removing and checking the launchd agents (`install`, `uninstall`, `monitor setup` / `unsetup`, the agent lines of `status`). The agent templates are in `launchd/`; follow the code these commands call rather than a file name, because this code is being reorganised (#61)
 - **config/**: `default.plist` lists every setting with its default, as a template to copy to `~/.mac-ops/config.plist` (the defaults themselves live in the settings registry in `lib/core/config.zsh`); `ignore.example` is a template for `~/.mac-ops/ignore`
 - **tests/**: Comprehensive test suites using custom assertions
 
