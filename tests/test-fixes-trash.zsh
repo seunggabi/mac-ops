@@ -326,6 +326,28 @@ assert_eq "$(cat "${f}")/$([[ -e "${tp}" ]] && print kept)" "fresh/kept" "both c
 assert_eq "$(expire_of "${f}")" "$(iso $((T0 + 72 * 3600)))" "raced refusal extends the expiry"
 assert_eq "$(refused_of "${f}")" "$(iso ${T0})" "raced refusal marked"
 
+print "[TEST] restore races: a directory appears at the destination (moved back)"
+reset_trash
+trash_item race2.txt "old settings"
+f="${HOME}/w/race2.txt"
+tp="${MAC_OPS_TRASH_DIR}${f}"
+set_expire "${f}" "$(iso $((T0 + 3600)))"
+# A directory appears just before the restore's "mv -n": the item lands inside
+# it and is moved back into the trash
+mv() {
+    if [[ "$1" == "-n" && "$2" == "${tp}" ]]; then
+        mkdir -p "$3"
+    fi
+    command mv "$@"
+}
+FAKE_NOW=${T0}
+rc=0; out=$(mac_ops_trash_restore "${f}" 2>&1) || rc=$?
+unfunction mv
+assert_contains "${out}" "a directory appeared at the destination: ${f} (item kept in the trash)" "moved back into the trash"
+assert_eq "${rc}/$(cat "${tp}")" "1/old settings" "item back in the trash"
+assert_eq "$(expire_of "${f}")" "$(iso $((T0 + 72 * 3600)))" "moved-back refusal extends the expiry"
+rmdir "${f}"
+
 print "[TEST] refusal path survives ERR_EXIT"
 reset_trash
 trash_item x.txt
@@ -452,7 +474,7 @@ assert_eq "$(cat "${STATE_FILE}")" "1.5.1" "dry-run writes no state"
 assert_eq "$(shasum -a 256 < "${MAC_OPS_INDEX_FILE}")" "${before}" "dry-run: index bytes unchanged"
 assert_eq "$(notify_count)" "0" "dry-run: no notification"
 
-print "[TEST] postponement cannot be saved: nothing purged, no state"
+print "[TEST] postponement cannot be saved: kept in memory for the pass, no notice, no state"
 reset_trash
 three_records
 print "1.5.1" > "${STATE_FILE}"
@@ -467,13 +489,15 @@ mac_ops_index_write() {
 _fail_writes=1
 rc=0; mac_ops_trash_expire > "${TEST_TMPDIR}/out1" 2>&1 || rc=$?
 out=$(cat "${TEST_TMPDIR}/out1")
-assert_eq "${rc}" "1" "purge returns 1"
-assert_contains "${out}" "Purge skipped" "error says the purge was skipped"
-assert_eq "$(in_trash due.txt)" "kept" "nothing purged"
+assert_eq "${rc}" "0" "purge pass completes"
+assert_contains "${out}" "[ERROR] mac-ops changed from 1.5.1 to 1.6.0 and the postponement of 1 due trash records could not be saved: 1 due less than 24 hours ago are kept in this pass, 0 are purged" "ERROR names what is kept"
+assert_eq "$(print -r -- "${out}" | grep -c 'could not be saved')" "1" "one ERROR in the pass"
+assert_eq "$(notify_count)" "0" "no notification when the postponement is not saved"
+assert_eq "$(in_trash due.txt)" "kept" "record due 1h ago kept in this pass"
 assert_eq "$(cat "${STATE_FILE}")" "1.5.1" "version not recorded"
 # Same process, second pass (emergency purge, then the normal one)
 rc=0; mac_ops_trash_expire >/dev/null 2>&1 || rc=$?
-assert_eq "${rc}/$(in_trash due.txt)" "1/kept" "second pass with the write still failing: nothing purged"
+assert_eq "${rc}/$(in_trash due.txt)" "0/kept" "second pass with the write still failing: still kept"
 _fail_writes=0
 functions[mac_ops_index_write]="${functions[_real_index_write]}"
 out=$(mac_ops_trash_expire 2>&1)
@@ -586,6 +610,27 @@ assert_eq "$(in_trash d1.txt)" "purged" "purged at the refusal's expiry, not pos
 assert_not_contains "${out}" "mac-ops changed" "no second notice"
 assert_eq "$(notify_count)" "1" "one notification in all"
 assert_eq "$(cat "${f}")" "fresh" "live copy never touched"
+
+print "[TEST] postponement write fails on every pass: bounded, no notices"
+reset_trash
+trash_item old.txt; trash_item d1.txt
+set_expire "${HOME}/w/old.txt" "$(iso $((T0 - 30 * 3600)))"     # due 30h ago
+set_expire "${HOME}/w/d1.txt" "$(iso $((T0 - 3600)))"           # due 1h ago
+print "1.5.1" > "${STATE_FILE}"
+functions[_real_index_write]="${functions[mac_ops_index_write]}"
+mac_ops_index_write() { [[ -n "${MAC_OPS_VERSION:-}" ]] && return 1; _real_index_write "$@"; }
+: > "${TEST_TMPDIR}/passes.log"
+GONE_AT=""
+hourly_passes 0 0 1.6.0
+assert_eq "$(in_trash old.txt)" "purged" "record due 30h ago purged on pass 1, as before"
+assert_eq "$(in_trash d1.txt)" "kept" "record due 1h ago kept on pass 1"
+hourly_passes 1 29 1.6.0
+functions[mac_ops_index_write]="${functions[_real_index_write]}"
+assert_eq "${GONE_AT}" "23" "record due 1h ago purged at the first pass 24h past due"
+assert_eq "$(notify_count)" "0" "30 failing passes: no notification"
+assert_not_contains "$(cat "${TEST_TMPDIR}/passes.log")" "[WARN] mac-ops changed" "30 failing passes: no WARN notice"
+assert_eq "$(grep -c 'could not be saved' "${TEST_TMPDIR}/passes.log")" "24" "one ERROR per pass with a due record (passes 1-24), none after"
+assert_eq "$(cat "${STATE_FILE}")" "1.6.0" "version recorded once nothing is left to postpone"
 
 print "[TEST] MAC_OPS_VERSION unset (library on its own): behaviour as before"
 reset_trash

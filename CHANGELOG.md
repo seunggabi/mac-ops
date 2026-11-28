@@ -28,7 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alternating versions cannot postpone it again), and when it postponed
   something it warns and notifies once (old/new version, item count, items
   expiring within 24 hours, earliest expiry); a version that cannot be
-  recorded is logged as ERROR; `status` shows the recorded version. Before:
+  recorded is logged as ERROR. When the postponement cannot be saved, only
+  items due less than 24 hours ago are kept, for that pass, with an ERROR
+  and no notice; the rest are purged as before. `status` shows the recorded
+  version. Before:
   an upgrade could purge at once with no notice (#75)
 
 ### Fixed

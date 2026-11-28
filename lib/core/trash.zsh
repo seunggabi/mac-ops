@@ -2111,8 +2111,10 @@ _mac_ops_trash_version_record() {
 # postponed records are written before the version is recorded.
 # Dry-run: the WARN says what would happen, the postponement is applied in
 # memory only (the preview then matches the real pass), nothing is written
-# and nothing is notified. Returns 1 when the postponed records cannot be
-# written: the caller must then purge nothing.
+# and nothing is notified. When the postponed records cannot be written,
+# only those due less than 24 hours ago are kept, in memory for this pass,
+# with an ERROR and no notice. Returns 1 (the caller then purges nothing)
+# only when the postponement time cannot be computed.
 # Usage: _mac_ops_trash_version_check_locked <now_epoch>
 # -----------------------------------------------------------------------------
 _mac_ops_trash_version_check_locked() {
@@ -2141,7 +2143,7 @@ _mac_ops_trash_version_check_locked() {
     local floor_epoch=$(( now_epoch + 86400 ))
     local floor_iso earliest_iso="" now_iso key e
     local -i postponed=0 within=0 earliest=0 again=0
-    local -A old_expire
+    local -A old_expire old_epoch
     local -a postponed_keys
     _mac_ops_epoch_to_iso "${floor_epoch}"
     floor_iso="${REPLY}"
@@ -2167,6 +2169,7 @@ _mac_ops_trash_version_check_locked() {
       elif (( e <= now_epoch )); then
         # Due now: postponed, once
         old_expire[${key}]="${_MAC_OPS_IDX_EXPIRE[${key}]}"
+        old_epoch[${key}]=${e}
         postponed_keys+=("${key}")
         _MAC_OPS_IDX_EXPIRE[${key}]="${floor_iso}"
         _MAC_OPS_IDX_VPOSTPONED[${key}]="${now_iso:-${floor_iso}}"
@@ -2185,13 +2188,23 @@ _mac_ops_trash_version_check_locked() {
     fi
 
     if [[ "${dry}" != true && ${postponed} -gt 0 ]] && ! mac_ops_index_write; then
-      # Not saved: the in-memory index goes back to what is on disk
+      # Not saved (a full disk, for one). Bounded so that a write that keeps
+      # failing cannot stop purging: only records that became due less than
+      # 24 hours ago (by their own expire_after) stay postponed, in memory
+      # and for this pass only; the others are purged as before this
+      # postponement existed. No notice (it would repeat every pass), the
+      # version is not recorded, and the next pass checks again.
+      local -i held=0
       for key in "${postponed_keys[@]}"; do
-        _MAC_OPS_IDX_EXPIRE[${key}]="${old_expire[${key}]}"
-        _MAC_OPS_IDX_VPOSTPONED[${key}]=""
+        if (( now_epoch - old_epoch[${key}] < 86400 )); then
+          held=$((held + 1))
+        else
+          _MAC_OPS_IDX_EXPIRE[${key}]="${old_expire[${key}]}"
+          _MAC_OPS_IDX_VPOSTPONED[${key}]=""
+        fi
       done
-      mac_ops_log_error "Purge skipped: mac-ops changed from ${prev:-an unknown earlier version} to ${cur} and the postponement of ${postponed} due trash records could not be saved"
-      return 1
+      mac_ops_log_error "mac-ops changed from ${prev:-an unknown earlier version} to ${cur} and the postponement of ${postponed} due trash records could not be saved: ${held} due less than 24 hours ago are kept in this pass, $((postponed - held)) are purged"
+      return 0
     fi
 
     if (( postponed > 0 )); then
