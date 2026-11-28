@@ -30,6 +30,13 @@ typeset -gA _MAC_OPS_IDX_RUNID
 # only: the refusal extends expire_after itself, so an index rewritten by a
 # version that drops this field keeps the extended expiry.
 typeset -gA _MAC_OPS_IDX_REFUSED
+# Time a version-change purge pass postponed this record (optional field
+# "version_postponed"). A record carrying it is never postponed for a version
+# change again. The postponement itself is written into expire_after, so an
+# index rewritten by a version that drops this field keeps the postponed
+# expiry; losing the field only allows one more postponement, never an
+# earlier purge.
+typeset -gA _MAC_OPS_IDX_VPOSTPONED
 typeset -ga _MAC_OPS_IDX_KEYS
 # Quarantined records: their trash path is not a canonical path strictly
 # inside the trash (a damaged or forged index). Kept in the field arrays and
@@ -509,6 +516,10 @@ _mac_ops_index_parse_file() {
           _mac_ops_json_extract_string "${trimmed}"
           _MAC_OPS_IDX_REFUSED[${current_key}]="${REPLY}"
           ;;
+        '"version_postponed":'*)
+          _mac_ops_json_extract_string "${trimmed}"
+          _MAC_OPS_IDX_VPOSTPONED[${current_key}]="${REPLY}"
+          ;;
         '}'*) # matches both '}' and '},'
           current_key=""
           ;;
@@ -536,6 +547,7 @@ _mac_ops_index_reset() {
   _MAC_OPS_IDX_ORIGTIME=()
   _MAC_OPS_IDX_RUNID=()
   _MAC_OPS_IDX_REFUSED=()
+  _MAC_OPS_IDX_VPOSTPONED=()
   return 0
 }
 
@@ -656,6 +668,10 @@ mac_ops_index_write() {
         _mac_ops_json_escape_line "${_MAC_OPS_IDX_REFUSED[${key}]}"
         printf '      "restore_refused": "%s",\n' "${REPLY}"
       fi
+      if [[ -n "${_MAC_OPS_IDX_VPOSTPONED[${key}]}" ]]; then
+        _mac_ops_json_escape_line "${_MAC_OPS_IDX_VPOSTPONED[${key}]}"
+        printf '      "version_postponed": "%s",\n' "${REPLY}"
+      fi
       printf '      "expire_after": "%s"\n' "${_MAC_OPS_IDX_EXPIRE[${key}]}"
       printf '    }'
     done
@@ -706,6 +722,7 @@ _mac_ops_index_add_locked() {
   # A record written during a run carries its run ID (restore --run)
   _MAC_OPS_IDX_RUNID[${key}]="${_MAC_OPS_TRASH_RUN_ID:-}"
   _MAC_OPS_IDX_REFUSED[${key}]=""
+  _MAC_OPS_IDX_VPOSTPONED[${key}]=""
 
   if ! mac_ops_index_write; then
     return 1
@@ -755,6 +772,7 @@ _mac_ops_index_forget() {
     unset "_MAC_OPS_IDX_ORIGTIME[${key}]"
     unset "_MAC_OPS_IDX_RUNID[${key}]"
     unset "_MAC_OPS_IDX_REFUSED[${key}]"
+    unset "_MAC_OPS_IDX_VPOSTPONED[${key}]"
   done
 
   local -a new_keys
@@ -2063,6 +2081,11 @@ _mac_ops_trash_version_record() {
   _mac_ops_trash_version_file || return 1
   file="${REPLY}"
   [[ -d "${MAC_OPS_HOME}" ]] || return 1
+  # Only a regular file is replaced: "mv" onto a directory would move the
+  # temp file into it and report success
+  if [[ -L "${file}" ]] || [[ -e "${file}" && ! -f "${file}" ]]; then
+    return 1
+  fi
   tmp=$(mktemp "${file}.XXXXXX" 2>/dev/null) || return 1
   if print -r -- "${version}" > "${tmp}" 2>/dev/null && mv -f -- "${tmp}" "${file}" 2>/dev/null; then
     return 0
@@ -2078,7 +2101,12 @@ _mac_ops_trash_version_record() {
 # old and new version, the number of records, how many expire within 24
 # hours and the earliest expiry, and postpone every record that this pass
 # would purge to 24 hours from now - an upgrade is never the moment something
-# disappears. Then the version is recorded. Called by mac_ops_trash_expire
+# disappears. Each record is postponed for a version change at most once: the
+# postponement sets "version_postponed" on it, and a record that carries it
+# is purged normally when due by every later pass, whatever version runs it
+# (a failed version record or two alternating versions therefore cannot
+# postpone it again). The WARN and the notification are sent only when this
+# pass postponed at least one record. Then the version is recorded. Called by mac_ops_trash_expire
 # under the index lock, after reconcile and before anything is purged; the
 # postponed records are written before the version is recorded.
 # Dry-run: the WARN says what would happen, the postponement is applied in
@@ -2111,10 +2139,14 @@ _mac_ops_trash_version_check_locked() {
     local retention_s=$(( REPLY * 3600 ))
     local max_epoch=$(( now_epoch + MAC_OPS_TRASH_MAX_RETENTION_HOURS * 3600 ))
     local floor_epoch=$(( now_epoch + 86400 ))
-    local floor_iso earliest_iso="" key e
-    local -i postponed=0 within=0 earliest=0
+    local floor_iso earliest_iso="" now_iso key e
+    local -i postponed=0 within=0 earliest=0 again=0
+    local -A old_expire
+    local -a postponed_keys
     _mac_ops_epoch_to_iso "${floor_epoch}"
     floor_iso="${REPLY}"
+    _mac_ops_epoch_to_iso "${now_epoch}"
+    now_iso="${REPLY}"
     if [[ -z "${floor_iso}" ]]; then
       mac_ops_log_error "Purge skipped: mac-ops changed from ${prev:-an unknown earlier version} to ${cur} and the postponement time cannot be computed"
       return 1
@@ -2128,9 +2160,16 @@ _mac_ops_trash_version_check_locked() {
       elif [[ -z "${e}" ]] || (( e > max_epoch )); then
         # Re-stamped by the purge pass with a fresh retention period
         e=$(( now_epoch + retention_s ))
+      elif (( e <= now_epoch )) && [[ -n "${_MAC_OPS_IDX_VPOSTPONED[${key}]}" ]]; then
+        # Due now, already postponed once for a version change: purged now
+        again=$((again + 1))
+        continue
       elif (( e <= now_epoch )); then
-        # Due now: postponed
+        # Due now: postponed, once
+        old_expire[${key}]="${_MAC_OPS_IDX_EXPIRE[${key}]}"
+        postponed_keys+=("${key}")
         _MAC_OPS_IDX_EXPIRE[${key}]="${floor_iso}"
+        _MAC_OPS_IDX_VPOSTPONED[${key}]="${now_iso:-${floor_iso}}"
         e=${floor_epoch}
         postponed=$((postponed + 1))
       fi
@@ -2146,19 +2185,26 @@ _mac_ops_trash_version_check_locked() {
     fi
 
     if [[ "${dry}" != true && ${postponed} -gt 0 ]] && ! mac_ops_index_write; then
+      # Not saved: the in-memory index goes back to what is on disk
+      for key in "${postponed_keys[@]}"; do
+        _MAC_OPS_IDX_EXPIRE[${key}]="${old_expire[${key}]}"
+        _MAC_OPS_IDX_VPOSTPONED[${key}]=""
+      done
       mac_ops_log_error "Purge skipped: mac-ops changed from ${prev:-an unknown earlier version} to ${cur} and the postponement of ${postponed} due trash records could not be saved"
       return 1
     fi
 
-    local verb="are" summary
-    [[ "${dry}" == true ]] && verb="would be"
-    summary="mac-ops changed from ${prev:-an unknown earlier version} to ${cur}: the trash holds ${count} records, ${within} expire within the next 24 hours (earliest ${earliest_iso:-unknown})"
     if (( postponed > 0 )); then
-      summary+="; ${postponed} due now ${verb} kept until ${floor_iso}"
-    fi
-    mac_ops_log_warn "${prefix}${summary}. See 'mac-ops list-trash'; 'mac-ops restore <path>' puts an item back"
-    if [[ "${dry}" != true ]] && (( ${+functions[mac_ops_notify]} )); then
-      mac_ops_notify "Mac-Ops Trash Retention" "${summary}. See mac-ops list-trash."
+      local verb="are" summary
+      [[ "${dry}" == true ]] && verb="would be"
+      summary="mac-ops changed from ${prev:-an unknown earlier version} to ${cur}: the trash holds ${count} records, ${within} expire within the next 24 hours (earliest ${earliest_iso:-unknown}); ${postponed} due now ${verb} kept until ${floor_iso}"
+      if (( again > 0 )); then
+        summary+="; ${again} due now were already postponed once and are purged"
+      fi
+      mac_ops_log_warn "${prefix}${summary}. See 'mac-ops list-trash'; 'mac-ops restore <path>' puts an item back"
+      if [[ "${dry}" != true ]] && (( ${+functions[mac_ops_notify]} )); then
+        mac_ops_notify "Mac-Ops Trash Retention" "${summary}. See mac-ops list-trash."
+      fi
     fi
   fi
 
@@ -2166,7 +2212,10 @@ _mac_ops_trash_version_check_locked() {
   # Done for this process (the postponement, if any, is on disk)
   _MAC_OPS_TRASH_VERSION_CHECKED=1
   if ! _mac_ops_trash_version_record "${cur}"; then
-    mac_ops_log_warn "Cannot record the mac-ops version in ${MAC_OPS_HOME}; the next purge pass checks it again"
+    # Logged once per pass that tries; records postponed above stay
+    # postponed (on disk) and carry the marker, so the next pass cannot
+    # postpone them again
+    mac_ops_log_error "Cannot record the mac-ops version in ${MAC_OPS_HOME}/.trash-version.state; the next purge pass checks it again (records are postponed at most once)"
   fi
   return 0
 }
@@ -2650,6 +2699,7 @@ _mac_ops_trash_restore_key_locked() {
   if [[ -e "${trash_path}" || -L "${trash_path}" ]]; then
     if [[ -e "${original_path}" || -L "${original_path}" ]]; then
       mac_ops_log_error "Restore refused, destination appeared: ${original_path}"
+      # The copy is still in the trash (checked above): extended
       _mac_ops_trash_keep_refused_locked "${found_key}" "${original_path}"
       REPLY="exists"
     else
@@ -2679,6 +2729,8 @@ _mac_ops_trash_restore_key_locked() {
     else
       mac_ops_log_error "Restore refused, a directory appeared at the destination: ${original_path}; the item is now at ${original_path}/${item_name}"
     fi
+    # Extends only when the item was moved back into the trash; when it is now
+    # at <original>/<name> it is out of the trash and this is a no-op by design
     _mac_ops_trash_keep_refused_locked "${found_key}" "${original_path}"
     REPLY="exists"
     return 1
