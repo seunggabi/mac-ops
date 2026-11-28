@@ -248,6 +248,45 @@ test_help_text() {
 }
 test_help_text
 
+# =============================================================================
+# Fix 3: analyze counts /private/var/folders once and leaves APFS clones out
+# of "Reclaimable". Fixture layout: <vf>/ab/cd/{T,X} like the real
+# <xx>/<id>/{C,T,X,0}; every level is owned by the test user, so the old
+# code added the same blocks once per level. brew and docker are shell
+# functions that fail (category N/A).
+# =============================================================================
+test_analyze_var_folders() {
+    print "[TEST] test_analyze_var_folders"
+    local fx="${TEST_TMPDIR}/analyzefx" out before after
+    mkdir -p "${fx}/home" "${fx}/tmp" "${fx}/vf/ab/cd/T/work" "${fx}/vf/ab/cd/X/com.example.app.code_sign_clone/inner"
+    dd if=/dev/zero of="${fx}/vf/ab/cd/T/work/data" bs=1024 count=3072 2>/dev/null
+    dd if=/dev/zero of="${fx}/vf/ab/cd/X/com.example.app.code_sign_clone/inner/blob" bs=1024 count=2048 2>/dev/null
+    before=$(cd "${fx}" && find . -exec stat -f '%N %z %m' {} + | LC_ALL=C sort)
+    out=$(HOME="${fx}/home" MAC_OPS_HOME="${fx}/home/.mac-ops" MAC_OPS_LOG_DIR="${fx}/home/.mac-ops/.logs" \
+        MAC_OPS_TRASH_DIR="${fx}/home/.mac-ops/.trash" MAC_OPS_TMP_DIR="${fx}/tmp" MAC_OPS_VAR_FOLDERS_DIR="${fx}/vf" \
+        zsh -f -c '
+        setopt ERR_EXIT
+        MAC_OPS_ROOT="$1"; fx="$2"
+        for f in core/config core/logger core/disk utils/format; do source "${MAC_OPS_ROOT}/lib/${f}.zsh"; done
+        source "${MAC_OPS_ROOT}/lib/modules/analyze.zsh"
+        brew() { return 1; }
+        docker() { return 1; }
+        clone=$(mac_ops_get_dir_size "${fx}/vf/ab/cd/X/com.example.app.code_sign_clone")
+        all=$(mac_ops_get_dir_size "${fx}/vf")
+        print -r -- "EXPECT_VF=$(mac_ops_format_bytes $((all - clone)))"
+        print -r -- "EXPECT_CLONE=$(mac_ops_format_bytes ${clone})"
+        mac_ops_analyze
+    ' _ "${MAC_OPS_ROOT}" "${fx}" 2>&1)
+    local exp_vf="${${out#*EXPECT_VF=}%%$'\n'*}" exp_clone="${${out#*EXPECT_CLONE=}%%$'\n'*}"
+    assert_output_contains "${out}" "System Temp Folders: ${exp_vf}" "var/folders counted once, without the clone (${exp_vf})"
+    assert_output_contains "${out}" "APFS clones (not reclaimable: shares blocks with the original): ${exp_clone}" "clone directory reported separately (${exp_clone})"
+    after=$(cd "${fx}" && find . -path ./home -prune -o -exec stat -f '%N %z %m' {} + | LC_ALL=C sort)
+    before=$(print -r -- "${before}" | grep -v '^\./home')
+    assert_eq "${after}" "${before}" "analyze changed nothing in the scanned fixture"
+    rm -rf -- "${fx}"
+}
+test_analyze_var_folders
+
 # --- Teardown ---
 rm -rf -- "${TEST_TMPDIR}"
 
