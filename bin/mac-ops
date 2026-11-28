@@ -16,6 +16,7 @@ MAC_OPS_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "${MAC_OPS_ROOT}/lib/core/config.zsh"
 source "${MAC_OPS_ROOT}/lib/core/logger.zsh"
 source "${MAC_OPS_ROOT}/lib/core/lock.zsh"
+source "${MAC_OPS_ROOT}/lib/core/schedule.zsh"
 source "${MAC_OPS_ROOT}/lib/core/run.zsh"
 source "${MAC_OPS_ROOT}/lib/core/trash.zsh"
 source "${MAC_OPS_ROOT}/lib/core/safety.zsh"
@@ -286,96 +287,8 @@ _mac_ops_cmd_purge() {
 }
 
 # =============================================================================
-# launchd agent helpers
+# launchd agent report (status)
 # =============================================================================
-
-# -----------------------------------------------------------------------------
-# Path of the mac-ops executable to write into a launchd plist.
-# Usage: _mac_ops_agent_bin_path [resolved_script_path]
-#
-# A Homebrew install runs from <prefix>/Cellar/<formula>/<version>/libexec/...,
-# and that directory is deleted by "brew upgrade". An agent registered with it
-# keeps failing silently after the upgrade. When the script lives in a Cellar,
-# use the version-independent <prefix>/opt/<formula>/... path instead (or the
-# <prefix>/bin/mac-ops wrapper). Any other install keeps the resolved path.
-# -----------------------------------------------------------------------------
-_mac_ops_agent_bin_path() {
-  local resolved="${1:-${MAC_OPS_ROOT}/bin/mac-ops}"
-
-  if [[ "${resolved}" == */Cellar/*/*/libexec/bin/mac-ops ]]; then
-    local prefix="${resolved%%/Cellar/*}"
-    local rest="${resolved#*/Cellar/}"
-    local formula="${rest%%/*}"
-    local stable="${prefix}/opt/${formula}/libexec/bin/mac-ops"
-    local wrapper="${prefix}/bin/mac-ops"
-
-    if [[ -x "${stable}" ]]; then
-      print -r -- "${stable}"
-      return 0
-    fi
-    if [[ -x "${wrapper}" ]]; then
-      print -r -- "${wrapper}"
-      return 0
-    fi
-  fi
-
-  print -r -- "${resolved}"
-  return 0
-}
-
-# -----------------------------------------------------------------------------
-# Render a launchd plist template and (re)register the agent.
-# Usage: _mac_ops_install_agent <template_name>
-# Sets REPLY to the executable path written into the plist.
-# -----------------------------------------------------------------------------
-_mac_ops_install_agent() {
-  local plist_name="${1}"
-  local plist_src="${MAC_OPS_ROOT}/launchd/${plist_name}"
-  local plist_dst="${HOME}/Library/LaunchAgents/${plist_name}"
-  local home_path="${HOME}/.mac-ops"
-  local bin_path
-  bin_path=$(_mac_ops_agent_bin_path)
-
-  if [[ ! -f "${plist_src}" ]]; then
-    mac_ops_log_error "plist template not found: ${plist_src}"
-    return 1
-  fi
-
-  if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
-    mac_ops_log_info "[DRY_RUN] Will write ${plist_dst} (runs ${bin_path}) and load it with launchctl"
-    REPLY="${bin_path}"
-    return 0
-  fi
-
-  # 1. Ensure LaunchAgents directory
-  mkdir -p "${HOME}/Library/LaunchAgents" 2>/dev/null || true
-
-  # 2. Unload a previously registered agent first: launchd keeps the old
-  #    definition (and its old executable path) if the label is still loaded
-  if [[ -f "${plist_dst}" ]]; then
-    launchctl unload "${plist_dst}" 2>/dev/null || true
-  fi
-
-  # 3. Copy plist and replace placeholders
-  sed -e "s|REPLACEME_MAC_OPS_BIN|${bin_path}|g" \
-      -e "s|REPLACEME_MAC_OPS_HOME|${home_path}|g" \
-      "${plist_src}" > "${plist_dst}"
-
-  # 4. launchctl load. A failure is an error: the agent would silently never
-  #    run. launchctl load can exit 0 and only print the failure, so its
-  #    output is checked, then the label must be listed as loaded.
-  local label="${plist_name%.plist}" load_out="" load_rc=0
-  load_out=$(launchctl load "${plist_dst}" 2>&1) || load_rc=$?
-  if (( load_rc != 0 )) || [[ "${load_out:l}" == *"load failed"* || "${load_out:l}" == *error* ]] \
-    || ! launchctl list "${label}" >/dev/null 2>&1; then
-    mac_ops_log_error "launchctl load failed for ${plist_dst} (exit ${load_rc}${load_out:+: ${load_out}}); the agent is NOT running. Fix the cause, then: launchctl load ${plist_dst}"
-    REPLY="${bin_path}"
-    return 1
-  fi
-
-  REPLY="${bin_path}"
-  return 0
-}
 
 # -----------------------------------------------------------------------------
 # Report installed agent plists and whether their executable is usable:
@@ -384,37 +297,44 @@ _mac_ops_install_agent() {
 # Read-only. Usage: _mac_ops_report_agents [launch_agents_dir]
 # -----------------------------------------------------------------------------
 _mac_ops_report_agents() {
-  local agent_dir="${1:-${HOME}/Library/LaunchAgents}"
-  local label fix_cmd plist target
+  local agent agent_dir label fix_cmd plist target
   local found=0
 
-  for label in cleanup monitor; do
-    plist="${agent_dir}/com.mac-ops.${label}.plist"
-    [[ -f "${plist}" ]] || continue
+  for agent in cleanup monitor; do
+    mac_ops_schedule_state "${agent}" "${1:-}" program
+    agent_dir="${MAC_OPS_SCHEDULE[dir]}"
+    [[ "${MAC_OPS_SCHEDULE[installed]}" == "true" ]] || continue
     found=$((found + 1))
+    label="${MAC_OPS_SCHEDULE[label]}"
+    plist="${MAC_OPS_SCHEDULE[plist]}"
+    target="${MAC_OPS_SCHEDULE[program]}"
 
-    if [[ "${label}" == "monitor" ]]; then
+    if [[ "${agent}" == "monitor" ]]; then
       fix_cmd="mac-ops monitor unsetup && mac-ops monitor setup"
     else
       fix_cmd="mac-ops uninstall && mac-ops install"
     fi
 
-    target=$(plutil -extract ProgramArguments.0 raw -o - "${plist}" 2>/dev/null) || target=""
-
-    if [[ -z "${target}" ]]; then
-      print "com.mac-ops.${label}: BROKEN - cannot read the program path from ${plist}"
-      print "  Fix: ${fix_cmd}"
-    elif [[ ! -x "${target}" ]]; then
-      print "com.mac-ops.${label}: BROKEN - plist points at a file that does not exist:"
-      print "  ${target}"
-      print "  The agent fails silently on every run. Fix: ${fix_cmd}"
-    elif [[ "${target}" == */Cellar/* ]]; then
-      print "com.mac-ops.${label}: STALE - plist points at a versioned Homebrew Cellar path:"
-      print "  ${target}"
-      print "  It stops working after the next 'brew upgrade mac-ops'. Fix: ${fix_cmd}"
-    else
-      print "com.mac-ops.${label}: OK -> ${target}"
-    fi
+    case "${MAC_OPS_SCHEDULE[program_state]}" in
+      BROKEN)
+        if [[ -z "${target}" ]]; then
+          print "${label}: BROKEN - cannot read the program path from ${plist}"
+          print "  Fix: ${fix_cmd}"
+        else
+          print "${label}: BROKEN - plist points at a file that does not exist:"
+          print "  ${target}"
+          print "  The agent fails silently on every run. Fix: ${fix_cmd}"
+        fi
+        ;;
+      STALE)
+        print "${label}: STALE - plist points at a versioned Homebrew Cellar path:"
+        print "  ${target}"
+        print "  It stops working after the next 'brew upgrade mac-ops'. Fix: ${fix_cmd}"
+        ;;
+      *)
+        print "${label}: OK -> ${target}"
+        ;;
+    esac
   done
 
   if [[ ${found} -eq 0 ]]; then
@@ -427,11 +347,11 @@ _mac_ops_report_agents() {
 # install command
 # =============================================================================
 _mac_ops_cmd_install() {
-  if ! _mac_ops_install_agent "com.mac-ops.cleanup.plist"; then
+  if ! mac_ops_schedule_install cleanup; then
     return 1
   fi
-  local bin_path="${REPLY}"
-  local plist_dst="${HOME}/Library/LaunchAgents/com.mac-ops.cleanup.plist"
+  local bin_path="${MAC_OPS_SCHEDULE[program]}"
+  local plist_dst="${MAC_OPS_SCHEDULE[plist]}"
 
   [[ "${MAC_OPS_DRY_RUN}" == "true" ]] && return 0
 
@@ -455,23 +375,16 @@ _mac_ops_cmd_install() {
 # uninstall command
 # =============================================================================
 _mac_ops_cmd_uninstall() {
-  local plist_path="${HOME}/Library/LaunchAgents/com.mac-ops.cleanup.plist"
-
-  if [[ ! -f "${plist_path}" ]]; then
-    mac_ops_log_warn "launchd agent is not installed."
-    return 0
-  fi
-
-  if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
-    mac_ops_log_info "[DRY_RUN] Will unload and remove ${plist_path}"
-    return 0
-  fi
-
-  # 1. launchctl unload
-  launchctl unload "${plist_path}" 2>/dev/null || true
-
-  # 2. Delete plist
-  rm -f "${plist_path}"
+  mac_ops_schedule_remove cleanup
+  case "${MAC_OPS_SCHEDULE[result]}" in
+    absent)
+      mac_ops_log_warn "launchd agent is not installed."
+      return 0
+      ;;
+    dry-run)
+      return 0
+      ;;
+  esac
 
   mac_ops_log_info "launchd agent uninstalled"
 }
@@ -510,24 +423,23 @@ _mac_ops_cmd_monitor() {
       mac_ops_log_info "Monitor snapshot collected"
       ;;
     setup)
-      if ! _mac_ops_install_agent "com.mac-ops.monitor.plist"; then
+      if ! mac_ops_schedule_install monitor; then
         return 1
       fi
       [[ "${MAC_OPS_DRY_RUN}" == "true" ]] && return 0
-      mac_ops_log_info "Monitor launchd agent installed (every 5 min): ${HOME}/Library/LaunchAgents/com.mac-ops.monitor.plist (runs ${REPLY})"
+      mac_ops_log_info "Monitor launchd agent installed (every 5 min): ${MAC_OPS_SCHEDULE[plist]} (runs ${MAC_OPS_SCHEDULE[program]})"
       ;;
     unsetup)
-      local plist_path="${HOME}/Library/LaunchAgents/com.mac-ops.monitor.plist"
-      if [[ ! -f "${plist_path}" ]]; then
-        mac_ops_log_warn "Monitor launchd agent is not installed."
-        return 0
-      fi
-      if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
-        mac_ops_log_info "[DRY_RUN] Will unload and remove ${plist_path}"
-        return 0
-      fi
-      launchctl unload "${plist_path}" 2>/dev/null || true
-      rm -f "${plist_path}"
+      mac_ops_schedule_remove monitor
+      case "${MAC_OPS_SCHEDULE[result]}" in
+        absent)
+          mac_ops_log_warn "Monitor launchd agent is not installed."
+          return 0
+          ;;
+        dry-run)
+          return 0
+          ;;
+      esac
       mac_ops_log_info "Monitor launchd agent uninstalled"
       ;;
     *)

@@ -1,0 +1,289 @@
+# =============================================================================
+# mac-ops: launchd scheduling
+# The two launchd agents: "cleanup" (com.mac-ops.cleanup, hourly
+# "run --scheduled") and "monitor" (com.mac-ops.monitor, every 5 min).
+# This file owns where their plists live, how a template is rendered, which
+# executable path is written into it (upgrade-safe Homebrew path), launchctl,
+# and how an installed plist is read. Callers know none of that.
+#
+# Public interface (every result is in the MAC_OPS_SCHEDULE associative array;
+# label and plist are always set):
+#   mac_ops_schedule_install <cleanup|monitor>
+#       Render the template and (re)load the agent. Sets program. Returns 1
+#       (after logging an ERROR) when the template is missing or launchctl
+#       did not load it. A dry run logs what it would do and returns 0.
+#   mac_ops_schedule_remove <cleanup|monitor>
+#       Unload the agent and delete its plist. Sets result to "absent" (no
+#       plist), "dry-run" (logged, nothing changed) or "removed". Returns 0.
+#   mac_ops_schedule_state <cleanup|monitor> [launch_agents_dir] [field...]
+#       Read-only. Always sets dir and installed (true/false). Each field
+#       named is also looked up, and nothing else is (no other launchctl or
+#       plist reads):
+#         loaded        true/false (launchctl list <label>)
+#         interval      scheduling interval in seconds, "" when unknown or
+#                       not installed
+#         installed_at  plist modification time (epoch), "" when unknown
+#         program       program path in the plist ("" when unreadable) and
+#                       program_state: OK, BROKEN (unreadable or not an
+#                       existing executable) or STALE (versioned Homebrew
+#                       Cellar path, deleted by the next "brew upgrade")
+#       Returns 0 (1 only for an unknown agent or field name).
+# Everything else here is private. Tests replace _mac_ops_agent_loaded and
+# call _mac_ops_agent_interval / _mac_ops_agent_bin_path directly.
+# =============================================================================
+# zsh-only parameter flags; false positives in bash mode
+# shellcheck disable=SC2296
+
+typeset -gA MAC_OPS_SCHEDULE
+
+# -----------------------------------------------------------------------------
+# Reset MAC_OPS_SCHEDULE for <agent> and fill label, plist and dir.
+# Usage: _mac_ops_schedule_resolve <cleanup|monitor> [launch_agents_dir]
+# -----------------------------------------------------------------------------
+_mac_ops_schedule_resolve() {
+  MAC_OPS_SCHEDULE=()
+  case "${1}" in
+    cleanup|monitor) ;;
+    *)
+      print -r -- "[ERROR] unknown launchd agent: ${1}" >&2
+      return 1
+      ;;
+  esac
+  local dir="${2:-${HOME}/Library/LaunchAgents}"
+  MAC_OPS_SCHEDULE[agent]="${1}"
+  MAC_OPS_SCHEDULE[label]="com.mac-ops.${1}"
+  MAC_OPS_SCHEDULE[dir]="${dir}"
+  MAC_OPS_SCHEDULE[plist]="${dir}/com.mac-ops.${1}.plist"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Path of the mac-ops executable to write into a launchd plist.
+# Usage: _mac_ops_agent_bin_path [resolved_script_path]
+#
+# A Homebrew install runs from <prefix>/Cellar/<formula>/<version>/libexec/...,
+# and that directory is deleted by "brew upgrade". An agent registered with it
+# keeps failing silently after the upgrade. When the script lives in a Cellar,
+# use the version-independent <prefix>/opt/<formula>/... path instead (or the
+# <prefix>/bin/mac-ops wrapper). Any other install keeps the resolved path.
+# -----------------------------------------------------------------------------
+_mac_ops_agent_bin_path() {
+  local resolved="${1:-${MAC_OPS_ROOT}/bin/mac-ops}"
+
+  if [[ "${resolved}" == */Cellar/*/*/libexec/bin/mac-ops ]]; then
+    local prefix="${resolved%%/Cellar/*}"
+    local rest="${resolved#*/Cellar/}"
+    local formula="${rest%%/*}"
+    local stable="${prefix}/opt/${formula}/libexec/bin/mac-ops"
+    local wrapper="${prefix}/bin/mac-ops"
+
+    if [[ -x "${stable}" ]]; then
+      print -r -- "${stable}"
+      return 0
+    fi
+    if [[ -x "${wrapper}" ]]; then
+      print -r -- "${wrapper}"
+      return 0
+    fi
+  fi
+
+  print -r -- "${resolved}"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Is a launchd agent loaded? Read-only (launchctl list <label>). Tests
+# replace this function.
+# Usage: _mac_ops_agent_loaded <label>
+# -----------------------------------------------------------------------------
+_mac_ops_agent_loaded() {
+  launchctl list "${1}" >/dev/null 2>&1
+}
+
+# -----------------------------------------------------------------------------
+# Scheduling interval of an installed agent plist in seconds (REPLY, empty
+# when unknown). StartInterval is used as is; for StartCalendarInterval (its
+# first entry if it is a list) the interval is the period of the coarsest
+# field set: Month 1 year, Day 31 days, Weekday 7 days, Hour 1 day,
+# Minute only 1 hour.
+# Usage: _mac_ops_agent_interval <plist>
+# -----------------------------------------------------------------------------
+_mac_ops_agent_interval() {
+  local plist="${1}" v base
+  REPLY=""
+  v=$(plutil -extract StartInterval raw -o - "${plist}" 2>/dev/null) || v=""
+  if [[ "${v}" =~ ^[0-9]+$ && "${v}" -gt 0 ]]; then
+    REPLY="${v}"
+    return 0
+  fi
+  base="StartCalendarInterval"
+  if plutil -extract "${base}.0" xml1 -o - "${plist}" >/dev/null 2>&1; then
+    base="${base}.0"
+  fi
+  plutil -extract "${base}" xml1 -o - "${plist}" >/dev/null 2>&1 || return 0
+  # <field> <seconds> pairs, coarsest first (zsh arrays are 1-based)
+  local -a pairs
+  pairs=(Month 31536000 Day 2678400 Weekday 604800 Hour 86400 Minute 3600)
+  local i
+  for (( i = 1; i < ${#pairs[@]}; i += 2 )); do
+    if plutil -extract "${base}.${pairs[i]}" raw -o - "${plist}" >/dev/null 2>&1; then
+      REPLY="${pairs[i+1]}"
+      return 0
+    fi
+  done
+  # A dict with no fields fires every minute
+  REPLY=60
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Render the agent's launchd plist template and (re)register the agent.
+# Usage: mac_ops_schedule_install <cleanup|monitor>
+# Sets MAC_OPS_SCHEDULE[program] to the executable path written into the
+# plist (also on failure and in a dry run).
+# -----------------------------------------------------------------------------
+mac_ops_schedule_install() {
+  _mac_ops_schedule_resolve "${1:-}" || return 1
+  local plist_name="${MAC_OPS_SCHEDULE[label]}.plist"
+  local plist_src="${MAC_OPS_ROOT}/launchd/${plist_name}"
+  local plist_dst="${MAC_OPS_SCHEDULE[plist]}"
+  local home_path="${HOME}/.mac-ops"
+  local bin_path
+  bin_path=$(_mac_ops_agent_bin_path)
+
+  if [[ ! -f "${plist_src}" ]]; then
+    mac_ops_log_error "plist template not found: ${plist_src}"
+    return 1
+  fi
+
+  if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
+    mac_ops_log_info "[DRY_RUN] Will write ${plist_dst} (runs ${bin_path}) and load it with launchctl"
+    MAC_OPS_SCHEDULE[program]="${bin_path}"
+    return 0
+  fi
+
+  # 1. Ensure LaunchAgents directory
+  mkdir -p "${MAC_OPS_SCHEDULE[dir]}" 2>/dev/null || true
+
+  # 2. Unload a previously registered agent first: launchd keeps the old
+  #    definition (and its old executable path) if the label is still loaded
+  if [[ -f "${plist_dst}" ]]; then
+    launchctl unload "${plist_dst}" 2>/dev/null || true
+  fi
+
+  # 3. Copy plist and replace placeholders
+  sed -e "s|REPLACEME_MAC_OPS_BIN|${bin_path}|g" \
+      -e "s|REPLACEME_MAC_OPS_HOME|${home_path}|g" \
+      "${plist_src}" > "${plist_dst}"
+
+  # 4. launchctl load. A failure is an error: the agent would silently never
+  #    run. launchctl load can exit 0 and only print the failure, so its
+  #    output is checked, then the label must be listed as loaded.
+  local label="${MAC_OPS_SCHEDULE[label]}" load_out="" load_rc=0
+  load_out=$(launchctl load "${plist_dst}" 2>&1) || load_rc=$?
+  if (( load_rc != 0 )) || [[ "${load_out:l}" == *"load failed"* || "${load_out:l}" == *error* ]] \
+    || ! launchctl list "${label}" >/dev/null 2>&1; then
+    mac_ops_log_error "launchctl load failed for ${plist_dst} (exit ${load_rc}${load_out:+: ${load_out}}); the agent is NOT running. Fix the cause, then: launchctl load ${plist_dst}"
+    MAC_OPS_SCHEDULE[program]="${bin_path}"
+    return 1
+  fi
+
+  MAC_OPS_SCHEDULE[program]="${bin_path}"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Unload the agent and delete its plist.
+# Usage: mac_ops_schedule_remove <cleanup|monitor>
+# Sets MAC_OPS_SCHEDULE[result]: absent, dry-run or removed.
+# -----------------------------------------------------------------------------
+mac_ops_schedule_remove() {
+  _mac_ops_schedule_resolve "${1:-}" || return 1
+  local plist_path="${MAC_OPS_SCHEDULE[plist]}"
+
+  if [[ ! -f "${plist_path}" ]]; then
+    MAC_OPS_SCHEDULE[result]="absent"
+    return 0
+  fi
+
+  if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
+    MAC_OPS_SCHEDULE[result]="dry-run"
+    mac_ops_log_info "[DRY_RUN] Will unload and remove ${plist_path}"
+    return 0
+  fi
+
+  # 1. launchctl unload
+  launchctl unload "${plist_path}" 2>/dev/null || true
+
+  # 2. Delete plist
+  rm -f "${plist_path}"
+
+  MAC_OPS_SCHEDULE[result]="removed"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# State of an agent. Read-only; looks up only the fields named.
+# Usage: mac_ops_schedule_state <cleanup|monitor> [launch_agents_dir] [loaded] [interval] [installed_at] [program]
+# The second argument is always the directory ("" for the default
+# ~/Library/LaunchAgents); field names start at the third. An unknown field
+# name prints "[ERROR] unknown field <name>" on stderr and returns 1.
+# -----------------------------------------------------------------------------
+mac_ops_schedule_state() {
+  _mac_ops_schedule_resolve "${1:-}" "${2:-}" || return 1
+  local plist="${MAC_OPS_SCHEDULE[plist]}" field v
+  local -a fields
+  fields=("${@:3}")
+
+  if [[ -f "${plist}" ]]; then
+    MAC_OPS_SCHEDULE[installed]=true
+  else
+    MAC_OPS_SCHEDULE[installed]=false
+  fi
+
+  for field in "${fields[@]}"; do
+    case "${field}" in
+      loaded)
+        if _mac_ops_agent_loaded "${MAC_OPS_SCHEDULE[label]}"; then
+          MAC_OPS_SCHEDULE[loaded]=true
+        else
+          MAC_OPS_SCHEDULE[loaded]=false
+        fi
+        ;;
+      interval)
+        MAC_OPS_SCHEDULE[interval]=""
+        if [[ "${MAC_OPS_SCHEDULE[installed]}" == "true" ]]; then
+          _mac_ops_agent_interval "${plist}"
+          MAC_OPS_SCHEDULE[interval]="${REPLY}"
+        fi
+        ;;
+      installed_at)
+        v=""
+        if [[ "${MAC_OPS_SCHEDULE[installed]}" == "true" ]]; then
+          v=$(stat -f %m "${plist}" 2>/dev/null) || v=""
+        fi
+        MAC_OPS_SCHEDULE[installed_at]="${v}"
+        ;;
+      program)
+        v=""
+        MAC_OPS_SCHEDULE[program_state]=""
+        if [[ "${MAC_OPS_SCHEDULE[installed]}" == "true" ]]; then
+          v=$(plutil -extract ProgramArguments.0 raw -o - "${plist}" 2>/dev/null) || v=""
+          if [[ -z "${v}" || ! -x "${v}" ]]; then
+            MAC_OPS_SCHEDULE[program_state]="BROKEN"
+          elif [[ "${v}" == */Cellar/* ]]; then
+            MAC_OPS_SCHEDULE[program_state]="STALE"
+          else
+            MAC_OPS_SCHEDULE[program_state]="OK"
+          fi
+        fi
+        MAC_OPS_SCHEDULE[program]="${v}"
+        ;;
+      *)
+        print -r -- "[ERROR] unknown field ${field}" >&2
+        return 1
+        ;;
+    esac
+  done
+  return 0
+}

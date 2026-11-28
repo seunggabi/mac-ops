@@ -1012,7 +1012,8 @@ test_install_launchctl_failure() {
                 return 0
             }
             [[ "$(whence -w launchctl)" == "launchctl: function" ]] || { print "REAL_LAUNCHCTL"; exit 9; }
-            source <(sed -n -e "/^_mac_ops_agent_bin_path() {/,/^}/p" -e "/^_mac_ops_install_agent() {/,/^}/p"                 -e "/^_mac_ops_cmd_install() {/,/^}/p" -e "/^_mac_ops_cmd_monitor() {/,/^}/p" "${MAC_OPS_ROOT}/bin/mac-ops")
+            source "${MAC_OPS_ROOT}/lib/core/schedule.zsh"
+            source <(sed -n -e "/^_mac_ops_cmd_install() {/,/^}/p" -e "/^_mac_ops_cmd_monitor() {/,/^}/p" "${MAC_OPS_ROOT}/bin/mac-ops")
             n=0
             rc=0; o=$(_mac_ops_cmd_install 2>&1) || rc=$?; print "install_rc=${rc}"
             [[ "${o}" == *"[ERROR] launchctl load failed"* ]] && n=$((n + 1))
@@ -1582,6 +1583,7 @@ test_run_explicit_exit
 # Run manifest, "runs" and "restore --run" (item 8)
 # =============================================================================
 print "[TEST] run_manifest_and_restore_run"
+source "${MAC_OPS_ROOT}/lib/core/schedule.zsh"
 source "${MAC_OPS_ROOT}/lib/core/run.zsh"
 source "${MAC_OPS_ROOT}/lib/utils/notify.zsh"
 
@@ -1875,6 +1877,16 @@ test_health_stale_agent
 test_health_ok
 test_health_no_runs
 test_health_run_lock
+
+# mac_ops_schedule_state: an unknown field name is an error, not ignored
+test_schedule_state_unknown_field() {
+    _tc_reset
+    local err rc=0
+    err=$(mac_ops_schedule_state cleanup "${TC_AGENTS}" interval bogus 2>&1 >/dev/null) || rc=$?
+    assert_eq "${rc}" "1" "schedule state: unknown field returns 1"
+    assert_eq "${err}" "[ERROR] unknown field bogus" "schedule state: unknown field named on stderr"
+}
+test_schedule_state_unknown_field
 unset -f _mac_ops_agent_loaded
 rm -rf -- "${MAC_OPS_HOME}/runs" "${TC_AGENTS}"
 

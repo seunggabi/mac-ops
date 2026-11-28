@@ -1118,7 +1118,7 @@ mkdir -p "${fixture_agents}"
 sed -e "s|REPLACEME_MAC_OPS_BIN|/opt/homebrew/Cellar/mac-ops/1.4.0/libexec/bin/mac-ops-missing|g" \
     -e "s|REPLACEME_MAC_OPS_HOME|${fake_home}/.mac-ops|g" \
     "${MAC_OPS_ROOT}/launchd/com.mac-ops.monitor.plist" > "${fixture_agents}/com.mac-ops.monitor.plist"
-agent_status=$(zsh -c 'source "$1"; _mac_ops_report_agents "$2"' _ <(sed -n '/^_mac_ops_report_agents()/,/^}/p' "${MAC_OPS_ROOT}/bin/mac-ops") "${fixture_agents}" 2>/dev/null)
+agent_status=$(zsh -c 'source "$3"; source "$1"; _mac_ops_report_agents "$2"' _ <(sed -n '/^_mac_ops_report_agents()/,/^}/p' "${MAC_OPS_ROOT}/bin/mac-ops") "${fixture_agents}" "${MAC_OPS_ROOT}/lib/core/schedule.zsh" 2>/dev/null)
 assert_output_contains "${agent_status}" "com.mac-ops.monitor: BROKEN" "fixture plist with a missing Cellar program is reported"
 assert_output_contains "${agent_status}" "Fix: mac-ops monitor unsetup && mac-ops monitor setup" "fixture report names the fix command"
 
