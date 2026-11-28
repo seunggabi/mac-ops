@@ -739,7 +739,7 @@ test_trash_untrusted_index_paths() {
     mac_ops_index_write
     mkdir -p "${MAC_OPS_HOME}/runs"
     print '{"run_id": "20260101T000000-1", "items_moved": 1}' > "${MAC_OPS_HOME}/runs/20260101T000000-1.json"
-    out=$(cd "${TEST_TMPDIR}" || exit 1; source "${MAC_OPS_ROOT}/lib/core/run.zsh"; mac_ops_trash_restore_run 20260101T000000-1 2>&1)
+    out=$(cd "${TEST_TMPDIR}" || exit 1; source "${MAC_OPS_ROOT}/lib/core/run.zsh"; mac_ops_run_restore 20260101T000000-1 2>&1)
     assert_output_contains "${out}" "REFUSED (unsafe path): relative/f1" "restore --run lists an unsafe original path as refused"
     rm -rf -- "${v}" "${MAC_OPS_HOME}/runs" "${HOME}/Library/Preferences/com.example.f6.plist"
 }
@@ -1644,14 +1644,14 @@ test_run_manifest() {
     assert_output_contains "$(print -r -- "${out}" | grep "${run_id}")" " ok " "runs shows its status"
 
     # Dry-run restore changes nothing
-    out=$(MAC_OPS_DRY_RUN=true _tb_zsh "mac_ops_trash_restore_run '${run_id}'" 2>&1)
+    out=$(MAC_OPS_DRY_RUN=true _tb_zsh "mac_ops_run_restore '${run_id}'" 2>&1)
     assert_output_contains "${out}" "3 would be restored" "restore --run --dry-run reports"
     assert_eq "$([[ -e "${base}/a.txt" ]] && print restored || print in-trash)" "in-trash" "restore --run --dry-run moves nothing"
 
     # One destination exists again: refused, the others restored, non-zero exit
     print new > "${base}/a.txt"
     local rc=0
-    out=$(_tb_zsh "mac_ops_trash_restore_run '${run_id}'" 2>&1) || rc=$?
+    out=$(_tb_zsh "mac_ops_run_restore '${run_id}'" 2>&1) || rc=$?
     assert_eq "${rc}" "1" "restore --run exits non-zero when an item is refused"
     assert_output_contains "${out}" "REFUSED (destination exists): ${base}/a.txt" "existing destination refused"
     assert_eq "$(cat "${base}/a.txt")" "new" "refused destination left untouched"
@@ -1662,12 +1662,12 @@ test_run_manifest() {
     # Again: restored items are no longer in the trash, nothing fails
     rm -f "${base}/a.txt"
     rc=0
-    out=$(_tb_zsh "mac_ops_trash_restore_run '${run_id}'" 2>&1) || rc=$?
+    out=$(_tb_zsh "mac_ops_run_restore '${run_id}'" 2>&1) || rc=$?
     assert_eq "${rc}" "0" "second restore --run succeeds"
     assert_output_contains "${out}" "1 restored, 0 refused, 0 failed, 2 no longer in the trash" "items already restored are reported, not failed"
 
     rc=0
-    _tb_zsh "mac_ops_trash_restore_run '../etc/x'" >/dev/null 2>&1 || rc=$?
+    _tb_zsh "mac_ops_run_restore '../etc/x'" >/dev/null 2>&1 || rc=$?
     assert_eq "${rc}" "1" "restore --run rejects a malformed run ID"
     rm -rf -- "${base}" "${data_dir}"
 }
@@ -1713,6 +1713,54 @@ test_run_manifest_retention() {
 test_run_manifest
 test_run_manifest_dry_run
 test_run_manifest_retention
+
+# A run ID or move list path inherited from the environment never tags a
+# move made outside a run, and nothing is appended to that file
+test_run_tag_not_inherited() {
+    print "[TEST] test_run_tag_not_inherited"
+    _t5_reset_trash
+    local base="${HOME}/b8env" forged="${TEST_TMPDIR}/forged.moves"
+    rm -rf -- "${base}" "${forged}"
+    mkdir -p "${base}"; print x > "${base}/x.txt"; : > "${forged}"
+    env _MAC_OPS_TRASH_RUN_ID=20260101T000000-9 MAC_OPS_RUN_MOVES_FILE="${forged}" \
+        zsh -f -c "
+        MAC_OPS_ROOT='${MAC_OPS_ROOT}'
+        for f in core/config core/logger core/lock core/disk core/trash core/safety core/run; do
+            source \"\${MAC_OPS_ROOT}/lib/\${f}.zsh\"
+        done
+        mac_ops_trash_move '${base}/x.txt' test mod-env" >/dev/null 2>&1
+    assert_eq "$([[ -e "${base}/x.txt" ]] && print kept || print moved)" "moved" "inherited tag: the move itself happens"
+    assert_eq "$(grep -c '"run_id"' "${MAC_OPS_INDEX_FILE}")" "0" "inherited run ID does not tag a move made outside a run"
+    assert_eq "$(wc -c < "${forged}" | tr -d ' ')" "0" "inherited move list path is not appended to"
+    rm -rf -- "${base}" "${forged}"
+}
+test_run_tag_not_inherited
+
+# The libraries find lib/utils/json.zsh from an install path with non-ASCII
+# bytes (0x80-0x9F after UTF-8 encoding) in the C locale: launchd gives the
+# hourly job no LANG
+test_install_path_non_ascii_c_locale() {
+    print "[TEST] test_install_path_non_ascii_c_locale"
+    local base root h out rc
+    base=$(mktemp -d) || return 1
+    root="${base}/맥옵스’s copy"
+    h="${base}/home"
+    mkdir -p "${root}/bin" "${h}"
+    cp -R "${MAC_OPS_ROOT}/lib" "${root}/lib"
+    cp "${MAC_OPS_ROOT}/bin/mac-ops" "${root}/bin/mac-ops"
+    cp "${MAC_OPS_ROOT}/VERSION" "${root}/VERSION" 2>/dev/null
+    rc=0
+    out=$(env -i HOME="${h}" MAC_OPS_HOME="${h}/.mac-ops" /bin/zsh -f -c '
+        source "$1/lib/core/trash.zsh" && source "$1/lib/core/run.zsh" || exit 1
+        whence -w _mac_ops_json_extract_string _mac_ops_iso_to_epoch' _ "${root}" 2>&1) || rc=$?
+    assert_eq "${rc}" "0" "C locale, non-ASCII install path: trash.zsh and run.zsh source"
+    assert_output_contains "${out}" "_mac_ops_json_extract_string: function" "C locale, non-ASCII install path: JSON helpers loaded"
+    rc=0
+    out=$(env -i HOME="${h}" MAC_OPS_HOME="${h}/.mac-ops" "${root}/bin/mac-ops" version 2>&1) || rc=$?
+    assert_eq "${rc}" "0" "C locale, non-ASCII install path: mac-ops version exits 0"
+    rm -rf -- "${base}"
+}
+test_install_path_non_ascii_c_locale
 
 # =============================================================================
 # Status health (item 9): fixture manifests, injected launchctl check
@@ -1905,7 +1953,7 @@ test_run_restore_nested_order() {
     mac_ops_trash_move "${base}/X" "test" "mod-a" >/dev/null 2>&1
     mac_ops_run_finish 0 >/dev/null 2>&1
     local out rc=0
-    out=$(_tb_zsh "mac_ops_trash_restore_run '${run_id}'" 2>&1) || rc=$?
+    out=$(_tb_zsh "mac_ops_run_restore '${run_id}'" 2>&1) || rc=$?
     assert_eq "${rc}" "0" "restore --run of X/sub then X: exit 0"
     assert_output_contains "${out}" "2 restored, 0 refused" "restore --run of X/sub then X: both restored"
     assert_eq "$(cat "${base}/X/sub/s.txt" 2>/dev/null)/$(cat "${base}/X/other.txt" 2>/dev/null)" "s/o" "restore --run of X/sub then X: tree back in place"

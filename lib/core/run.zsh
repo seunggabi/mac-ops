@@ -14,12 +14,17 @@
 # sysparams[pid]: real PID of a subshell ($$ stays the parent PID in subshells)
 zmodload zsh/system 2>/dev/null || true
 
+# JSON line helpers and ISO 8601 times (manifest read, status health), found
+# next to this file. $0 is this file while it is sourced (FUNCTION_ARGZERO,
+# on by default; not under POSIX_ARGZERO). Not prompt expansion (%x): in the
+# C locale launchd gives the hourly job it rewrites non-ASCII bytes of the
+# path and the source fails.
+source "${0:A:h:h}/utils/json.zsh"
+
 typeset -g MAC_OPS_RUN_ID=""
 typeset -g MAC_OPS_RUN_STARTED=""
 typeset -g MAC_OPS_RUN_LOG_START=0
 typeset -g MAC_OPS_RUN_STATS_DIR=""
-# Per-run move list (one line per move, see _mac_ops_trash_note_run_move)
-typeset -g MAC_OPS_RUN_MOVES_FILE=""
 typeset -g MAC_OPS_RUN_FREE_KB_BEFORE=""
 # Newest manifests kept in ${MAC_OPS_HOME}/runs
 typeset -gi MAC_OPS_RUNS_KEEP=${MAC_OPS_RUNS_KEEP:-200}
@@ -38,18 +43,11 @@ mac_ops_run_start() {
   _MAC_OPS_RUN_STATE="active"
   _MAC_OPS_RUN_LOCKED=false
   mac_ops_log_line_count; MAC_OPS_RUN_LOG_START="${REPLY}"
-  _mac_ops_trash_volume_free_kb; MAC_OPS_RUN_FREE_KB_BEFORE="${REPLY}"
+  mac_ops_trash_volume_free_kb; MAC_OPS_RUN_FREE_KB_BEFORE="${REPLY}"
 
-  # Dry-run: no move list and no manifest
-  MAC_OPS_RUN_MOVES_FILE=""
-  if [[ "${MAC_OPS_DRY_RUN}" != "true" ]]; then
-    local moves="${MAC_OPS_HOME}/.tmp/run_${MAC_OPS_RUN_ID}.moves"
-    if mkdir -p "${moves:h}" 2>/dev/null && : > "${moves}" 2>/dev/null; then
-      MAC_OPS_RUN_MOVES_FILE="${moves}"
-    else
-      mac_ops_log_warn "Cannot create the run move list, the manifest lists no moves: ${moves}"
-    fi
-  fi
+  # Index records carry the run ID; the trash lists the run's moves (not in
+  # dry-run: no move list and no manifest)
+  mac_ops_trash_run_begin "${MAC_OPS_RUN_ID}"
   return 0
 }
 
@@ -75,10 +73,7 @@ mac_ops_run_finish() {
   _mac_ops_run_write_manifest "${exit_status}"
   # The move list is removed whether or not a manifest was written (dry-run
   # set by the configuration after the run started, write failure)
-  if [[ -n "${MAC_OPS_RUN_MOVES_FILE}" && "${MAC_OPS_RUN_MOVES_FILE}" == *"/run_"*".moves" ]]; then
-    rm -f "${MAC_OPS_RUN_MOVES_FILE}" 2>/dev/null
-  fi
-  MAC_OPS_RUN_MOVES_FILE=""
+  mac_ops_trash_run_end
 
   if [[ "${_MAC_OPS_RUN_LOCKED}" == "true" ]]; then
     mac_ops_release_lock
@@ -97,10 +92,7 @@ mac_ops_run_discard() {
   setopt LOCAL_OPTIONS NO_ERR_EXIT
   [[ "${_MAC_OPS_RUN_STATE}" == "active" ]] || return 0
   _MAC_OPS_RUN_STATE="done"
-  if [[ -n "${MAC_OPS_RUN_MOVES_FILE}" && "${MAC_OPS_RUN_MOVES_FILE}" == *"/run_"*".moves" ]]; then
-    rm -f "${MAC_OPS_RUN_MOVES_FILE}" 2>/dev/null
-  fi
-  MAC_OPS_RUN_MOVES_FILE=""
+  mac_ops_trash_run_end
   return 0
 }
 
@@ -181,30 +173,29 @@ _mac_ops_run_write_manifest() {
   local errors warnings free_after ended
   mac_ops_log_count_since "${MAC_OPS_RUN_LOG_START}" ERROR; errors="${REPLY}"
   mac_ops_log_count_since "${MAC_OPS_RUN_LOG_START}" WARN; warnings="${REPLY}"
-  _mac_ops_trash_volume_free_kb; free_after="${REPLY}"
+  mac_ops_trash_volume_free_kb; free_after="${REPLY}"
   ended="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
-  # Moves and per-module counts from the move list
+  # Moves and per-module counts from the run's moves (see
+  # mac_ops_trash_run_moves for the fields)
   local -a move_lines
   local -A mod_items mod_bytes mod_data
   local line e_mod size data e_orig e_trash e_reason
   local items=0 data_items=0 bytes=0
   move_lines=()
-  if [[ -n "${MAC_OPS_RUN_MOVES_FILE}" && -f "${MAC_OPS_RUN_MOVES_FILE}" ]]; then
-    while IFS=$'\t' read -r e_mod size data e_orig e_trash e_reason; do
-      [[ -n "${e_trash}" ]] || continue
-      [[ "${size}" =~ ^[0-9]+$ ]] || size=0
-      [[ "${data}" == "1" ]] || data=0
-      items=$((items + 1))
-      bytes=$((bytes + size))
-      data_items=$((data_items + data))
-      mod_items[${e_mod}]=$(( ${mod_items[${e_mod}]:-0} + 1 ))
-      mod_bytes[${e_mod}]=$(( ${mod_bytes[${e_mod}]:-0} + size ))
-      mod_data[${e_mod}]=$(( ${mod_data[${e_mod}]:-0} + data ))
-      line="    {\"module\": \"${e_mod}\", \"original_path\": \"${e_orig}\", \"trash_path\": \"${e_trash}\", \"reason\": \"${e_reason}\", \"size_bytes\": ${size}, \"data\": $([[ ${data} -eq 1 ]] && print true || print false)}"
-      move_lines+=("${line}")
-    done < "${MAC_OPS_RUN_MOVES_FILE}"
-  fi
+  while IFS=$'\t' read -r e_mod size data e_orig e_trash e_reason; do
+    [[ -n "${e_trash}" ]] || continue
+    [[ "${size}" =~ ^[0-9]+$ ]] || size=0
+    [[ "${data}" == "1" ]] || data=0
+    items=$((items + 1))
+    bytes=$((bytes + size))
+    data_items=$((data_items + data))
+    mod_items[${e_mod}]=$(( ${mod_items[${e_mod}]:-0} + 1 ))
+    mod_bytes[${e_mod}]=$(( ${mod_bytes[${e_mod}]:-0} + size ))
+    mod_data[${e_mod}]=$(( ${mod_data[${e_mod}]:-0} + data ))
+    line="    {\"module\": \"${e_mod}\", \"original_path\": \"${e_orig}\", \"trash_path\": \"${e_trash}\", \"reason\": \"${e_reason}\", \"size_bytes\": ${size}, \"data\": $([[ ${data} -eq 1 ]] && print true || print false)}"
+    move_lines+=("${line}")
+  done < <(mac_ops_trash_run_moves)
 
   if ! mkdir -p "${runs_dir}" 2>/dev/null; then
     mac_ops_log_error "Run manifest not written (cannot create ${runs_dir})"
@@ -339,13 +330,14 @@ mac_ops_runs_list() {
 }
 
 # -----------------------------------------------------------------------------
-# Restore every item of a run that is still in the trash (index records with
-# that run_id), each through the single-item restore. An item whose original
-# location exists again is refused. Honours dry-run.
-# Returns 1 when any item was refused or failed (or the run is unknown).
-# Usage: mac_ops_trash_restore_run <run-id>
+# "mac-ops restore --run <run-id>": restore every item of a run that is still
+# in the trash (mac_ops_trash_restore_run). The run must have a manifest; its
+# recorded item count gives the number of items no longer in the trash.
+# Honours dry-run. Returns 1 when any item was refused or failed (or the run
+# is unknown).
+# Usage: mac_ops_run_restore <run-id>
 # -----------------------------------------------------------------------------
-mac_ops_trash_restore_run() {
+mac_ops_run_restore() {
   local run_id="${1}"
   if ! _mac_ops_run_id_valid "${run_id}"; then
     mac_ops_log_error "Not a run ID: '${run_id}' (see: mac-ops runs)"
@@ -357,52 +349,7 @@ mac_ops_trash_restore_run() {
     return 1
   fi
   mac_ops_run_manifest_read "${manifest}" || true
-  local recorded="${MAC_OPS_MANIFEST[items_moved]:-0}"
-
-  if ! _mac_ops_index_lock; then
-    mac_ops_log_error "Restore skipped (index lock unavailable): run ${run_id}"
-    return 1
-  fi
-  _mac_ops_index_load_locked
-
-  local -a keys
-  local key
-  keys=()
-  for key in "${_MAC_OPS_IDX_KEYS[@]}"; do
-    [[ "${_MAC_OPS_IDX_RUNID[${key}]}" == "${run_id}" ]] && keys+=("${key}")
-  done
-
-  # Newest move first: when a run moved X/sub and later X, X is restored
-  # before X/sub, so restoring X/sub does not create X and refuse it
-  local restored=0 refused=0 failed=0 gone=0 orig
-  for key in "${(Oa)keys[@]}"; do
-    orig="${_MAC_OPS_IDX_ORIG[${key}]}"
-    if _mac_ops_trash_restore_key_locked "${key}"; then
-      restored=$((restored + 1))
-      if [[ "${REPLY}" == "dry-run" ]]; then
-        print -r -- "WOULD RESTORE: ${orig}"
-      else
-        print -r -- "RESTORED: ${orig}"
-      fi
-    else
-      case "${REPLY}" in
-        exists)  refused=$((refused + 1)); print -r -- "REFUSED (destination exists): ${orig}" ;;
-        unsafe)  refused=$((refused + 1)); print -r -- "REFUSED (unsafe path): ${orig}" ;;
-        missing) gone=$((gone + 1)); print -r -- "SKIPPED (no longer in the trash): ${orig}" ;;
-        *)       failed=$((failed + 1)); print -r -- "FAILED: ${orig}" ;;
-      esac
-    fi
-  done
-  _mac_ops_index_unlock
-
-  local not_in_trash=$(( recorded - ${#keys} ))
-  (( not_in_trash < 0 )) && not_in_trash=0
-  gone=$((gone + not_in_trash))
-  local verb="restored"
-  [[ "${MAC_OPS_DRY_RUN}" == "true" ]] && verb="would be restored"
-  print "Run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash"
-  mac_ops_log_info "Restore of run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash"
-  (( refused == 0 && failed == 0 ))
+  mac_ops_trash_restore_run "${run_id}" "${MAC_OPS_MANIFEST[items_moved]:-0}"
 }
 
 # =============================================================================

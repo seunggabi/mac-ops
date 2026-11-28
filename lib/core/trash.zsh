@@ -3,6 +3,13 @@
 # Safe file movement, JSON index metadata, expire/restore/list features
 # =============================================================================
 
+# JSON line helpers and ISO 8601 times, found next to this file (this file
+# is also sourced on its own, without MAC_OPS_ROOT). $0 is this file while it
+# is sourced (FUNCTION_ARGZERO, on by default; not under POSIX_ARGZERO).
+# Not prompt expansion (%x): in the C locale launchd gives the hourly job it
+# rewrites non-ASCII bytes of the path and the source fails.
+source "${0:A:h:h}/utils/json.zsh"
+
 # Index file location (centralized JSON metadata)
 MAC_OPS_INDEX_FILE="${MAC_OPS_TRASH_DIR}/.index.json"
 
@@ -321,43 +328,69 @@ _mac_ops_index_unlock() {
   return 0
 }
 
+# =============================================================================
+# Run tagging (restore --run, run manifest)
+# =============================================================================
+
+# Run ID written into every index record added from mac_ops_trash_run_begin
+# on (also after mac_ops_trash_run_end, until the next begin). Both are reset
+# when this file is sourced: a value inherited from the environment never
+# tags a move or names the move list.
+typeset -g _MAC_OPS_TRASH_RUN_ID=""
+# Per-run move list (one line per move, see _mac_ops_trash_note_run_move);
+# "" outside a run and in dry-run
+typeset -g MAC_OPS_RUN_MOVES_FILE=""
+
 # -----------------------------------------------------------------------------
-# Escape a string for safe JSON embedding (result in REPLY, no subshell)
-# Handles backslashes and double quotes
+# Public: start tagging a run. Index records added from now on carry the run
+# ID; outside dry-run the run's move list is created
+# (${MAC_OPS_HOME}/.tmp/run_<run-id>.moves). When it cannot be created a WARN
+# is logged and the run's moves are not listed.
+# Usage: mac_ops_trash_run_begin <run-id>
 # -----------------------------------------------------------------------------
-_mac_ops_json_escape() {
-  local str="${1}"
-  str="${str//\\/\\\\}"
-  str="${str//\"/\\\"}"
-  REPLY="${str}"
+mac_ops_trash_run_begin() {
+  _MAC_OPS_TRASH_RUN_ID="${1}"
+
+  # Dry-run: no move list
+  MAC_OPS_RUN_MOVES_FILE=""
+  if [[ "${MAC_OPS_DRY_RUN}" != "true" ]]; then
+    local moves="${MAC_OPS_HOME}/.tmp/run_${1}.moves"
+    if mkdir -p "${moves:h}" 2>/dev/null && : > "${moves}" 2>/dev/null; then
+      MAC_OPS_RUN_MOVES_FILE="${moves}"
+    else
+      mac_ops_log_warn "Cannot create the run move list, the manifest lists no moves: ${moves}"
+    fi
+  fi
   return 0
 }
 
 # -----------------------------------------------------------------------------
-# Escape a string for JSON including control characters (newline, tab, ...),
-# so the result is always one valid line. Result in REPLY.
-# Used for the run manifest and the trash index (both are line-based).
+# Public: print the moves of the current run, one line per completed move:
+# module, size_bytes, data (0/1), original path, trash path, reason;
+# tab-separated, every text field JSON-escaped (one valid JSON string, no
+# raw tab or newline). Prints nothing when the run has no move list.
+# Usage: mac_ops_trash_run_moves
 # -----------------------------------------------------------------------------
-_mac_ops_json_escape_line() {
-  _mac_ops_json_escape "${1}"
-  local str="${REPLY}"
-  str="${str//$'\n'/\\n}"
-  str="${str//$'\r'/\\r}"
-  str="${str//$'\t'/\\t}"
-  if [[ "${str}" == *[[:cntrl:]]* ]]; then
-    local out="" c u i
-    for (( i = 1; i <= ${#str}; i++ )); do
-      c="${str[i]}"
-      if [[ "${c}" == [[:cntrl:]] ]]; then
-        printf -v u '\\u%04x' "'${c}"
-        out+="${u}"
-      else
-        out+="${c}"
-      fi
-    done
-    str="${out}"
+mac_ops_trash_run_moves() {
+  [[ -n "${MAC_OPS_RUN_MOVES_FILE}" && -f "${MAC_OPS_RUN_MOVES_FILE}" ]] || return 0
+  local line
+  while IFS= read -r line; do
+    print -r -- "${line}"
+  done < "${MAC_OPS_RUN_MOVES_FILE}"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Public: drop the current run's move list (written into the manifest or
+# not). The run ID tag stays until the next mac_ops_trash_run_begin.
+# Usage: mac_ops_trash_run_end
+# -----------------------------------------------------------------------------
+mac_ops_trash_run_end() {
+  # Guard: only the expected move list pattern is removed
+  if [[ -n "${MAC_OPS_RUN_MOVES_FILE}" && "${MAC_OPS_RUN_MOVES_FILE}" == *"/run_"*".moves" ]]; then
+    rm -f "${MAC_OPS_RUN_MOVES_FILE}" 2>/dev/null
   fi
-  REPLY="${str}"
+  MAC_OPS_RUN_MOVES_FILE=""
   return 0
 }
 
@@ -385,69 +418,6 @@ _mac_ops_trash_note_run_move() {
     >> "${MAC_OPS_RUN_MOVES_FILE}" 2>/dev/null \
     || mac_ops_log_warn "Move not recorded in the run manifest: ${1}"
   _mac_ops_index_unlock
-  return 0
-}
-
-# -----------------------------------------------------------------------------
-# Extract a JSON string value from a line like:  "key": "value",
-# Result in REPLY (no subshell: the index is parsed while holding the lock,
-# and a fork per field made large indexes take longer than the lock timeout)
-# -----------------------------------------------------------------------------
-_mac_ops_json_extract_string() {
-  local line="${1}"
-  local -a match mbegin mend
-  REPLY=""
-  # shellcheck disable=SC2076
-  if [[ "${line}" =~ ':[[:space:]]*"(.*)"' ]]; then
-    local val="${match[1]}"
-    # Unescape in one pass (\\n stays backslash + n): \\ \" \/ \n \r \t \uXXXX
-    if [[ "${val}" == *\\* ]]; then
-      local out="" c h
-      local -i i n=${#val}
-      for (( i = 1; i <= n; i++ )); do
-        c="${val[i]}"
-        if [[ "${c}" == "\\" && i -lt n ]]; then
-          i+=1
-          c="${val[i]}"
-          case "${c}" in
-            n) out+=$'\n' ;;
-            r) out+=$'\r' ;;
-            t) out+=$'\t' ;;
-            u)
-              h="${val[i+1,i+4]}"
-              if [[ "${h}" =~ ^[0-9a-fA-F]{4}$ ]]; then
-                printf -v c "\\u${h}"
-                out+="${c}"
-                i+=4
-              else
-                out+="\\u"
-              fi
-              ;;
-            *) out+="${c}" ;;
-          esac
-        else
-          out+="${c}"
-        fi
-      done
-      val="${out}"
-    fi
-    REPLY="${val}"
-  fi
-  return 0
-}
-
-# -----------------------------------------------------------------------------
-# Extract a JSON number value from a line like:  "key": 12345,
-# Result in REPLY
-# -----------------------------------------------------------------------------
-_mac_ops_json_extract_number() {
-  local line="${1}"
-  local -a match mbegin mend
-  REPLY=""
-  # shellcheck disable=SC2076
-  if [[ "${line}" =~ ':[[:space:]]*([0-9]+)' ]]; then
-    REPLY="${match[1]}"
-  fi
   return 0
 }
 
@@ -720,7 +690,7 @@ _mac_ops_index_add_locked() {
   _MAC_OPS_IDX_SOURCE[${key}]="${9:-}"
   _MAC_OPS_IDX_ORIGTIME[${key}]="${10:-}"
   # A record written during a run carries its run ID (restore --run)
-  _MAC_OPS_IDX_RUNID[${key}]="${MAC_OPS_RUN_ID:-}"
+  _MAC_OPS_IDX_RUNID[${key}]="${_MAC_OPS_TRASH_RUN_ID:-}"
 
   if ! mac_ops_index_write; then
     return 1
@@ -1489,20 +1459,6 @@ mac_ops_trash_move() {
 }
 
 # -----------------------------------------------------------------------------
-# ISO 8601 (UTC) <-> epoch. Result in REPLY (empty when it cannot be parsed).
-# -----------------------------------------------------------------------------
-_mac_ops_iso_to_epoch() {
-  REPLY=$(date -u -jf '%Y-%m-%dT%H:%M:%SZ' "${1}" '+%s' 2>/dev/null) || REPLY=""
-  [[ "${REPLY}" =~ ^[0-9]+$ ]] || REPLY=""
-  return 0
-}
-
-_mac_ops_epoch_to_iso() {
-  REPLY=$(date -u -r "${1}" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null) || REPLY=""
-  return 0
-}
-
-# -----------------------------------------------------------------------------
 # Move a processed temp index file into the recovery directory. These files
 # may hold the only record of when entries were really trashed: they are kept,
 # never deleted.
@@ -1989,6 +1945,15 @@ _mac_ops_trash_volume_free_kb() {
 }
 
 # -----------------------------------------------------------------------------
+# Public: free space (KB) of the volume holding the trash. Result in REPLY
+# (empty if df fails). Used for the run manifest.
+# Usage: mac_ops_trash_volume_free_kb
+# -----------------------------------------------------------------------------
+mac_ops_trash_volume_free_kb() {
+  _mac_ops_trash_volume_free_kb
+}
+
+# -----------------------------------------------------------------------------
 # Remove empty leftover directories in the trash, deepest first, except an
 # indexed trash path (a trashed empty directory must stay restorable) and
 # the parent directories of indexed paths. The caller holds the index lock
@@ -2287,6 +2252,70 @@ mac_ops_trash_restore() {
   _mac_ops_trash_restore_key_locked "${found_key}" "${original_path}" || rc=1
   _mac_ops_index_unlock
   return ${rc}
+}
+
+# -----------------------------------------------------------------------------
+# Restore every item of a run that is still in the trash (index records with
+# that run ID), newest move first, each through the single-item restore,
+# under one index lock for the whole batch. An item whose original location
+# exists again is refused. Prints one line per item and a summary; the
+# summary counts <recorded> - (items found) as no longer in the trash.
+# Honours dry-run. Returns 1 when any item was refused or failed.
+# Usage: mac_ops_trash_restore_run <run-id> <items recorded for the run>
+# -----------------------------------------------------------------------------
+mac_ops_trash_restore_run() {
+  local run_id="${1}"
+  if [[ -z "${run_id}" || ! "${2:-}" =~ ^[0-9]+$ ]]; then
+    mac_ops_log_error "Usage: mac_ops_trash_restore_run <run-id> <items recorded for the run>"
+    return 1
+  fi
+  local recorded="${2}"
+
+  if ! _mac_ops_index_lock; then
+    mac_ops_log_error "Restore skipped (index lock unavailable): run ${run_id}"
+    return 1
+  fi
+  _mac_ops_index_load_locked
+
+  local -a keys
+  local key
+  keys=()
+  for key in "${_MAC_OPS_IDX_KEYS[@]}"; do
+    [[ "${_MAC_OPS_IDX_RUNID[${key}]}" == "${run_id}" ]] && keys+=("${key}")
+  done
+
+  # Newest move first: when a run moved X/sub and later X, X is restored
+  # before X/sub, so restoring X/sub does not create X and refuse it
+  local restored=0 refused=0 failed=0 gone=0 orig i
+  for (( i = ${#keys}; i >= 1; i-- )); do
+    key="${keys[i]}"
+    orig="${_MAC_OPS_IDX_ORIG[${key}]}"
+    if _mac_ops_trash_restore_key_locked "${key}"; then
+      restored=$((restored + 1))
+      if [[ "${REPLY}" == "dry-run" ]]; then
+        print -r -- "WOULD RESTORE: ${orig}"
+      else
+        print -r -- "RESTORED: ${orig}"
+      fi
+    else
+      case "${REPLY}" in
+        exists)  refused=$((refused + 1)); print -r -- "REFUSED (destination exists): ${orig}" ;;
+        unsafe)  refused=$((refused + 1)); print -r -- "REFUSED (unsafe path): ${orig}" ;;
+        missing) gone=$((gone + 1)); print -r -- "SKIPPED (no longer in the trash): ${orig}" ;;
+        *)       failed=$((failed + 1)); print -r -- "FAILED: ${orig}" ;;
+      esac
+    fi
+  done
+  _mac_ops_index_unlock
+
+  local not_in_trash=$(( recorded - ${#keys} ))
+  (( not_in_trash < 0 )) && not_in_trash=0
+  gone=$((gone + not_in_trash))
+  local verb="restored"
+  [[ "${MAC_OPS_DRY_RUN}" == "true" ]] && verb="would be restored"
+  print "Run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash"
+  mac_ops_log_info "Restore of run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash"
+  (( refused == 0 && failed == 0 ))
 }
 
 # -----------------------------------------------------------------------------

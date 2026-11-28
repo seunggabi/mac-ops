@@ -251,7 +251,7 @@ _mac_ops_cmd_restore() {
     mac_ops_init_dirs
   fi
   if [[ -n "${run_id}" ]]; then
-    mac_ops_trash_restore_run "${run_id}"
+    mac_ops_run_restore "${run_id}"
   else
     mac_ops_trash_restore "${restore_path}"
   fi
