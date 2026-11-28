@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- cache, browser, dev: every item now passes the protected-path check
+  (whitelist), the size guard and the user ignore rules before it is moved,
+  in the order log and tmp use; an ignored item is no longer announced as
+  being cleaned (#71)
+- dev: CoreSimulator caches get the same 30-day age limit and ignore rules
+  as DerivedData and count only what was moved; `--dry-run` for npm, yarn,
+  pnpm, pip and Gradle lists the items a real run would move and their
+  size, instead of the whole cache directory (#71)
+
 ## [1.5.1] - 2026-11-29
 
 Internal restructuring and documentation. No change to what a run selects,
