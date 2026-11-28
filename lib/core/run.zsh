@@ -6,8 +6,9 @@
 # Run manifests (${MAC_OPS_HOME}/runs/<run-id>.json), "mac-ops runs" and
 # "mac-ops restore --run <run-id>".
 # =============================================================================
-# zsh-only parameter flags and glob qualifiers; false positives in bash mode
-# shellcheck disable=SC2296,SC1036,SC1072,SC1073,SC1058
+# zsh-only parameter flags, glob qualifiers and associative array copies;
+# false positives in bash mode
+# shellcheck disable=SC2296,SC1036,SC1072,SC1073,SC1058,SC2190
 
 # sysparams[pid]: real PID of a subshell ($$ stays the parent PID in subshells)
 zmodload zsh/system 2>/dev/null || true
@@ -408,48 +409,6 @@ mac_ops_trash_restore_run() {
 # =============================================================================
 
 # -----------------------------------------------------------------------------
-# Is a launchd agent loaded? Read-only (launchctl list <label>). Tests
-# replace this function.
-# Usage: _mac_ops_agent_loaded <label>
-# -----------------------------------------------------------------------------
-_mac_ops_agent_loaded() {
-  launchctl list "${1}" >/dev/null 2>&1
-}
-
-# -----------------------------------------------------------------------------
-# Scheduling interval of an installed agent plist in seconds (REPLY, empty
-# when unknown). StartInterval is used as is; for StartCalendarInterval (its
-# first entry if it is a list) the interval is the period of the coarsest
-# field set: Month 1 year, Day 31 days, Weekday 7 days, Hour 1 day,
-# Minute only 1 hour.
-# Usage: _mac_ops_agent_interval <plist>
-# -----------------------------------------------------------------------------
-_mac_ops_agent_interval() {
-  local plist="${1}" v base
-  REPLY=""
-  v=$(plutil -extract StartInterval raw -o - "${plist}" 2>/dev/null) || v=""
-  if [[ "${v}" =~ ^[0-9]+$ && "${v}" -gt 0 ]]; then
-    REPLY="${v}"
-    return 0
-  fi
-  base="StartCalendarInterval"
-  if plutil -extract "${base}.0" xml1 -o - "${plist}" >/dev/null 2>&1; then
-    base="${base}.0"
-  fi
-  plutil -extract "${base}" xml1 -o - "${plist}" >/dev/null 2>&1 || return 0
-  local key secs
-  for key secs in Month 31536000 Day 2678400 Weekday 604800 Hour 86400 Minute 3600; do
-    if plutil -extract "${base}.${key}" raw -o - "${plist}" >/dev/null 2>&1; then
-      REPLY="${secs}"
-      return 0
-    fi
-  done
-  # A dict with no fields fires every minute
-  REPLY=60
-  return 0
-}
-
-# -----------------------------------------------------------------------------
 # "3h", "45m": a duration in seconds for humans. Result in REPLY.
 # -----------------------------------------------------------------------------
 _mac_ops_run_duration() {
@@ -497,9 +456,8 @@ mac_ops_run_lock_holder() {
 # Usage: _mac_ops_cleanup_interval [launch_agents_dir]
 # -----------------------------------------------------------------------------
 _mac_ops_cleanup_interval() {
-  local plist="${1:-${HOME}/Library/LaunchAgents}/com.mac-ops.cleanup.plist"
-  REPLY=""
-  [[ -f "${plist}" ]] && _mac_ops_agent_interval "${plist}"
+  mac_ops_schedule_state cleanup "${1:-}" interval
+  REPLY="${MAC_OPS_SCHEDULE[interval]}"
   [[ "${REPLY}" =~ ^[0-9]+$ && "${REPLY}" -gt 0 ]] || REPLY=3600
   return 0
 }
@@ -543,7 +501,7 @@ mac_ops_run_log_lock_skip() {
 # Usage: mac_ops_run_health [launch_agents_dir]
 # -----------------------------------------------------------------------------
 mac_ops_run_health() {
-  local agent_dir="${1:-${HOME}/Library/LaunchAgents}"
+  local agent_dir="${1:-}"
   local -a alerts files
   alerts=()
   _mac_ops_run_manifests
@@ -566,15 +524,19 @@ mac_ops_run_health() {
   fi
 
   # Scheduled agents: loaded? cleanup agent overdue?
-  local label plist interval last_epoch now age age_h state
-  local -a agent_lines
+  local agent label plist interval last_epoch now age age_h state
+  local -a agent_lines fields
   agent_lines=()
   now=$(date +%s)
-  for label in com.mac-ops.cleanup com.mac-ops.monitor; do
-    plist="${agent_dir}/${label}.plist"
-    if _mac_ops_agent_loaded "${label}"; then
+  for agent in cleanup monitor; do
+    fields=(loaded)
+    [[ "${agent}" == "cleanup" ]] && fields+=(interval)
+    mac_ops_schedule_state "${agent}" "${agent_dir}" "${fields[@]}"
+    label="${MAC_OPS_SCHEDULE[label]}"
+    plist="${MAC_OPS_SCHEDULE[plist]}"
+    if [[ "${MAC_OPS_SCHEDULE[loaded]}" == "true" ]]; then
       state="loaded"
-    elif [[ -f "${plist}" ]]; then
+    elif [[ "${MAC_OPS_SCHEDULE[installed]}" == "true" ]]; then
       state="NOT LOADED (plist installed)"
       alerts+=("${label} is installed but not loaded by launchd - fix: launchctl load ${plist}")
     else
@@ -582,8 +544,8 @@ mac_ops_run_health() {
     fi
     agent_lines+=("${label}: ${state}")
 
-    [[ "${label}" == "com.mac-ops.cleanup" && -f "${plist}" ]] || continue
-    _mac_ops_agent_interval "${plist}"; interval="${REPLY}"
+    [[ "${agent}" == "cleanup" && "${MAC_OPS_SCHEDULE[installed]}" == "true" ]] || continue
+    interval="${MAC_OPS_SCHEDULE[interval]}"
     [[ -n "${interval}" ]] || continue
     last_epoch=""
     if (( ${#sched} )); then
@@ -591,7 +553,8 @@ mac_ops_run_health() {
     fi
     if [[ -z "${last_epoch}" ]]; then
       # Never ran on schedule: measure from the installation of the plist
-      last_epoch=$(stat -f %m "${plist}" 2>/dev/null) || last_epoch=""
+      mac_ops_schedule_state cleanup "${agent_dir}" installed_at
+      last_epoch="${MAC_OPS_SCHEDULE[installed_at]}"
     fi
     [[ "${last_epoch}" =~ ^[0-9]+$ ]] || continue
     age=$(( now - last_epoch ))
