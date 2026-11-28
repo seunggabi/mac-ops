@@ -4,7 +4,8 @@
 # 1. A refused restore (original location exists again) extends the record's
 #    expiry, marks it and says until when the trashed copy is kept.
 # 2. The first purge pass of a different mac-ops version warns, notifies once
-#    and postpones whatever that pass would purge by 24 hours.
+#    and postpones whatever that pass would purge by 24 hours, at most once
+#    per record.
 # Everything runs in a mktemp -d fixture: HOME and every MAC_OPS_* root are
 # inside it, checked before anything is sourced. The clock is pinned where the
 # code calls "date +%s"; osascript is never called (mac_ops_notify is a stub).
@@ -301,6 +302,30 @@ assert_contains "${out}" "kept until $(iso $((T0 + 72 * 3600))): ${MAC_OPS_TRASH
 assert_eq "$(expire_of "${HOME}/w/r1.txt")" "$(iso $((T0 + 72 * 3600)))" "refused item of the run extended"
 assert_eq "$(refused_of "${HOME}/w/r1.txt")" "$(iso ${T0})" "refused item of the run marked"
 
+print "[TEST] restore races: the destination appears during the move (mv fails)"
+reset_trash
+trash_item race.txt "old settings"
+f="${HOME}/w/race.txt"
+tp="${MAC_OPS_TRASH_DIR}${f}"
+set_expire "${f}" "$(iso $((T0 + 3600)))"
+# "mv -n" of the restore fails because the destination appeared just now;
+# every other mv (the index write) is the real one
+mv() {
+    if [[ "$1" == "-n" && "$2" == "${tp}" ]]; then
+        print -r -- "fresh" > "$3"
+        return 1
+    fi
+    command mv "$@"
+}
+FAKE_NOW=${T0}
+rc=0; out=$(mac_ops_trash_restore "${f}" 2>&1) || rc=$?
+unfunction mv
+assert_eq "${rc}" "1" "raced restore returns 1"
+assert_contains "${out}" "Restore refused, destination appeared: ${f}" "race reported"
+assert_eq "$(cat "${f}")/$([[ -e "${tp}" ]] && print kept)" "fresh/kept" "both copies kept"
+assert_eq "$(expire_of "${f}")" "$(iso $((T0 + 72 * 3600)))" "raced refusal extends the expiry"
+assert_eq "$(refused_of "${f}")" "$(iso ${T0})" "raced refusal marked"
+
 print "[TEST] refusal path survives ERR_EXIT"
 reset_trash
 trash_item x.txt
@@ -455,6 +480,112 @@ out=$(mac_ops_trash_expire 2>&1)
 assert_contains "${out}" "mac-ops changed from 1.5.1 to 1.6.0" "pass after the write works again: notice"
 assert_eq "$(in_trash due.txt)" "kept" "pass after the write works again: due record postponed, not purged"
 assert_eq "$(cat "${STATE_FILE}")" "1.6.0" "version recorded once the postponement is saved"
+
+# --- Each record is postponed for a version change at most once ---
+# (declared here too, so this file also runs against code without the field)
+(( ${+_MAC_OPS_IDX_VPOSTPONED} )) || typeset -gA _MAC_OPS_IDX_VPOSTPONED
+postponed_of() { key_for "$1"; [[ -n "${REPLY}" ]] && print -r -- "${_MAC_OPS_IDX_VPOSTPONED[${REPLY}]}"; }
+# Hourly passes, each a new process: <first hour> <last hour> [version...]
+# (versions are used in turn, one per pass). Records the first hour at which
+# the item d1.txt is gone in GONE_AT.
+GONE_AT=""
+hourly_passes() {
+    local h="$1" last="$2" i=0
+    shift 2
+    local -a vers=("$@")
+    while (( h <= last )); do
+        export MAC_OPS_VERSION="${vers[$(( i % ${#vers[@]} + 1 ))]}"
+        _MAC_OPS_TRASH_VERSION_CHECKED=0
+        FAKE_NOW=$((T0 + h * 3600))
+        mac_ops_trash_expire >> "${TEST_TMPDIR}/passes.log" 2>&1
+        if [[ -z "${GONE_AT}" && "$(in_trash d1.txt)" == "purged" ]]; then
+            GONE_AT=${h}
+        fi
+        h=$((h + 1)); i=$((i + 1))
+    done
+}
+
+print "[TEST] state path is a directory: one postponement, one notice, then purged"
+reset_trash
+trash_item d1.txt
+set_expire "${HOME}/w/d1.txt" "$(iso $((T0 - 3600)))"          # due an hour ago
+mkdir -p "${STATE_FILE}"
+: > "${TEST_TMPDIR}/passes.log"
+GONE_AT=""
+hourly_passes 0 0 1.6.0
+assert_eq "$(in_trash d1.txt)" "kept" "first pass postpones the due record"
+assert_eq "$(postponed_of "${HOME}/w/d1.txt")" "$(iso ${T0})" "version_postponed marker holds the pass time"
+assert_contains "$(cat "${MAC_OPS_INDEX_FILE}")" "\"version_postponed\": \"$(iso ${T0})\"" "marker persisted in the index file"
+assert_contains "$(cat "${TEST_TMPDIR}/passes.log")" "[ERROR] Cannot record the mac-ops version" "failed state write logged as ERROR"
+hourly_passes 1 23 1.6.0
+assert_eq "$(in_trash d1.txt)" "kept" "kept until the postponed time (23 hourly passes later)"
+hourly_passes 24 60 1.6.0
+assert_eq "${GONE_AT}" "24" "purged at the first due pass after the single 24h postponement"
+assert_eq "$(notify_count)" "1" "61 passes: exactly one notification"
+assert_eq "$(grep -c 'mac-ops changed' "${TEST_TMPDIR}/passes.log")" "1" "61 passes: exactly one WARN"
+assert_eq "$(grep -c 'Cannot record the mac-ops version' "${TEST_TMPDIR}/passes.log")" "61" "the ERROR is logged once per pass"
+assert_eq "$(ls -A "${STATE_FILE}" | wc -l | tr -d ' ')" "0" "nothing written into the directory"
+rm -rf -- "${STATE_FILE}"
+
+print "[TEST] two versions alternating every pass: same bound"
+reset_trash
+trash_item d1.txt
+set_expire "${HOME}/w/d1.txt" "$(iso $((T0 - 3600)))"
+: > "${TEST_TMPDIR}/passes.log"
+GONE_AT=""
+hourly_passes 0 23 1.6.0 1.7.0-dev
+assert_eq "$(in_trash d1.txt)" "kept" "kept for the 24h postponement"
+hourly_passes 24 60 1.6.0 1.7.0-dev
+assert_eq "${GONE_AT}" "24" "purged at the first due pass after the single 24h postponement"
+assert_eq "$(notify_count)" "1" "alternating versions: exactly one notification"
+assert_eq "$(grep -c 'mac-ops changed' "${TEST_TMPDIR}/passes.log")" "1" "alternating versions: exactly one WARN"
+
+print "[TEST] record already postponed once, new version, due: purged, no notice"
+reset_trash
+trash_item d1.txt
+key_for "${HOME}/w/d1.txt"
+_MAC_OPS_IDX_EXPIRE[${REPLY}]="$(iso $((T0 - 60)))"
+_MAC_OPS_IDX_VPOSTPONED[${REPLY}]="$(iso $((T0 - 86460)))"
+mac_ops_index_write
+print "1.5.1" > "${STATE_FILE}"
+export MAC_OPS_VERSION=1.6.0
+_MAC_OPS_TRASH_VERSION_CHECKED=0
+FAKE_NOW=${T0}
+out=$(mac_ops_trash_expire 2>&1)
+assert_eq "$(in_trash d1.txt)" "purged" "marked due record purged"
+assert_not_contains "${out}" "mac-ops changed" "no notice when nothing is postponed"
+assert_eq "$(notify_count)" "0" "no notification when nothing is postponed"
+assert_eq "$(cat "${STATE_FILE}")" "1.6.0" "version recorded"
+
+print "[TEST] a refusal after the postponement still extends"
+reset_trash
+trash_item d1.txt
+f="${HOME}/w/d1.txt"
+set_expire "${f}" "$(iso $((T0 - 60)))"
+print "1.5.1" > "${STATE_FILE}"
+export MAC_OPS_VERSION=1.6.0
+_MAC_OPS_TRASH_VERSION_CHECKED=0
+FAKE_NOW=${T0}
+mac_ops_trash_expire >/dev/null 2>&1
+assert_eq "$(expire_of "${f}")" "$(iso $((T0 + 86400)))" "postponed by the version change"
+print "fresh" > "${f}"
+FAKE_NOW=$((T0 + 3600))
+mac_ops_trash_restore "${f}" >/dev/null 2>&1
+assert_eq "$(expire_of "${f}")" "$(iso $((T0 + 3600 + 72 * 3600)))" "refusal extends a postponed record"
+assert_eq "$(refused_of "${f}")/$(postponed_of "${f}")" "$(iso $((T0 + 3600)))/$(iso ${T0})" "both markers kept"
+export MAC_OPS_VERSION=1.7.0
+_MAC_OPS_TRASH_VERSION_CHECKED=0
+FAKE_NOW=$((T0 + 25 * 3600))
+mac_ops_trash_expire >/dev/null 2>&1
+assert_eq "$(in_trash d1.txt)" "kept" "kept past the postponement by the refusal"
+export MAC_OPS_VERSION=1.8.0
+_MAC_OPS_TRASH_VERSION_CHECKED=0
+FAKE_NOW=$((T0 + 3600 + 72 * 3600))
+out=$(mac_ops_trash_expire 2>&1)
+assert_eq "$(in_trash d1.txt)" "purged" "purged at the refusal's expiry, not postponed again"
+assert_not_contains "${out}" "mac-ops changed" "no second notice"
+assert_eq "$(notify_count)" "1" "one notification in all"
+assert_eq "$(cat "${f}")" "fresh" "live copy never touched"
 
 print "[TEST] MAC_OPS_VERSION unset (library on its own): behaviour as before"
 reset_trash
