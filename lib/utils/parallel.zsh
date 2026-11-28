@@ -98,7 +98,9 @@ _mac_ops_parallel_signal() {
 # snapshot) plus anything the survivors started meanwhile. Children
 # re-parented to PID 1 when the subshell died are still reached: the list is
 # taken before the first signal. Only PIDs present in the snapshot get a
-# signal; a root that is not a valid PID (empty, 0, 1, negative) gets none.
+# signal; when ps gives no usable table, only the root (the module's own
+# $!) gets SIGTERM and then SIGKILL. A root that is not a valid PID (empty,
+# 0, 1, negative) gets none.
 # Usage: _mac_ops_parallel_terminate_tree <pid>
 # -----------------------------------------------------------------------------
 _mac_ops_parallel_terminate_tree() {
@@ -108,6 +110,17 @@ _mac_ops_parallel_terminate_tree() {
   _mac_ops_parallel_pid_ok "${pid}" || return 1
 
   _mac_ops_parallel_snapshot
+  # No usable process table: the root (the module's own $!) still gets
+  # SIGTERM and, after the grace period, SIGKILL; nothing else is signalled
+  if (( ${#_MAC_OPS_PAR_PIDS[@]} == 0 )); then
+    _mac_ops_parallel_signal TERM "${pid}"
+    sleep 1
+    if kill -0 "${pid}" 2>/dev/null; then
+      _mac_ops_parallel_signal KILL "${pid}"
+      sleep 0.5
+    fi
+    return 0
+  fi
   [[ -n "${_MAC_OPS_PAR_START[${pid}]:-}" ]] || return 0
   tree=("${pid}")
   while IFS= read -r p; do

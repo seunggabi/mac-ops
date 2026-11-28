@@ -99,7 +99,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with its child processes (a `find`, a copy): SIGTERM to the module and
   every process below it, then SIGKILL after 1 s to the same processes
   still running (same PID and start time). Only valid PIDs present in one
-  `ps` snapshot are signalled. Before, only the module subshell was
+  `ps` snapshot are signalled; when `ps` gives no table, the module's own
+  PID alone still gets SIGTERM and then SIGKILL, as before. Before, only the module subshell was
   signalled and its children kept running after the run released the lock
   (#60)
 - Failure notifications remember the last 8 distinct failures instead of

@@ -570,13 +570,21 @@ print ""
 # =============================================================================
 print "[TEST] review_stale_event_files_swept"
 FX6=$(mktemp -d); FX6="${FX6:A}"
-mkdir -p "${FX6}/logs/.events.dir" "${FX6}/other"
+mkdir -p "${FX6}/logs/.events.dir" "${FX6}/logs/sub" "${FX6}/other"
 old_stamp=$(command date -v-8d +%Y%m%d%H%M)
-for f in "${FX6}/logs/.events.old" "${FX6}/logs/.events.new" "${FX6}/logs/mac-ops.log" "${FX6}/other/.events.old"; do print x > "${f}"; done
-for f in "${FX6}/logs/.events.old" "${FX6}/logs/mac-ops.log" "${FX6}/logs/.events.dir" "${FX6}/other/.events.old"; do command touch -t "${old_stamp}" "${f}"; done
+for f in "${FX6}/logs/.events.old" "${FX6}/logs/.events.new" "${FX6}/logs/mac-ops.log" "${FX6}/logs/sub/.events.deep" "${FX6}/other/.events.old" "${FX6}/other/.events.far"; do print x > "${f}"; done
+ln -s "${FX6}/other/.events.far" "${FX6}/logs/.events.link"
+for f in "${FX6}/logs/.events.old" "${FX6}/logs/mac-ops.log" "${FX6}/logs/.events.dir" "${FX6}/logs/sub/.events.deep" "${FX6}/other/.events.old" "${FX6}/other/.events.far"; do command touch -t "${old_stamp}" "${f}"; done
+command touch -h -t "${old_stamp}" "${FX6}/logs/.events.link"
 zsh -f -c 'source "$1/lib/core/logger.zsh"; mac_ops_log_events_sweep "$2"' _ "${MAC_OPS_ROOT}" "${FX6}/logs"
 left=$(cd "${FX6}" && command find . -mindepth 2 | LC_ALL=C sort | tr '\n' ' ')
-assert_eq "${left}" "./logs/.events.dir ./logs/.events.new ./logs/mac-ops.log ./other/.events.old " "review d: only old regular .events.* files in the log directory are removed"
+assert_eq "${left}" "./logs/.events.dir ./logs/.events.link ./logs/.events.new ./logs/mac-ops.log ./logs/sub ./logs/sub/.events.deep ./other/.events.far ./other/.events.old " "review d: only old regular .events.* files in the log directory are removed"
+assert_contains "${left}" "./logs/.events.link " "review d: an old symlink named .events.* stays (regular files only)"
+assert_contains "${left}" "./logs/sub/.events.deep " "review d: an old .events.* in a subdirectory stays (-maxdepth 1)"
+# The log directory given as a symlink: nothing is removed through it
+ln -s "${FX6}/other" "${FX6}/linkdir"
+zsh -f -c 'source "$1/lib/core/logger.zsh"; mac_ops_log_events_sweep "$2"' _ "${MAC_OPS_ROOT}" "${FX6}/linkdir"
+assert_eq "$([[ -f "${FX6}/other/.events.old" ]] && print kept)" "kept" "review d: a log directory that is a symlink is not swept"
 mkdir -p "/tmp${FX6:h}" && command mv "${FX6}" "/tmp${FX6}" 2>/dev/null
 print ""
 
@@ -606,6 +614,46 @@ assert_not_contains "${out}" "ACCEPTED" "review a: empty, 0, 1, negative, non-nu
 assert_contains "${out}" "ACCEPT_2" "review a: PID 2 is a valid PID"
 assert_contains "${out}" "ACCEPT_MAX" "review a: a 7-digit PID is valid"
 assert_contains "${out}" "SURVIVED sent=<>" "review a-c: nothing was signalled, and a bare call under ERR_EXIT returns"
+print ""
+
+# =============================================================================
+# Review of #84 (1): ps gives no table (a PATH stub that prints nothing):
+# the timed-out module's own PID still gets SIGTERM and, after the grace
+# period, SIGKILL; nothing else is signalled. The root ignores SIGTERM and
+# ends by itself within 20 s.
+# =============================================================================
+print "[TEST] review_parallel_empty_snapshot"
+FX7=$(mktemp -d); FX7="${FX7:A}"
+mkdir -p "${FX7}/bin"
+printf '#!/bin/sh\nexit 0\n' > "${FX7}/bin/ps"; chmod 755 "${FX7}/bin/ps"
+out=$(PATH="${FX7}/bin:${PATH}" zsh -f -c '
+    source "$1/lib/utils/parallel.zsh"
+    rec="$2"
+    [[ "$(command -v ps)" == "$3/bin/ps" ]] || { print "PS_STUB_NOT_USED"; exit 9; }
+    typeset -a mine
+    _mac_ops_parallel_signal() {
+        local sig="$1" p; shift
+        print -r -- "${sig} $*" >> "${rec}"
+        for p in "$@"; do
+            if (( ${mine[(Ie)${p}]} )); then builtin kill "-${sig}" "${p}" 2>/dev/null; else print -r -- "FOREIGN_PID ${p}"; fi
+        done
+        return 0
+    }
+    zsh -f -c "zmodload zsh/zselect; trap \"\" TERM; zselect -t 2000" &
+    root=$!
+    mine=(${root})
+    command sleep 0.3
+    mac_ops_parallel_wait_with_timeout 1 ${root} 2>/dev/null; print -r -- "rc=$?"
+    kill -0 ${root} 2>/dev/null && print -r -- "ROOT_ALIVE" || print -r -- "ROOT_GONE"
+    print -r -- "ROOT=${root}"
+' _ "${MAC_OPS_ROOT}" "${FX7}/rec" "${FX7}" 2>&1)
+root=$(print -r -- "${out}" | sed -n 's/^ROOT=//p')
+assert_not_contains "${out}" "PS_STUB_NOT_USED" "review 1: the empty ps stub is used"
+assert_eq "$(cat "${FX7}/rec" 2>/dev/null)" "TERM ${root}"$'\n'"KILL ${root}" "review 1: no ps table: the root gets SIGTERM, then SIGKILL, and nothing else"
+assert_contains "${out}" "ROOT_GONE" "review 1: no ps table: the stuck module is ended (wait cannot hang)"
+assert_contains "${out}" "rc=1" "review 1: the timeout is still reported"
+assert_not_contains "${out}" "FOREIGN_PID" "review 1: no other PID is signalled"
+mkdir -p "/tmp${FX7:h}" && command mv "${FX7}" "/tmp${FX7}" 2>/dev/null
 print ""
 
 # --- Teardown ---
