@@ -548,6 +548,14 @@ mac-ops/
     └── test-e2e.zsh               # End-to-end CLI runs
 ```
 
+## Related
+
+[mac-optimize](https://github.com/seunggabi/mac-optimize) is a Claude Code skill for the other half of the job. mac-ops does unattended hourly maintenance with safe defaults and a 72-hour trash. The skill does an interactive one-off pass: it diagnoses memory, CPU, disk, services and auto-start items, asks you about anything that needs a decision (services, Docker, old build output, unused apps), and reports before/after numbers. When mac-ops is installed, the skill reads `mac-ops status`, `mac-ops config` and `mac-ops runs`, and uses `mac-ops restore --run` to undo a run you pick.
+
+```bash
+npx -y skills add seunggabi/mac-optimize -g -a claude-code -y
+```
+
 ## Contributing
 
 Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on how to submit issues, feature requests, and pull requests.
