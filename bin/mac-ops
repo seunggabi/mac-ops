@@ -312,7 +312,8 @@ _mac_ops_cmd_purge() {
 
 # -----------------------------------------------------------------------------
 # Report installed agent plists and whether their executable is usable:
-# BROKEN when the program path is unreadable or does not exist, STALE when it
+# BROKEN when the program path is unreadable, does not exist, is a directory
+# or is not executable, STALE when it
 # is a versioned Homebrew Cellar path (deleted by the next "brew upgrade").
 # Read-only. Usage: _mac_ops_report_agents [launch_agents_dir]
 # -----------------------------------------------------------------------------
@@ -340,6 +341,10 @@ _mac_ops_report_agents() {
         if [[ -z "${target}" ]]; then
           print "${label}: BROKEN - cannot read the program path from ${plist}"
           print "  Fix: ${fix_cmd}"
+        elif [[ "${MAC_OPS_SCHEDULE[program_problem]}" == "directory" ]]; then
+          print "${label}: BROKEN - plist points at a directory, not an executable file:"
+          print "  ${target}"
+          print "  The agent fails silently on every run. Fix: ${fix_cmd}"
         elif [[ "${MAC_OPS_SCHEDULE[program_problem]}" == "not-executable" ]]; then
           print "${label}: BROKEN - plist points at a file that is not executable:"
           print "  ${target}"

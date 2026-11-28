@@ -305,6 +305,32 @@ test_remove_still_loaded() {
 }
 test_remove_still_loaded
 
+# =============================================================================
+# Item 3: a program path that is a directory passes -x but cannot run: it is
+# BROKEN with program_problem=directory, and status says so
+# =============================================================================
+test_program_is_directory() {
+    print "[TEST] test_program_is_directory"
+    local fx="${TEST_TMPDIR}/dirfx" out prog="${TEST_TMPDIR}/dirfx/bin/mac-ops"
+    mkdir -p "${fx}/agents" "${prog}"
+    sed -e "s|REPLACEME_MAC_OPS_BIN|${prog}|g" -e "s|REPLACEME_MAC_OPS_HOME|${fx}/ops|g" \
+        "${MAC_OPS_ROOT}/launchd/com.mac-ops.cleanup.plist" > "${fx}/agents/com.mac-ops.cleanup.plist"
+    out=$(zsh -f -c '
+        setopt ERR_EXIT
+        source "$1/lib/core/schedule.zsh"
+        mac_ops_schedule_state cleanup "$2" program
+        print -r -- "${MAC_OPS_SCHEDULE[program_state]}:${MAC_OPS_SCHEDULE[program_problem]}"
+        source <(sed -n -e "/^_mac_ops_report_agents() {/,/^}/p" "$1/bin/mac-ops")
+        _mac_ops_report_agents "$2"
+    ' _ "${MAC_OPS_ROOT}" "${fx}/agents" 2>&1)
+    assert_output_contains "${out}" "BROKEN:directory" "directory program: BROKEN, directory"
+    assert_output_contains "${out}" "com.mac-ops.cleanup: BROKEN - plist points at a directory, not an executable file:
+  ${prog}" "directory program: status says it is a directory"
+    assert_output_not_contains "${out}" ": OK ->" "directory program: not reported OK"
+    rm -rf -- "${fx}"
+}
+test_program_is_directory
+
 # --- Teardown ---
 rm -rf -- "${TEST_TMPDIR}"
 

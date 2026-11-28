@@ -117,6 +117,9 @@ agent install and uninstall.
   still loaded after `launchctl unload`, the command logs an ERROR, keeps
   the plist so the removal can be retried, and exits 1; before, the failure
   was ignored and the plist deleted while the agent stayed loaded (#60)
+- `status`: an agent whose program path is a directory is reported BROKEN
+  ("plist points at a directory, not an executable file") instead of OK; a
+  directory passes the execute test (#60)
 
 ## [1.5.1] - 2026-11-29
 
