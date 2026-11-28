@@ -55,7 +55,8 @@ agent install and uninstall.
 
 ### Changed
 - docs: the three age checks of the file modules (exact `N * 86400` seconds;
-  `find -mtime +N`, which macOS `find` reads as more than N+1 days; and the
+  `find -mtime +N`, which `/usr/bin/find` on macOS 27 was measured to read as
+  more than N+1 days; and the
   calendar cutoff with modified-or-read checks) are described in
   `lib/modules/tmp-cleanup.zsh`; the README notes the one-day offset of the
   tmp settings. They are not unified, since that would move some items

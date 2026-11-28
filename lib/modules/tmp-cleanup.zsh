@@ -34,10 +34,11 @@ _MAC_OPS_FC_OPEN_PATHS="${_MAC_OPS_FC_OPEN_PATHS:-}"
 #   1. Epoch arithmetic, "now - mtime >= N * 86400": moved from exactly N
 #      days. cache (MaxAgeDays, RecentDays, top-level files), log, diagnostic
 #      reports.
-#   2. find -mtime +N: BSD find (/usr/bin/find) selects a file only when it
-#      is more than N+1 whole days old, so it moves about one day later than
-#      the setting says (GNU find and bfs: at least N+1 days). tmp-cleanup
-#      (/tmp, /private/var/folders, CrashReporter).
+#   2. find -mtime +N: measured with /usr/bin/find on macOS 27 (#60), -mtime
+#      +1 selects a 49-hour-old file but not a 47-hour-old one, and +2 a
+#      73-hour-old file but not a 71-hour-old one: more than N+1 days, so
+#      about one day later than the setting says. tmp-cleanup (/tmp,
+#      /private/var/folders, CrashReporter).
 #   3. _mac_ops_fc_cutoff_time below with find -newermt / -newerat: an item is
 #      kept while anything inside was modified OR read after "N calendar days
 #      ago" (date -v-Nd keeps the wall-clock time, so across a daylight-saving
