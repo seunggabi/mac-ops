@@ -329,13 +329,14 @@ mac_ops_runs_list() {
 }
 
 # -----------------------------------------------------------------------------
-# Restore every item of a run that is still in the trash (index records with
-# that run_id), each through the single-item restore. An item whose original
-# location exists again is refused. Honours dry-run.
-# Returns 1 when any item was refused or failed (or the run is unknown).
-# Usage: mac_ops_trash_restore_run <run-id>
+# "mac-ops restore --run <run-id>": restore every item of a run that is still
+# in the trash (mac_ops_trash_restore_run). The run must have a manifest; its
+# recorded item count gives the number of items no longer in the trash.
+# Honours dry-run. Returns 1 when any item was refused or failed (or the run
+# is unknown).
+# Usage: mac_ops_run_restore <run-id>
 # -----------------------------------------------------------------------------
-mac_ops_trash_restore_run() {
+mac_ops_run_restore() {
   local run_id="${1}"
   if ! _mac_ops_run_id_valid "${run_id}"; then
     mac_ops_log_error "Not a run ID: '${run_id}' (see: mac-ops runs)"
@@ -347,52 +348,7 @@ mac_ops_trash_restore_run() {
     return 1
   fi
   mac_ops_run_manifest_read "${manifest}" || true
-  local recorded="${MAC_OPS_MANIFEST[items_moved]:-0}"
-
-  if ! _mac_ops_index_lock; then
-    mac_ops_log_error "Restore skipped (index lock unavailable): run ${run_id}"
-    return 1
-  fi
-  _mac_ops_index_load_locked
-
-  local -a keys
-  local key
-  keys=()
-  for key in "${_MAC_OPS_IDX_KEYS[@]}"; do
-    [[ "${_MAC_OPS_IDX_RUNID[${key}]}" == "${run_id}" ]] && keys+=("${key}")
-  done
-
-  # Newest move first: when a run moved X/sub and later X, X is restored
-  # before X/sub, so restoring X/sub does not create X and refuse it
-  local restored=0 refused=0 failed=0 gone=0 orig
-  for key in "${(Oa)keys[@]}"; do
-    orig="${_MAC_OPS_IDX_ORIG[${key}]}"
-    if _mac_ops_trash_restore_key_locked "${key}"; then
-      restored=$((restored + 1))
-      if [[ "${REPLY}" == "dry-run" ]]; then
-        print -r -- "WOULD RESTORE: ${orig}"
-      else
-        print -r -- "RESTORED: ${orig}"
-      fi
-    else
-      case "${REPLY}" in
-        exists)  refused=$((refused + 1)); print -r -- "REFUSED (destination exists): ${orig}" ;;
-        unsafe)  refused=$((refused + 1)); print -r -- "REFUSED (unsafe path): ${orig}" ;;
-        missing) gone=$((gone + 1)); print -r -- "SKIPPED (no longer in the trash): ${orig}" ;;
-        *)       failed=$((failed + 1)); print -r -- "FAILED: ${orig}" ;;
-      esac
-    fi
-  done
-  _mac_ops_index_unlock
-
-  local not_in_trash=$(( recorded - ${#keys} ))
-  (( not_in_trash < 0 )) && not_in_trash=0
-  gone=$((gone + not_in_trash))
-  local verb="restored"
-  [[ "${MAC_OPS_DRY_RUN}" == "true" ]] && verb="would be restored"
-  print "Run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash"
-  mac_ops_log_info "Restore of run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash"
-  (( refused == 0 && failed == 0 ))
+  mac_ops_trash_restore_run "${run_id}" "${MAC_OPS_MANIFEST[items_moved]:-0}"
 }
 
 # =============================================================================

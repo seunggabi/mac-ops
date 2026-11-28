@@ -739,7 +739,7 @@ test_trash_untrusted_index_paths() {
     mac_ops_index_write
     mkdir -p "${MAC_OPS_HOME}/runs"
     print '{"run_id": "20260101T000000-1", "items_moved": 1}' > "${MAC_OPS_HOME}/runs/20260101T000000-1.json"
-    out=$(cd "${TEST_TMPDIR}" || exit 1; source "${MAC_OPS_ROOT}/lib/core/run.zsh"; mac_ops_trash_restore_run 20260101T000000-1 2>&1)
+    out=$(cd "${TEST_TMPDIR}" || exit 1; source "${MAC_OPS_ROOT}/lib/core/run.zsh"; mac_ops_run_restore 20260101T000000-1 2>&1)
     assert_output_contains "${out}" "REFUSED (unsafe path): relative/f1" "restore --run lists an unsafe original path as refused"
     rm -rf -- "${v}" "${MAC_OPS_HOME}/runs" "${HOME}/Library/Preferences/com.example.f6.plist"
 }
@@ -1644,14 +1644,14 @@ test_run_manifest() {
     assert_output_contains "$(print -r -- "${out}" | grep "${run_id}")" " ok " "runs shows its status"
 
     # Dry-run restore changes nothing
-    out=$(MAC_OPS_DRY_RUN=true _tb_zsh "mac_ops_trash_restore_run '${run_id}'" 2>&1)
+    out=$(MAC_OPS_DRY_RUN=true _tb_zsh "mac_ops_run_restore '${run_id}'" 2>&1)
     assert_output_contains "${out}" "3 would be restored" "restore --run --dry-run reports"
     assert_eq "$([[ -e "${base}/a.txt" ]] && print restored || print in-trash)" "in-trash" "restore --run --dry-run moves nothing"
 
     # One destination exists again: refused, the others restored, non-zero exit
     print new > "${base}/a.txt"
     local rc=0
-    out=$(_tb_zsh "mac_ops_trash_restore_run '${run_id}'" 2>&1) || rc=$?
+    out=$(_tb_zsh "mac_ops_run_restore '${run_id}'" 2>&1) || rc=$?
     assert_eq "${rc}" "1" "restore --run exits non-zero when an item is refused"
     assert_output_contains "${out}" "REFUSED (destination exists): ${base}/a.txt" "existing destination refused"
     assert_eq "$(cat "${base}/a.txt")" "new" "refused destination left untouched"
@@ -1662,12 +1662,12 @@ test_run_manifest() {
     # Again: restored items are no longer in the trash, nothing fails
     rm -f "${base}/a.txt"
     rc=0
-    out=$(_tb_zsh "mac_ops_trash_restore_run '${run_id}'" 2>&1) || rc=$?
+    out=$(_tb_zsh "mac_ops_run_restore '${run_id}'" 2>&1) || rc=$?
     assert_eq "${rc}" "0" "second restore --run succeeds"
     assert_output_contains "${out}" "1 restored, 0 refused, 0 failed, 2 no longer in the trash" "items already restored are reported, not failed"
 
     rc=0
-    _tb_zsh "mac_ops_trash_restore_run '../etc/x'" >/dev/null 2>&1 || rc=$?
+    _tb_zsh "mac_ops_run_restore '../etc/x'" >/dev/null 2>&1 || rc=$?
     assert_eq "${rc}" "1" "restore --run rejects a malformed run ID"
     rm -rf -- "${base}" "${data_dir}"
 }
@@ -1905,7 +1905,7 @@ test_run_restore_nested_order() {
     mac_ops_trash_move "${base}/X" "test" "mod-a" >/dev/null 2>&1
     mac_ops_run_finish 0 >/dev/null 2>&1
     local out rc=0
-    out=$(_tb_zsh "mac_ops_trash_restore_run '${run_id}'" 2>&1) || rc=$?
+    out=$(_tb_zsh "mac_ops_run_restore '${run_id}'" 2>&1) || rc=$?
     assert_eq "${rc}" "0" "restore --run of X/sub then X: exit 0"
     assert_output_contains "${out}" "2 restored, 0 refused" "restore --run of X/sub then X: both restored"
     assert_eq "$(cat "${base}/X/sub/s.txt" 2>/dev/null)/$(cat "${base}/X/other.txt" 2>/dev/null)" "s/o" "restore --run of X/sub then X: tree back in place"
