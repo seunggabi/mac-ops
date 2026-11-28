@@ -177,7 +177,7 @@ mac_ops_is_path_safe() {
       # Check symlink target against whitelist too
       for protected in "${MAC_OPS_WHITELIST[@]}"; do
         if [[ "${symlink_target}" == "${protected}" || "${symlink_target}" == "${protected}/"* ]]; then
-          mac_ops_log_warn "Symlink target is a protected path: ${symlink_target} (rule: ${protected})"
+          mac_ops_log_warn "Protected path: ${target_path} (symlink to ${symlink_target}, a protected path; rule: ${protected})"
           return 1
         fi
       done
@@ -188,7 +188,12 @@ mac_ops_is_path_safe() {
   for protected in "${MAC_OPS_WHITELIST[@]}"; do
     # If exact match or subpath
     if [[ "${resolved_path}" == "${protected}" || "${resolved_path}" == "${protected}/"* ]]; then
-      mac_ops_log_warn "Protected path: ${resolved_path} (rule: ${protected})"
+      # Name the item as given; add the resolved path when it differs
+      if [[ "${target_path}" == "${resolved_path}" ]]; then
+        mac_ops_log_warn "Protected path: ${target_path} (rule: ${protected})"
+      else
+        mac_ops_log_warn "Protected path: ${target_path} (resolves to ${resolved_path}; rule: ${protected})"
+      fi
       return 1
     fi
   done

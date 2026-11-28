@@ -161,6 +161,11 @@ agent install and uninstall.
   (#60)
 - zombie: each SIGCHLD actually sent is counted in the run's processes
   figure (`killed_processes`); it was never counted (#60)
+- A refused item whose path resolves elsewhere (a symlink, or a symlinked
+  parent directory) is logged by the path it was given, with the resolved
+  path or symlink target added ("Protected path: <item> (resolves to
+  <path>; rule: ...)"); it used to name only the resolved target. What is
+  refused is unchanged (#60)
 - `mac_ops_process_is_protected` (0 = protected) replaces the inverted
   `mac_ops_is_process_protected` in the process modules and `monitor
   kill`; the old name is kept for compatibility. `monitor kill` now refuses

@@ -457,6 +457,27 @@ extra2=$(comm -23 <(print -r -- "${killed2}") <(print -r -- "${tree2}" | tr ' ' 
 assert_eq "$([[ -n "${killed2}" ]] && print sent)|${extra2}" "sent|" "item 1: SIGKILL went only to processes of the module tree"
 print ""
 
+# =============================================================================
+# Item 11: a refused item is logged by the path it was given, with the
+# resolved path or symlink target in addition; the decision is unchanged
+# =============================================================================
+print "[TEST] item11_protected_path_names_the_item"
+mkdir -p "${HOME}/Documents/sub"
+print x > "${HOME}/Documents/sub/f"
+ln -s "${HOME}/Documents/sub" "${TEST_TMPDIR}/plink"
+ln -s "${HOME}/Documents/sub/f" "${TEST_TMPDIR}/flink"
+rc=0; out=$(mac_ops_is_path_safe "${TEST_TMPDIR}/plink/f" 2>&1) || rc=$?
+assert_eq "${rc}" "1" "item 11: an item below a symlinked protected directory is still refused"
+assert_contains "${out}" "[WARN] Protected path: ${TEST_TMPDIR}/plink/f (resolves to ${HOME}/Documents/sub/f; rule: ${HOME}/Documents)" "item 11: the item as given, then the resolved path"
+rc=0; out=$(mac_ops_is_path_safe "${TEST_TMPDIR}/flink" 2>&1) || rc=$?
+assert_eq "${rc}" "1" "item 11: a symlink to a protected file is still refused"
+assert_contains "${out}" "[WARN] Protected path: ${TEST_TMPDIR}/flink (resolves to ${HOME}/Documents/sub/f; rule: ${HOME}/Documents)" "item 11: the symlink item named, with its target"
+rc=0; out=$(mac_ops_is_path_safe "${HOME}/Documents/sub/f" 2>&1) || rc=$?
+assert_eq "${rc}" "1" "item 11: the protected file itself is refused"
+assert_contains "${out}" "[WARN] Protected path: ${HOME}/Documents/sub/f (rule: ${HOME}/Documents)" "item 11: no resolved path when it is the same"
+rm -f -- "${TEST_TMPDIR}/plink" "${TEST_TMPDIR}/flink"
+print ""
+
 # --- Teardown ---
 mkdir -p "/tmp${TEST_TMPDIR:h}"
 command mv "${TEST_TMPDIR}" "/tmp${TEST_TMPDIR}" 2>/dev/null
