@@ -185,6 +185,9 @@ _mac_ops_index_quarantine_file() {
 # Usage: _mac_ops_index_quarantine_invalid [persist]
 # -----------------------------------------------------------------------------
 _mac_ops_index_quarantine_invalid() {
+  # The quarantine step leaves the caller's REPLY alone (an empty index
+  # load never changed it; lookups rely on that)
+  local REPLY=""
   local key tp qfile="" line
   local -a keep
   local -A warned_before

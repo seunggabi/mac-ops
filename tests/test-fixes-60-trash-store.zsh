@@ -322,6 +322,11 @@ done
 rmdir "${QSTATE}"
 assert_eq "$(grep -c 'ignored: its trash path is not inside' "${TEST_TMPDIR}/q4.log")" "2" "warned in each process"
 
+print "[TEST] loading an empty index leaves the caller's REPLY alone, as before"
+reset_trash
+REPLY="sentinel"; mac_ops_index_read
+assert_eq "${REPLY}" "sentinel" "mac_ops_index_read of an empty index keeps REPLY"
+
 print "[TEST] nothing quarantined: no marker, no status line"
 reset_trash
 rm -f -- "${QSTATE}"
