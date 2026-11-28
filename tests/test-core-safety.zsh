@@ -369,7 +369,8 @@ missing=""
 for n in ${(f)names}; do
     [[ "${out}" == *"${n} "*"= "* ]] || missing+=" ${n}"
 done
-assert_eq "$(print -r -- "${names}" | grep -c .)" "41" "registry holds 41 settings"
+# 42 since #60 added Modules.browser-cleanup.MaxAgeDays
+assert_eq "$(print -r -- "${names}" | grep -c .)" "42" "registry holds 42 settings"
 assert_eq "${missing}" "" "mac-ops config lists every registry setting"
 assert_output_contains "${out}" "$(printf '%-42s = %-12s (%s' MAC_OPS_TMP_MAX_AGE_DAYS 4 env)" "config shows env source"
 assert_output_contains "${out}" "$(printf '%-42s = %-12s (%s' MAC_OPS_ORPHAN_ACTION report default)" "config shows default source"

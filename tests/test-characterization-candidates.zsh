@@ -367,7 +367,7 @@ print ""
 # =============================================================================
 # browser-cleanup (Safari, Chrome, Firefox)
 # Age: an item is kept when anything inside is modified or read after the
-# MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS (7) cutoff (_mac_ops_fc_guard, #60)
+# MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS (30) cutoff (_mac_ops_fc_guard, #60)
 # =============================================================================
 CHROME="${CACHES}/Google/Chrome/Default"
 SAFARI="${HOME}/Library/Containers/com.apple.Safari/Data/Library/Caches"

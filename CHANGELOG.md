@@ -70,9 +70,10 @@ agent install and uninstall.
   Both can only keep more caches: a fixture differential against the previous
   version moved a subset of what it moved (#60)
 - browser: cache items have an age limit. An item with anything inside
-  modified or read within `MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS` days
-  (default 7; a value that is not a whole number >= 1 uses 7) is kept; before,
-  every item was moved while the browser was not running (#60)
+  modified or read within `Modules.browser-cleanup.MaxAgeDays` /
+  `MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS` days (default 30, as the cache
+  module's MaxAgeDays; a value that is not a whole number >= 1 uses 30) is
+  kept; before, every item was moved while the browser was not running (#60)
 - log: the logs of a running app are kept (folder name below `~/Library/Logs`,
   or a file name up to its first `.` or `_`, matched like the cache module's
   running-app check), and nothing is moved in a run where the running-app

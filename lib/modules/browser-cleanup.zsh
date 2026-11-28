@@ -5,9 +5,11 @@
 
 # --- Default settings ---
 # Only cache items with nothing inside modified or read within this many days
-# are moved (checked by _mac_ops_fc_guard, as for the dev caches). A value
-# that is not a whole number >= 1 falls back to the default.
-MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS=${MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS:-7}
+# are moved (checked by _mac_ops_fc_guard, as for the dev caches). Default 30,
+# the cache module's MaxAgeDays; config.plist key
+# Modules.browser-cleanup.MaxAgeDays. A value that is not a whole number >= 1
+# falls back to 30.
+MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS=${MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS:-30}
 
 # -----------------------------------------------------------------------------
 # Internal: Print the cutoff timestamp of the browser age limit
@@ -16,7 +18,7 @@ MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS=${MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS:-7}
 _mac_ops_browser_cutoff() {
   local days="${MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS}"
   if [[ ! "${days}" =~ ^[0-9]+$ ]] || (( days < 1 )); then
-    days=7
+    days=30
   fi
   _mac_ops_fc_cutoff_time "${days}" 2>/dev/null
   return 0

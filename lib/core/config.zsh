@@ -63,6 +63,7 @@ MAC_OPS_SETTINGS=(
   "MAC_OPS_MODULE_DEV_CLEANUP_ENABLED|Modules.dev-cleanup.Enabled|false|enable"
   "MAC_OPS_DEV_CACHE_MAX_AGE_DAYS|Modules.dev-cleanup.MaxAgeDays|30|int:1"
   "MAC_OPS_MODULE_BROWSER_CLEANUP_ENABLED|Modules.browser-cleanup.Enabled|false|enable"
+  "MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS|Modules.browser-cleanup.MaxAgeDays|30|int:1"
   "MAC_OPS_MODULE_DOCKER_CLEANUP_ENABLED|Modules.docker-cleanup.Enabled|false|enable"
   "MAC_OPS_DOCKER_ACTION|Modules.docker-cleanup.Action|report|enum:report,prune"
   "MAC_OPS_DOCKER_PRUNE_UNTIL_HOURS|Modules.docker-cleanup.PruneUntilHours|720|int:1"

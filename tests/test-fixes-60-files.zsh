@@ -198,24 +198,24 @@ print ""
 
 # =============================================================================
 # Item: browser caches have an age limit (MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS,
-# default 7): an item with anything inside modified or read within the limit
-# is kept. A value that is not a whole number >= 1 falls back to 7.
+# default 30, the cache module's MaxAgeDays): an item with anything inside modified or read within the limit
+# is kept. A value that is not a whole number >= 1 falls back to 30.
 # =============================================================================
 build_browser_age() {
     char_discard "${CACHES}"; char_discard "${HOME}/Library/Containers"
     make_file "${CHROME}/Cache/cx_old"
-    make_file "${CHROME}/Cache/cx_age6"
-    make_file "${CHROME}/Cache/cx_age8"
+    make_file "${CHROME}/Cache/cx_age29"
+    make_file "${CHROME}/Cache/cx_age31"
     make_file "${CHROME}/Cache/cx_dir/old"; make_file "${CHROME}/Cache/cx_dir/fresh"
     make_file "${SAFARI}/cx_sfresh"; make_file "${SAFARI}/cx_sold"
     make_file "${FIREFOX}/cx_ffresh"; make_file "${FIREFOX}/cx_fold"
     make_old "${CACHES}"; make_old "${HOME}/Library/Containers"
-    make_age "${CHROME}/Cache/cx_age6" 6; make_age "${CHROME}/Cache/cx_age8" 8
+    make_age "${CHROME}/Cache/cx_age29" 29; make_age "${CHROME}/Cache/cx_age31" 31
     touch "${CHROME}/Cache/cx_dir/fresh" "${SAFARI}/cx_sfresh" "${FIREFOX}/cx_ffresh"
 }
 case_browser_age() { char_record_trash; mac_ops_browser_cleanup }
 BROWSER_AGE_SET="${CHROME}/Cache/cx_old|browser-cache|chrome
-${CHROME}/Cache/cx_age8|browser-cache|chrome
+${CHROME}/Cache/cx_age31|browser-cache|chrome
 ${SAFARI}/cx_sold|browser-cache|safari
 ${FIREFOX}/cx_fold|browser-cache|firefox"
 
@@ -224,20 +224,20 @@ for mode in true false; do
     build_browser_age
     MAC_OPS_DRY_RUN=${mode} char_case case_browser_age
     assert_no_unexpected "browser age (dry-run=${mode})"
-    assert_set "${CASE_MOVES}" "${BROWSER_AGE_SET}" "browser age (dry-run=${mode}): only items unused for 7 days move"
-    assert_reason cx_age6 "reason: used after" "browser age (dry-run=${mode}): 6-day item kept"
+    assert_set "${CASE_MOVES}" "${BROWSER_AGE_SET}" "browser age (dry-run=${mode}): only items unused for 30 days move"
+    assert_reason cx_age29 "reason: used after" "browser age (dry-run=${mode}): 29-day item kept"
     assert_reason cx_dir "reason: used after" "browser age (dry-run=${mode}): fresh file inside keeps the item"
 done
 for bad in 0 abc -3 ""; do
     build_browser_age
     MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS="${bad}" char_case case_browser_age
-    assert_set "${CASE_MOVES}" "${BROWSER_AGE_SET}" "browser age '${bad}': falls back to 7 days"
+    assert_set "${CASE_MOVES}" "${BROWSER_AGE_SET}" "browser age '${bad}': falls back to 30 days"
 done
 build_browser_age
-MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS=30 char_case case_browser_age
+MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS=60 char_case case_browser_age
 assert_set "${CASE_MOVES}" "${CHROME}/Cache/cx_old|browser-cache|chrome
 ${SAFARI}/cx_sold|browser-cache|safari
-${FIREFOX}/cx_fold|browser-cache|firefox" "browser age 30: the 8-day item is kept too"
+${FIREFOX}/cx_fold|browser-cache|firefox" "browser age 60: the 31-day item is kept too"
 # No cutoff (helper missing): every item is kept
 case_browser_nocutoff() { char_record_trash; _mac_ops_browser_cutoff() { return 0 }; mac_ops_browser_cleanup }
 build_browser_age

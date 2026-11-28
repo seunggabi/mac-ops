@@ -224,7 +224,7 @@ Enabled by default: `cache`, `tmp`, `log`, `orphan-app`. The others are off unti
 | `brew` | Clean Homebrew caches and outdated downloads (skipped while a running process uses an old keg) |
 | `dev` | Clean Xcode DerivedData and simulator caches, npm, yarn, pnpm, pip, Gradle and CocoaPods caches; items used within 30 days are kept; `--dry-run` lists the same items a real run moves; Xcode Archives are only reported |
 | `docker` | Report Docker disk usage (opt-in: prune old unused images and build cache; never containers or volumes) |
-| `browser` | Clean Safari, Chrome, Firefox caches while the browser is not running; an item with anything inside modified or read within `MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS` (default 7) days is kept |
+| `browser` | Clean Safari, Chrome, Firefox caches while the browser is not running; an item with anything inside modified or read within `Modules.browser-cleanup.MaxAgeDays` / `MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS` (default 30) days is kept |
 
 ### Parallel Execution
 
@@ -321,6 +321,7 @@ Modules: a plain `mac-ops run` runs only enabled modules and logs one line for e
 | `Modules.dev-cleanup.Enabled` | `MAC_OPS_MODULE_DEV_CLEANUP_ENABLED` | `false` | true / false |
 | `Modules.dev-cleanup.MaxAgeDays` | `MAC_OPS_DEV_CACHE_MAX_AGE_DAYS` | `30` | integer >= 1 |
 | `Modules.browser-cleanup.Enabled` | `MAC_OPS_MODULE_BROWSER_CLEANUP_ENABLED` | `false` | true / false |
+| `Modules.browser-cleanup.MaxAgeDays` | `MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS` | `30` | integer >= 1 |
 | `Modules.docker-cleanup.Enabled` | `MAC_OPS_MODULE_DOCKER_CLEANUP_ENABLED` | `false` | true / false |
 | `Modules.docker-cleanup.Action` | `MAC_OPS_DOCKER_ACTION` | `report` | report / prune |
 | `Modules.docker-cleanup.PruneUntilHours` | `MAC_OPS_DOCKER_PRUNE_UNTIL_HOURS` | `720` | integer >= 1 |
@@ -346,8 +347,8 @@ You can customize cleanup behavior by setting environment variables:
 export MAC_OPS_CACHE_MAX_AGE_DAYS=30   # Move caches older than N days to the trash (default: 30)
 export MAC_OPS_CACHE_RECENT_DAYS=7     # Protect caches used within N days (default: 7)
 
-# Browser cache settings (module off by default; environment variable only, no config.plist key yet)
-export MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS=7  # Keep items used (modified or read) within N days (whole number >= 1, default: 7)
+# Browser cache settings (module off by default)
+export MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS=30  # Keep items used (modified or read) within N days (whole number >= 1, default: 30)
 
 # Orphan process settings
 export MAC_OPS_ORPHAN_ACTION=report          # report (default): list candidates only, term: send SIGTERM to candidates
