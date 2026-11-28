@@ -578,7 +578,7 @@ export MAC_OPS_DOCKER_PRUNE_UNTIL_HOURS=720     # prune: only images/build cache
 
 ### Zombie Module
 
-Report-only by default: each zombie is logged with its PID, parent PID, parent executable and age. A zombie holds no resources, so its parent is never terminated. `MAC_OPS_ZOMBIE_ACTION=sigchld` (exact value) sends SIGCHLD to the parent, never to PID 1, to an ancestor of the mac-ops run, to protected or ignored processes, or to security software.
+Report-only by default: each zombie is logged with its PID, parent PID, parent executable and age. A zombie holds no resources, so its parent is never terminated. `MAC_OPS_ZOMBIE_ACTION=sigchld` (exact value) sends SIGCHLD to the parent, never to PID 1, to an ancestor of the mac-ops run, to protected or ignored processes, or to security software. Each SIGCHLD actually sent is counted in the run's processes figure (summary, notification, `killed_processes` in the run manifest); dry-run and report mode count none.
 
 ### Size Guard
 

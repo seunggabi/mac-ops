@@ -142,6 +142,8 @@ agent install and uninstall.
 - zombie: an ignore rule given as the full executable path under
   `[process]` now protects the parent, as it already did for orphan-killer
   (#60)
+- zombie: each SIGCHLD actually sent is counted in the run's processes
+  figure (`killed_processes`); it was never counted (#60)
 - `mac_ops_process_is_protected` (0 = protected) replaces the inverted
   `mac_ops_is_process_protected` in the process modules and `monitor
   kill`; the old name is kept for compatibility. `monitor kill` now refuses

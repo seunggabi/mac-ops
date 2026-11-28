@@ -123,8 +123,8 @@ assert_eq "${CASE_SIGNALS}" "kill -CHLD 9999801" "zombie sigchld real: only the 
 assert_contains "${CASE_OUT}" "Zombie PID 9999812: parent Finder(9999802) is never signalled (protected process)" "zombie: protected parent reason"
 assert_contains "${CASE_OUT}" "Zombie PID 9999813: parent cxignored(9999803) is never signalled (user ignore rule)" "zombie: ignored parent reason"
 assert_contains "${CASE_OUT}" "Zombie PID 9999814: parent cxagent(9999804) is never signalled (security software)" "zombie: security parent reason"
-# characterization: current behaviour, see #60 (a sent SIGCHLD is not counted anywhere)
-assert_eq "${CASE_COUNTERS}" "0 0 0 0" "zombie sigchld real: counters (cleaned bytes killed data)"
+# #60: a SIGCHLD actually sent is counted in the killed counter (was "0 0 0 0")
+assert_eq "${CASE_COUNTERS}" "0 0 1 0" "zombie sigchld real: counters (cleaned bytes killed data)"
 
 MAC_OPS_DRY_RUN=true char_case case_zombie
 assert_no_unexpected "zombie sigchld dry-run"

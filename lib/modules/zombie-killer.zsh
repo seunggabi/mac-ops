@@ -100,6 +100,11 @@ mac_ops_zombie_killer() {
     kill -CHLD "${ppid}" 2>/dev/null && signalled=$((signalled + 1))
   done
 
+  # Signals actually sent (never in report mode or dry-run) count as handled
+  # processes, like orphan-killer's SIGTERM (run summary, manifest
+  # killed_processes, notification)
+  MAC_OPS_KILLED_COUNT=$((${MAC_OPS_KILLED_COUNT:-0} + signalled))
+
   if [[ "${MAC_OPS_ZOMBIE_ACTION}" != "sigchld" ]]; then
     mac_ops_log_info "Zombie processes: ${found} reported, none signalled (set MAC_OPS_ZOMBIE_ACTION=sigchld to send SIGCHLD to eligible parents)"
   else
