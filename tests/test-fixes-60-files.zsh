@@ -283,6 +283,8 @@ ${LOGS}/cxidle.log|log-expired|log-cleanup
 ${DIAG}/CxIdle_2020-01-01-000000_host.crash|diagnostic-report-expired|log-cleanup" "log running app (dry-run=${mode}): only idle apps' logs move"
     assert_reason CxRunner "reason: owning app is running: CxRunner" "log running app (dry-run=${mode}): app-name folder reason"
     assert_reason com.cxrun.app.helper "reason: owning app is running" "log running app (dry-run=${mode}): sub-identifier reason"
+    # The running-app list is built once per run, not once per log folder
+    assert_eq "$(print -r -- "${CASE_CALLS}" | grep -c '^lsappinfo list')" "1" "log running app (dry-run=${mode}): lsappinfo is asked once"
 done
 build_log_run
 char_case case_log_nolist

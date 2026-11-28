@@ -130,7 +130,7 @@ mac_ops_cache_cleanup() {
   local recent_threshold_seconds=$((recent_days * 86400))
   local bundle_name="" newest_mtime="" age_seconds=0 dir_size=0 file_count=0
   local old_count=0 file_basename="" mtime="" file_size=0
-  local protected_name="" manager="" find_out="" find_rc=0 cutoff=""
+  local protected_name="" manager="" find_out="" find_rc=0 cutoff="" running_rc=0
 
   mac_ops_log_info "Cache cleanup started: ${cache_dir} (delete: >${max_age_days}d, protect recent: <${recent_days}d)"
 
@@ -192,8 +192,9 @@ mac_ops_cache_cleanup() {
 
     # Skip if app is currently running: the shared check (bundle ID,
     # sub-identifier, vendor or app name; 2 = list unavailable, also protects)
-    _mac_ops_fc_app_running "${bundle_name}"
-    if [[ $? -ne 1 ]]; then
+    running_rc=0
+    _mac_ops_fc_app_running "${bundle_name}" || running_rc=$?
+    if [[ ${running_rc} -ne 1 ]]; then
       mac_ops_log_debug "Running app cache protected: ${bundle_name}"
       continue
     fi

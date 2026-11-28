@@ -51,8 +51,9 @@ mac_ops_log_cleanup() {
 }
 
 # -----------------------------------------------------------------------------
-# Internal: Print why the app owning a log item may still be writing to it
-# (empty = not protected). The owner is named by the item directly below the
+# Internal: Set _MAC_OPS_LOG_OWNER_REASON to why the app owning a log item may
+# still be writing to it (empty = not protected). Runs in the caller's shell
+# (no command substitution), so the running-app list is built once per run. The owner is named by the item directly below the
 # scanned directory: a folder (~/Library/Logs/<App>/...) or a file, whose
 # name is also tried up to its first "." and up to its first "_"
 # ("Safari_2026-01-01-120000_host.crash" -> "Safari"). Matching is the
@@ -64,18 +65,20 @@ _mac_ops_log_owner_reason() {
   local top_name="${1}" kind="${2}" candidate="" rc=0
   local -a candidates=("${top_name}")
 
+  _MAC_OPS_LOG_OWNER_REASON=""
+
   if [[ "${kind}" == "file" ]]; then
     candidates+=("${top_name%%.*}" "${top_name%%_*}")
   fi
   for candidate in "${candidates[@]}"; do
     [[ -z "${candidate}" ]] && continue
-    _mac_ops_fc_app_running "${candidate}"
-    rc=$?
+    rc=0
+    _mac_ops_fc_app_running "${candidate}" || rc=$?
     if [[ ${rc} -eq 0 ]]; then
-      print -r -- "owning app is running: ${candidate}"
+      _MAC_OPS_LOG_OWNER_REASON="owning app is running: ${candidate}"
       return 0
     elif [[ ${rc} -ne 1 ]]; then
-      print -r -- "running-app list unavailable"
+      _MAC_OPS_LOG_OWNER_REASON="running-app list unavailable"
       return 0
     fi
   done
@@ -158,7 +161,8 @@ _mac_ops_log_clean_dir() {
     top_kind="dir"
     [[ "${rel}" == "${top_name}" ]] && top_kind="file"
     if [[ -z "${owner_reasons[${top_name}]+set}" ]]; then
-      owner_reasons[${top_name}]=$(_mac_ops_log_owner_reason "${top_name}" "${top_kind}")
+      _mac_ops_log_owner_reason "${top_name}" "${top_kind}"
+      owner_reasons[${top_name}]="${_MAC_OPS_LOG_OWNER_REASON}"
     fi
     owner_reason="${owner_reasons[${top_name}]}"
     if [[ -n "${owner_reason}" ]]; then
