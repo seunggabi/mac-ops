@@ -41,6 +41,11 @@ _mac_ops_browser_safari() {
       continue
     fi
 
+    # Protected path (whitelist), item by item
+    if ! mac_ops_is_path_safe "${cache_item}"; then
+      continue
+    fi
+
     # Size guard check
     if ! mac_ops_check_size_guard "${cache_item}"; then
       item_size=$(mac_ops_get_dir_size "${cache_item}")
@@ -48,13 +53,13 @@ _mac_ops_browser_safari() {
       continue
     fi
 
-    item_size=$(mac_ops_get_dir_size "${cache_item}")
-    mac_ops_log_info "Cleaning Safari cache item: ${item_basename} ($(mac_ops_format_bytes ${item_size}))"
-
     if mac_ops_ignore_check_path "${cache_item}"; then
       mac_ops_log_debug "User ignore (path): ${cache_item}"
       continue
     fi
+
+    item_size=$(mac_ops_get_dir_size "${cache_item}")
+    mac_ops_log_info "Cleaning Safari cache item: ${item_basename} ($(mac_ops_format_bytes ${item_size}))"
 
     if mac_ops_trash_move "${cache_item}" "browser-cache" "safari"; then
       MAC_OPS_CLEANED_COUNT=$((${MAC_OPS_CLEANED_COUNT:-0} + 1))
@@ -111,6 +116,11 @@ _mac_ops_browser_chrome() {
         continue
       fi
 
+      # Protected path (whitelist), item by item
+      if ! mac_ops_is_path_safe "${cache_item}"; then
+        continue
+      fi
+
       # Size guard check
       if ! mac_ops_check_size_guard "${cache_item}"; then
         item_size=$(mac_ops_get_dir_size "${cache_item}")
@@ -118,15 +128,15 @@ _mac_ops_browser_chrome() {
         continue
       fi
 
+      if mac_ops_ignore_check_path "${cache_item}"; then
+        mac_ops_log_debug "User ignore (path): ${cache_item}"
+        continue
+      fi
+
       item_size=$(mac_ops_get_dir_size "${cache_item}")
       mac_ops_log_info "Cleaning Chrome cache item: $(basename ${cache_dir})/${item_basename} ($(mac_ops_format_bytes ${item_size}))"
 
-      if mac_ops_ignore_check_path "${cache_item}"; then
-      mac_ops_log_debug "User ignore (path): ${cache_item}"
-      continue
-    fi
-
-    if mac_ops_trash_move "${cache_item}" "browser-cache" "chrome"; then
+      if mac_ops_trash_move "${cache_item}" "browser-cache" "chrome"; then
         MAC_OPS_CLEANED_COUNT=$((${MAC_OPS_CLEANED_COUNT:-0} + 1))
         MAC_OPS_CLEANED_BYTES=$((${MAC_OPS_CLEANED_BYTES:-0} + item_size))
       fi
@@ -184,6 +194,11 @@ _mac_ops_browser_firefox() {
         continue
       fi
 
+      # Protected path (whitelist), item by item
+      if ! mac_ops_is_path_safe "${cache_item}"; then
+        continue
+      fi
+
       # Size guard check
       if ! mac_ops_check_size_guard "${cache_item}"; then
         item_size=$(mac_ops_get_dir_size "${cache_item}")
@@ -191,15 +206,15 @@ _mac_ops_browser_firefox() {
         continue
       fi
 
+      if mac_ops_ignore_check_path "${cache_item}"; then
+        mac_ops_log_debug "User ignore (path): ${cache_item}"
+        continue
+      fi
+
       item_size=$(mac_ops_get_dir_size "${cache_item}")
       mac_ops_log_info "Cleaning Firefox cache item: $(basename ${profile_dir})/${item_basename} ($(mac_ops_format_bytes ${item_size}))"
 
-      if mac_ops_ignore_check_path "${cache_item}"; then
-      mac_ops_log_debug "User ignore (path): ${cache_item}"
-      continue
-    fi
-
-    if mac_ops_trash_move "${cache_item}" "browser-cache" "firefox"; then
+      if mac_ops_trash_move "${cache_item}" "browser-cache" "firefox"; then
         MAC_OPS_CLEANED_COUNT=$((${MAC_OPS_CLEANED_COUNT:-0} + 1))
         MAC_OPS_CLEANED_BYTES=$((${MAC_OPS_CLEANED_BYTES:-0} + item_size))
       fi

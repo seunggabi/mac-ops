@@ -81,6 +81,8 @@ cat > "${MAC_OPS_HOME}/ignore" <<EOF
 ${HOME}/Library/Logs/App/cx_ign.log
 ${HOME}/Library/Caches/cx_ign
 ${HOME}/Library/Caches/Google/Chrome/Default/Cache/cx_ign
+${HOME}/Library/Containers/com.apple.Safari/Data/Library/Caches/cx_safign
+${HOME}/Library/Caches/Firefox/Profiles/x.default-release/cache2/cx_ffign
 ${HOME}/Library/Developer/Xcode/DerivedData/cx_ign
 ${HOME}/Library/Developer/CoreSimulator/Caches/cx_simign
 ${HOME}/Library/Caches/com.cxv.ignpath
@@ -380,7 +382,11 @@ build_browser_fixture() {
     make_file "${CHROME}/Cache/com.example.installed/a"  # installed app's name
     make_file "${CHROME}/Code Cache/cx_code"             # Code Cache item
     make_file "${SAFARI}/cx_safari"                      # Safari item (data area)
-    make_file "${FIREFOX}/x.default-release/cache2/cx_ff" # Firefox runs
+    make_file "${SAFARI}/cx_safwl"                       # Safari item, whitelisted path
+    make_file "${SAFARI}/cx_safign"                      # Safari item, user ignore rule
+    make_file "${FIREFOX}/x.default-release/cache2/cx_ff" # Firefox item
+    make_file "${FIREFOX}/x.default-release/cache2/cx_ffwl"  # Firefox item, whitelisted path
+    make_file "${FIREFOX}/x.default-release/cache2/cx_ffign" # Firefox item, user ignore rule
     make_old "${CACHES}"; make_old "${HOME}/Library/Containers"
     touch "${CHROME}/Cache/cx_toonew"
 }
@@ -390,7 +396,14 @@ case_browser() {
     CHAR_LSOF_OPEN="${CHROME}/Cache/cx_open"
     CHAR_EXECS="${CHAR_IDLE_EXECS}
 $(app_exec Firefox)"
-    MAC_OPS_WHITELIST+=("${CHROME}/Cache/cx_wl")
+    MAC_OPS_WHITELIST+=("${CHROME}/Cache/cx_wl" "${SAFARI}/cx_safwl" "${FIREFOX}/x.default-release/cache2/cx_ffwl")
+    mac_ops_browser_cleanup
+}
+
+# Same fixture with no browser running: the Firefox items are reached too
+case_browser_idle() {
+    char_record_trash
+    MAC_OPS_WHITELIST+=("${CHROME}/Cache/cx_wl" "${SAFARI}/cx_safwl" "${FIREFOX}/x.default-release/cache2/cx_ffwl")
     mac_ops_browser_cleanup
 }
 
@@ -401,8 +414,12 @@ check_browser_reasons() {
     assert_reason cx_big "Size guard: skipped ${CHROME}/Cache/cx_big" "${m}: oversized item reason" WARN
     assert_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Chrome/Cache/cx_big" "${m}: oversized item, second warning"
     assert_reason cx_ign "User ignore (path)" "${m}: user-ignored item reason"
-    # characterization: current behaviour, see #60 (an ignored item is announced as being cleaned first)
-    assert_contains "${CASE_OUT}" "Cleaning Chrome cache item: Cache/cx_ign" "${m}: user-ignored item is announced as cleaned"
+    # The ignore rules and the whitelist are checked item by item, before the clean is announced (#71)
+    assert_not_contains "${CASE_OUT}" "Cleaning Chrome cache item: Cache/cx_ign" "${m}: user-ignored item is not announced as cleaned"
+    assert_reason cx_wl "Protected path: ${CHROME}/Cache/cx_wl" "${m}: whitelisted Chrome item reason" WARN
+    assert_reason cx_safwl "Protected path: ${SAFARI}/cx_safwl" "${m}: whitelisted Safari item reason" WARN
+    assert_reason cx_safign "User ignore (path)" "${m}: user-ignored Safari item reason"
+    assert_not_contains "${CASE_OUT}" "Cleaning Safari cache item: cx_safign" "${m}: user-ignored Safari item is not announced as cleaned"
     assert_reason Profiles "reason: Firefox is running" "${m}: running browser reason"
     assert_no_line cx_ff "${m}: running browser's item, no line"
 }
@@ -412,14 +429,24 @@ for mode in true false; do
     build_browser_fixture
     MAC_OPS_DRY_RUN=${mode} char_case case_browser
     assert_no_unexpected "browser (dry-run=${mode})"
-    # characterization: current behaviour, see #60 (no age limit: cx_toonew; no per-item whitelist check: cx_wl)
+    # characterization: current behaviour, see #60 (no age limit: cx_toonew)
+    # A whitelisted or ignored item (cx_wl, cx_safwl, cx_safign) is not a candidate (#71)
     assert_set "${CASE_MOVES}" "${CHROME}/Cache/cx_plain|browser-cache|chrome
 ${CHROME}/Cache/cx_toonew|browser-cache|chrome
-${CHROME}/Cache/cx_wl|browser-cache|chrome
 ${CHROME}/Cache/com.example.installed|browser-cache|chrome
 ${CHROME}/Code Cache/cx_code|browser-cache|chrome
 ${SAFARI}/cx_safari|browser-cache|safari" "browser (dry-run=${mode}): exact candidate set"
     check_browser_reasons "${mode}"
+done
+
+for mode in true false; do
+    build_browser_fixture
+    MAC_OPS_DRY_RUN=${mode} char_case case_browser_idle
+    assert_no_unexpected "browser idle (dry-run=${mode})"
+    assert_set "$(print -r -- "${CASE_MOVES}" | grep -F "|firefox")" "${FIREFOX}/x.default-release/cache2/cx_ff|browser-cache|firefox" "browser idle (dry-run=${mode}): exact Firefox candidate set"
+    assert_reason cx_ffwl "Protected path: ${FIREFOX}/x.default-release/cache2/cx_ffwl" "browser idle (dry-run=${mode}): whitelisted Firefox item reason" WARN
+    assert_reason cx_ffign "User ignore (path)" "browser idle (dry-run=${mode}): user-ignored Firefox item reason"
+    assert_not_contains "${CASE_OUT}" "Cleaning Firefox cache item: x.default-release/cx_ffign" "browser idle (dry-run=${mode}): user-ignored Firefox item is not announced as cleaned"
 done
 
 print ""
