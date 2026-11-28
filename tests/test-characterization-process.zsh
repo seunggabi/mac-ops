@@ -113,7 +113,7 @@ unset _z
 case_zombie()            { MAC_OPS_ZOMBIE_ACTION=sigchld; mac_ops_zombie_killer }
 case_zombie_report()     { MAC_OPS_ZOMBIE_ACTION=report;  mac_ops_zombie_killer }
 case_zombie_no_security(){ unfunction _mac_ops_fc_is_security_path; case_zombie }
-case_zombie_no_protect() { unfunction mac_ops_is_process_protected; case_zombie }
+case_zombie_no_protect() { unfunction mac_ops_process_is_protected; case_zombie }
 case_zombie_no_ignore()  { unfunction mac_ops_ignore_check_process; case_zombie }
 
 print "[TEST] zombie_signals_and_counters"
@@ -123,8 +123,8 @@ assert_eq "${CASE_SIGNALS}" "kill -CHLD 9999801" "zombie sigchld real: only the 
 assert_contains "${CASE_OUT}" "Zombie PID 9999812: parent Finder(9999802) is never signalled (protected process)" "zombie: protected parent reason"
 assert_contains "${CASE_OUT}" "Zombie PID 9999813: parent cxignored(9999803) is never signalled (user ignore rule)" "zombie: ignored parent reason"
 assert_contains "${CASE_OUT}" "Zombie PID 9999814: parent cxagent(9999804) is never signalled (security software)" "zombie: security parent reason"
-# characterization: current behaviour, see #60 (a sent SIGCHLD is not counted anywhere)
-assert_eq "${CASE_COUNTERS}" "0 0 0 0" "zombie sigchld real: counters (cleaned bytes killed data)"
+# #60: a SIGCHLD actually sent is counted in the killed counter (was "0 0 0 0")
+assert_eq "${CASE_COUNTERS}" "0 0 1 0" "zombie sigchld real: counters (cleaned bytes killed data)"
 
 MAC_OPS_DRY_RUN=true char_case case_zombie
 assert_no_unexpected "zombie sigchld dry-run"
@@ -186,7 +186,7 @@ CHAR_LAUNCHCTL="PID	Status	Label
 case_orphan()             { MAC_OPS_ORPHAN_ACTION=term;   mac_ops_orphan_killer }
 case_orphan_report()      { MAC_OPS_ORPHAN_ACTION=report; mac_ops_orphan_killer }
 case_orphan_no_security() { unfunction _mac_ops_fc_is_security_path; case_orphan }
-case_orphan_no_protect()  { unfunction mac_ops_is_process_protected; case_orphan }
+case_orphan_no_protect()  { unfunction mac_ops_process_is_protected; case_orphan }
 case_orphan_no_ignore()   { unfunction mac_ops_ignore_check_process; case_orphan }
 
 print "[TEST] orphan_killer_signals_and_counters"
@@ -274,10 +274,10 @@ case_zombie_no_decision() { unfunction mac_ops_process_may_signal; case_zombie }
 print "[TEST] zombie_check_order_and_path_rules"
 MAC_OPS_DRY_RUN=false char_case case_zombie
 assert_no_unexpected "zombie second table"
-# characterization: current behaviour, see #60 (zombie-killer matches ignore rules against the
-# executable name only, so a rule given as the full path does not protect the parent)
-assert_set "${CASE_SIGNALS}" "kill -CHLD 9999824
-kill -CHLD 9999825" "zombie second table: the ordinary parent and the parent ignored only by full path get SIGCHLD"
+# #60: zombie-killer matches ignore rules against the executable name and the full
+# executable path (like orphan-killer); it used to signal 9999824 (ignored by full path only)
+assert_set "${CASE_SIGNALS}" "kill -CHLD 9999825" "zombie second table: only the ordinary parent gets SIGCHLD"
+assert_contains "${CASE_OUT}" "Zombie PID 9999834: parent cypath(9999824) is never signalled (user ignore rule)" "zombie: an ignore rule given as the full executable path is honoured"
 assert_contains "${CASE_OUT}" "Zombie PID 9999831: parent Finder(9999821) is never signalled (security software)" "zombie: security path with a protected name reads as security software (security is checked first)"
 assert_contains "${CASE_OUT}" "Zombie PID 9999832: parent Dock(9999822) is never signalled (protected process)" "zombie: protected and ignored name reads as protected (protected before ignore)"
 assert_contains "${CASE_OUT}" "Zombie PID 9999833: parent cxignored(9999823) is never signalled (security software)" "zombie: security path with an ignored name reads as security software (security before ignore)"

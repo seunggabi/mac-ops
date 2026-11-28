@@ -32,6 +32,7 @@ jobs:
           zsh tests/test-fixes-trash.zsh
           zsh tests/test-fixes-60-scheduling-cli.zsh
           zsh tests/test-fixes-60-files.zsh
+          zsh tests/test-fixes-60-process-notify.zsh
           zsh tests/test-fixes-60-trash-store.zsh
 
   lint:

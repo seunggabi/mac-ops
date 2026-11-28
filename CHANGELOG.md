@@ -116,6 +116,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and are already part of "System Cache"; they are still listed, marked
   "(included in System Cache)", but no longer added again. The `/tmp` figure
   no longer adds the scan root on top of its own children (#60)
+- A parallel module that runs past `ParallelTimeoutSeconds` is now ended
+  with its child processes (a `find`, a copy): SIGTERM to the module and
+  every process below it, then SIGKILL after 1 s to the same processes
+  still running (same PID and start time). Only valid PIDs present in one
+  `ps` snapshot are signalled; when `ps` gives no table, the module's own
+  PID alone still gets SIGTERM and then SIGKILL, as before. Before, only the module subshell was
+  signalled and its children kept running after the run released the lock
+  (#60)
+- Failure notifications remember the last 8 distinct failures instead of
+  one, so two failures that alternate are no longer notified on every run;
+  run IDs and timestamps in an ERROR message no longer make every hour a
+  "new" failure. The state file keeps its `<epoch> <sha256>` lines (#60)
+- The error and warning counts of the notification and of the run manifest
+  (`errors`, `warnings`, same fields) are counted where an ERROR or WARN
+  is logged, parallel modules included, instead of by parsing the log
+  file: lines another mac-ops process writes to the same log, and a log
+  rotation during the run, no longer change them. They now also include a
+  WARN logged while the configuration is read (an invalid setting), which
+  the log-position count skipped. Logging never fails when the event file is
+  lost (the counts are then read from the log); event files of killed runs
+  are removed after 7 days (#60)
+- zombie, orphan-killer: no process is signalled unless the ignore rules
+  were loaded (reason "user ignore rules not loaded"). Before, a run that
+  skipped `mac_ops_ignore_load` let every ignore check pass silently. An
+  ignore file that exists but cannot be read still stops the run before any
+  module, now with an ERROR naming the file and the fix (before: a shell
+  redirection error); a directory or dangling symlink in its place, which
+  was taken as "no ignore file", now stops the run the same way. No ignore
+  file still means no rules (#60)
+- zombie: an ignore rule given as the full executable path under
+  `[process]` now protects the parent, as it already did for orphan-killer
+  (#60)
+- zombie: each SIGCHLD actually sent is counted in the run's processes
+  figure (`killed_processes`); it was never counted (#60)
+- A refused item whose path resolves elsewhere (a symlink, or a symlinked
+  parent directory) is logged by the path it was given, with the resolved
+  path or symlink target added ("Protected path: <item> (resolves to
+  <path>; rule: ...)"); it used to name only the resolved target. What is
+  refused is unchanged (#60)
+- `mac_ops_process_is_protected` (0 = protected) replaces the inverted
+  `mac_ops_is_process_protected` in the process modules and `monitor
+  kill`; the old name is kept for compatibility. `monitor kill` now refuses
+  every PID when the protected-process helper is not loaded (#60)
 
 ## [1.5.2] - 2026-11-29
 

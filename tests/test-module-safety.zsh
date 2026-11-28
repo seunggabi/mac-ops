@@ -208,6 +208,8 @@ run_zombie() {
             MAC_OPS_ZOMBIE_ACTION="${1}"
         fi
         source "${MAC_OPS_ROOT}/lib/modules/zombie-killer.zsh"
+        # A run loads the ignore rules first; otherwise nothing is signalled (#60)
+        mac_ops_ignore_load
         mac_ops_zombie_killer
     ) > "${TEST_TMPDIR}/zombie-out" 2>&1
     cat "${CALLS}"
