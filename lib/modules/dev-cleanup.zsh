@@ -14,6 +14,8 @@ MAC_OPS_DEV_CACHE_MAX_AGE_DAYS=${MAC_OPS_DEV_CACHE_MAX_AGE_DAYS:-30}
 # the size guard and the user ignore rules. Runs in the current shell so mac_ops_trash_move
 # keeps its counters. In dry-run mac_ops_trash_move only reports, so dry-run
 # lists exactly the items a real run would move.
+# Counters, as in every file module: +1 item and its bytes for each item
+# mac_ops_trash_move accepted (in dry-run: each item a real run would move).
 # REPLY: total size of the items moved (bytes)
 # Usage: _mac_ops_dev_trash_items <dir> <reason> <cutoff>
 # -----------------------------------------------------------------------------
@@ -33,6 +35,8 @@ _mac_ops_dev_trash_items() {
     _dev_sz=$(mac_ops_get_dir_size "${item}")
     if mac_ops_trash_move "${item}" "${_dev_reason}" "dev-cleanup"; then
       _dev_moved=$((_dev_moved + _dev_sz))
+      MAC_OPS_CLEANED_COUNT=$((${MAC_OPS_CLEANED_COUNT:-0} + 1))
+      MAC_OPS_CLEANED_BYTES=$((${MAC_OPS_CLEANED_BYTES:-0} + _dev_sz))
     fi
   done
 
@@ -74,13 +78,15 @@ _mac_ops_dev_xcode() {
 
   # DerivedData: only items with nothing inside modified or read within
   # MAC_OPS_DEV_CACHE_MAX_AGE_DAYS (a project opened last week keeps its index).
-  if [[ -d "${xcode_derived}" ]]; then
+  # A DerivedData folder of size 0 (only empty trees or 0-byte files) is left
+  # alone, as CoreSimulator and the package-manager caches are.
+  local derived_size=0
+  [[ -d "${xcode_derived}" ]] && derived_size=$(mac_ops_get_dir_size "${xcode_derived}")
+  if [[ -d "${xcode_derived}" && ${derived_size} -gt 0 ]]; then
     _mac_ops_dev_trash_items "${xcode_derived}" "Xcode DerivedData cleanup" "${_dev_cutoff}"
     _dev_cleaned="${REPLY}"
 
     if [[ "${MAC_OPS_DRY_RUN}" != "true" && ${_dev_cleaned} -gt 0 ]]; then
-      MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
-      MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
       mac_ops_log_info "Xcode DerivedData cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
     fi
   fi
@@ -112,8 +118,6 @@ _mac_ops_dev_xcode() {
     _dev_cleaned="${REPLY}"
 
     if [[ "${MAC_OPS_DRY_RUN}" != "true" && ${_dev_cleaned} -gt 0 ]]; then
-      MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
-      MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
       mac_ops_log_info "Xcode Simulator cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
     fi
   fi
@@ -166,8 +170,6 @@ _mac_ops_dev_npm() {
   if [[ ${_dev_cleaned} -gt 0 && "${MAC_OPS_DRY_RUN}" == "true" ]]; then
     mac_ops_log_info "[DRY_RUN] Will clean npm cache: ${npm_cache} ($(mac_ops_format_bytes ${_dev_cleaned}))"
   elif [[ ${_dev_cleaned} -gt 0 ]]; then
-    MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
-    MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
     mac_ops_log_info "npm cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
   fi
 
@@ -219,8 +221,6 @@ _mac_ops_dev_yarn() {
   if [[ ${_dev_cleaned} -gt 0 && "${MAC_OPS_DRY_RUN}" == "true" ]]; then
     mac_ops_log_info "[DRY_RUN] Will clean yarn cache: ${yarn_cache} ($(mac_ops_format_bytes ${_dev_cleaned}))"
   elif [[ ${_dev_cleaned} -gt 0 ]]; then
-    MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
-    MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
     mac_ops_log_info "yarn cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
   fi
 
@@ -272,8 +272,6 @@ _mac_ops_dev_pnpm() {
   if [[ ${_dev_cleaned} -gt 0 && "${MAC_OPS_DRY_RUN}" == "true" ]]; then
     mac_ops_log_info "[DRY_RUN] Will clean pnpm store: ${pnpm_store} ($(mac_ops_format_bytes ${_dev_cleaned}))"
   elif [[ ${_dev_cleaned} -gt 0 ]]; then
-    MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
-    MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
     mac_ops_log_info "pnpm store cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
   fi
 
@@ -325,8 +323,6 @@ _mac_ops_dev_pip() {
   if [[ ${_dev_cleaned} -gt 0 && "${MAC_OPS_DRY_RUN}" == "true" ]]; then
     mac_ops_log_info "[DRY_RUN] Will clean pip cache: ${pip_cache} ($(mac_ops_format_bytes ${_dev_cleaned}))"
   elif [[ ${_dev_cleaned} -gt 0 ]]; then
-    MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
-    MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
     mac_ops_log_info "pip cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
   fi
 
@@ -395,6 +391,8 @@ _mac_ops_dev_gradle() {
     _dev_sz=$(mac_ops_get_dir_size "${item}")
     if mac_ops_trash_move "${item}" "gradle cache cleanup" "dev-cleanup"; then
       _dev_cleaned=$((_dev_cleaned + _dev_sz))
+      MAC_OPS_CLEANED_COUNT=$((${MAC_OPS_CLEANED_COUNT:-0} + 1))
+      MAC_OPS_CLEANED_BYTES=$((${MAC_OPS_CLEANED_BYTES:-0} + _dev_sz))
     fi
   done
 
@@ -403,8 +401,6 @@ _mac_ops_dev_gradle() {
   if [[ ${_dev_cleaned} -gt 0 && "${MAC_OPS_DRY_RUN}" == "true" ]]; then
     mac_ops_log_info "[DRY_RUN] Will clean gradle cache: ${gradle_cache} ($(mac_ops_format_bytes ${_dev_cleaned}))"
   elif [[ ${_dev_cleaned} -gt 0 ]]; then
-    MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
-    MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
     mac_ops_log_info "gradle cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
   fi
 
@@ -454,8 +450,6 @@ _mac_ops_dev_cocoapods() {
     return 0
   fi
 
-  MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
-  MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
   mac_ops_log_info "CocoaPods cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
 
   return 0

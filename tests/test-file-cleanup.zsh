@@ -475,10 +475,10 @@ print "[TEST] cache_protection"
 
 CACHES="${HOME}/Library/Caches"
 mkdir -p "${CACHES}/ms-playwright/chromium-1" "${CACHES}/JetBrains/IntelliJIdea/index" \
-    "${CACHES}/uv/archive" "${CACHES}/pnpm/store" "${CACHES}/com.example.gone/data" \
-    "${CACHES}/com.wizvera.agent" "${CACHES}/com.example.held"
+    "${CACHES}/uv/archive" "${CACHES}/pnpm/store" "${CACHES}/org.cxgone.app/data" \
+    "${CACHES}/com.wizvera.agent" "${CACHES}/org.cxheld.app"
 for cache_fixture in ms-playwright/chromium-1/chrome JetBrains/IntelliJIdea/index/data uv/archive/pkg \
-    pnpm/store/pkg com.example.gone/data/blob com.wizvera.agent/blob com.example.held/blob; do
+    pnpm/store/pkg org.cxgone.app/data/blob com.wizvera.agent/blob org.cxheld.app/blob; do
     print "x" > "${CACHES}/${cache_fixture}"
 done
 make_old "${CACHES}"
@@ -486,17 +486,20 @@ make_old "${CACHES}"
 seed_running "${IDLE_PROCESSES}
 /opt/homebrew/bin/uv"
 _MAC_OPS_FC_OPEN_PATHS="n/nonexistent/placeholder
-n${CACHES}/com.example.held/blob"
+n${CACHES}/org.cxheld.app/blob"
 
-cache_output=$(mac_ops_cache_cleanup 2>&1)
+# The cache module also asks Spotlight for installed apps (#60): no answer here.
+# The fixture IDs use their own vendors: a running com.example.* app now
+# protects every com.example.* cache (shared running-app check, #60)
+cache_output=$(mdfind() { return 0 }; mac_ops_cache_cleanup 2>&1)
 
 assert_survives "${cache_output}" "${CACHES}/ms-playwright" "not a disposable cache" "ms-playwright" "cache-cleanup"
 assert_survives "${cache_output}" "${CACHES}/JetBrains" "not a disposable cache" "JetBrains" "cache-cleanup"
 assert_survives "${cache_output}" "${CACHES}/uv" "uv is running" "uv cache while uv runs" "cache-cleanup"
 assert_survives "${cache_output}" "${CACHES}/com.wizvera.agent" "security software path" "security software cache" "cache-cleanup"
-assert_survives "${cache_output}" "${CACHES}/com.example.held" "open by a running process" "cache open in a running process" "cache-cleanup"
+assert_survives "${cache_output}" "${CACHES}/org.cxheld.app" "open by a running process" "cache open in a running process" "cache-cleanup"
 assert_moved "${cache_output}" "${CACHES}/pnpm" "package manager cache while the manager is not running"
-assert_moved "${cache_output}" "${CACHES}/com.example.gone" "old cache of an app that is gone"
+assert_moved "${cache_output}" "${CACHES}/org.cxgone.app" "old cache of an app that is gone"
 
 print ""
 
@@ -509,6 +512,8 @@ CHROME_BASE="${CACHES}/Google/Chrome/Default"
 mkdir -p "${CHROME_BASE}/Cache" "${CHROME_BASE}/Code Cache"
 print "x" > "${CHROME_BASE}/Cache/data_0"
 print "x" > "${CHROME_BASE}/Code Cache/js"
+# Past the browser age limit (#60), so only the running check decides
+touch -t 202001010000 "${CHROME_BASE}/Cache/data_0" "${CHROME_BASE}/Code Cache/js"
 
 seed_running "${IDLE_PROCESSES}
 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -585,7 +590,7 @@ print ""
 # =============================================================================
 print "[TEST] dry_run_left_fixtures_in_place"
 
-[[ -d "${VF_T}/old-dir" && -f "${LOGS}/SomeApp/old.log" && -d "${CACHES}/com.example.gone" ]]
+[[ -d "${VF_T}/old-dir" && -f "${LOGS}/SomeApp/old.log" && -d "${CACHES}/org.cxgone.app" ]]
 assert_eq "$?" "0" "dry-run moved nothing"
 
 exec {socket_fd}<&-

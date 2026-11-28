@@ -32,6 +32,90 @@ _mac_ops_cache_manager_of() {
 }
 
 # -----------------------------------------------------------------------------
+# Internal: Build the installed-app set of this run in
+# _MAC_OPS_CACHE_INSTALLED (lowercased bundle IDs) and
+# _MAC_OPS_CACHE_INSTALLED_VENDORS (their first two labels, com.example).
+# Union of two sources, so an app is never seen as less installed than by
+# the app-directory scan alone:
+#   1. the app-directory scan (/Applications, ~/Applications, depth 3, every
+#      *.app name, symbolic links included, read with defaults)
+#   2. the shared collector of orphan-app-cleanup
+#      (_mac_ops_collect_installed_bundles: also /System/Applications,
+#      Spotlight, Homebrew Caskroom, launchd labels and bundles nested in
+#      apps). When that module is not loaded, only source 1 is used.
+# -----------------------------------------------------------------------------
+_mac_ops_cache_load_installed() {
+  local app_path="" bundle_id="" first="" rest="" second=""
+  # Filled by the shared collector (it assigns into these names; local here
+  # so this module never leaves them behind for orphan-app-cleanup)
+  local -A _MAC_OPS_INSTALLED_BUNDLES=()
+  local _MAC_OPS_ORPHAN_APP_PATHSCAN_APPS=0 _MAC_OPS_ORPHAN_APP_MDFIND_APPS=0
+
+  typeset -gA _MAC_OPS_CACHE_INSTALLED _MAC_OPS_CACHE_INSTALLED_VENDORS
+  _MAC_OPS_CACHE_INSTALLED=()
+  _MAC_OPS_CACHE_INSTALLED_VENDORS=()
+
+  # 1. App-directory scan
+  while IFS= read -r bundle_id; do
+    [[ -n "${bundle_id}" ]] && _MAC_OPS_CACHE_INSTALLED[${bundle_id:l}]=1
+  done < <(
+    find /Applications ~/Applications -maxdepth 3 -name "*.app" 2>/dev/null | while IFS= read -r app_path; do
+      defaults read "${app_path}/Contents/Info.plist" CFBundleIdentifier 2>/dev/null
+    done
+  )
+
+  # 2. Shared collector
+  if (( ${+functions[_mac_ops_collect_installed_bundles]} )); then
+    _mac_ops_collect_installed_bundles
+    for bundle_id in ${_MAC_OPS_INSTALLED_BUNDLES[(I)*]}; do
+      [[ -n "${bundle_id}" ]] && _MAC_OPS_CACHE_INSTALLED[${bundle_id:l}]=1
+    done
+  else
+    mac_ops_log_debug "Cache cleanup: shared installed-app collector not loaded, using the app-directory scan only"
+  fi
+
+  for bundle_id in ${_MAC_OPS_CACHE_INSTALLED[(I)*]}; do
+    [[ "${bundle_id}" == *.* ]] || continue
+    first="${bundle_id%%.*}"
+    rest="${bundle_id#*.}"
+    second="${rest%%.*}"
+    [[ -n "${first}" && -n "${second}" ]] || continue
+    _MAC_OPS_CACHE_INSTALLED_VENDORS[${first}.${second}]=1
+  done
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Internal: Return 0 if a cache directory name belongs to an installed app,
+# compared case-insensitively: the bundle ID itself, a sub-identifier of an
+# installed ID (com.example.app.helper), or the same vendor (first two
+# labels) as an installed ID, the rule orphan-app-cleanup uses.
+# Usage: _mac_ops_cache_is_installed <directory name>
+# -----------------------------------------------------------------------------
+_mac_ops_cache_is_installed() {
+  local name="${1:l}" prefix="" first="" rest="" second=""
+
+  [[ -n "${_MAC_OPS_CACHE_INSTALLED[${name}]+_}" ]] && return 0
+
+  # Every dot-prefix of the name (a.b.c.d -> a.b.c, a.b)
+  prefix="${name}"
+  while [[ "${prefix}" == *.* ]]; do
+    prefix="${prefix%.*}"
+    [[ -n "${prefix}" && -n "${_MAC_OPS_CACHE_INSTALLED[${prefix}]+_}" ]] && return 0
+  done
+
+  if [[ "${name}" == *.* ]]; then
+    first="${name%%.*}"
+    rest="${name#*.}"
+    second="${rest%%.*}"
+    if [[ -n "${first}" && -n "${second}" && -n "${_MAC_OPS_CACHE_INSTALLED_VENDORS[${first}.${second}]+_}" ]]; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+# -----------------------------------------------------------------------------
 # Cache cleanup main function
 # Performance optimized by processing bundle directories as units
 # -----------------------------------------------------------------------------
@@ -41,23 +125,17 @@ mac_ops_cache_cleanup() {
   local recent_days="${MAC_OPS_CACHE_RECENT_DAYS}"
   local now_epoch
   now_epoch=$(date +%s)
+  # Age rule 1 of the three in tmp-cleanup.zsh ("Age checks"): exactly N days
   local threshold_seconds=$((max_age_days * 86400))
   local recent_threshold_seconds=$((recent_days * 86400))
   local bundle_name="" newest_mtime="" age_seconds=0 dir_size=0 file_count=0
   local old_count=0 file_basename="" mtime="" file_size=0
-  local protected_name="" manager="" find_out="" find_rc=0 cutoff=""
+  local protected_name="" manager="" find_out="" find_rc=0 cutoff="" running_rc=0
 
   mac_ops_log_info "Cache cleanup started: ${cache_dir} (delete: >${max_age_days}d, protect recent: <${recent_days}d)"
 
-  # Collect installed app bundle IDs (from /Applications and ~/Applications)
-  local installed_bundles
-  installed_bundles=$(
-    {
-      find /Applications ~/Applications -maxdepth 3 -name "*.app" 2>/dev/null | while IFS= read -r app_path; do
-        defaults read "${app_path}/Contents/Info.plist" CFBundleIdentifier 2>/dev/null
-      done
-    } | sort -u
-  )
+  # Collect installed app bundle IDs (see _mac_ops_cache_load_installed)
+  _mac_ops_cache_load_installed
 
   # Collect running apps (lsappinfo plus every running .app). When the list
   # cannot be built (lsappinfo missing, failing or empty), every cache counts
@@ -67,7 +145,7 @@ mac_ops_cache_cleanup() {
     return 0
   fi
 
-  mac_ops_log_debug "Installed apps: $(echo "${installed_bundles}" | wc -l | tr -d ' ') bundles"
+  mac_ops_log_debug "Installed apps: ${#_MAC_OPS_CACHE_INSTALLED[@]} bundle IDs, ${#_MAC_OPS_CACHE_INSTALLED_VENDORS[@]} vendors"
 
   # Check if cache directory exists
   if [[ ! -d "${cache_dir}" ]]; then
@@ -106,15 +184,17 @@ mac_ops_cache_cleanup() {
       continue
     fi
 
-    # Skip if app is currently installed
-    # Fixed-string match: a bundle ID's dots are not regex wildcards
-    if print -r -- "${installed_bundles}" | grep -qxF -- "${bundle_name}"; then
+    # Skip if app is currently installed (ID, sub-identifier or vendor)
+    if _mac_ops_cache_is_installed "${bundle_name}"; then
       mac_ops_log_debug "Installed app cache protected: ${bundle_name}"
       continue
     fi
 
-    # Skip if app is currently running
-    if print -r -- "${_MAC_OPS_FC_RUNNING_BUNDLES}" | grep -qxF -- "${bundle_name}"; then
+    # Skip if app is currently running: the shared check (bundle ID,
+    # sub-identifier, vendor or app name; 2 = list unavailable, also protects)
+    running_rc=0
+    _mac_ops_fc_app_running "${bundle_name}" || running_rc=$?
+    if [[ ${running_rc} -ne 1 ]]; then
       mac_ops_log_debug "Running app cache protected: ${bundle_name}"
       continue
     fi
@@ -174,8 +254,10 @@ mac_ops_cache_cleanup() {
       dir_size=$(mac_ops_get_dir_size "${bundle_dir}")
       mac_ops_log_info "Cache directory cleanup: ${bundle_name} (${file_count} files, $(mac_ops_format_bytes ${dir_size}))"
 
+      # One item per moved directory, as in every file module (the file
+      # count is only part of the log line above)
       if mac_ops_trash_move "${bundle_dir}" "cache-expired" "cache-cleanup"; then
-        MAC_OPS_CLEANED_COUNT=$((${MAC_OPS_CLEANED_COUNT:-0} + file_count))
+        MAC_OPS_CLEANED_COUNT=$((${MAC_OPS_CLEANED_COUNT:-0} + 1))
         MAC_OPS_CLEANED_BYTES=$((${MAC_OPS_CLEANED_BYTES:-0} + dir_size))
       fi
     else

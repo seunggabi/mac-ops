@@ -124,19 +124,19 @@ for DEV_TOOL in npm yarn pnpm pip gradle; do
     build_dev "${DEV_TOOL}"
     MAC_OPS_DRY_RUN=true char_case case_dev
     assert_no_unexpected "${DEV_TOOL} idle dry-run"
-    # Dry-run takes the per-item path of a real run and counts nothing (#71)
+    # Dry-run takes the per-item path of a real run (#71) and counts what it would move (#60)
     assert_set "${CASE_MOVES}" "${dir}/cx_old|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup
 ${dir}/cx_age31|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup" "${DEV_TOOL} idle dry-run: lists exactly the items a real run moves"
     assert_eq "$(print -r -- "${CASE_OUT}" | grep -F "[DRY_RUN] Will clean")" "[INFO] [DRY_RUN] Will clean ${DEV_DRY[${DEV_TOOL}]}: ${dir} ($(mac_ops_format_bytes ${OLD_BYTES}))" "${DEV_TOOL} idle dry-run: announces the size of the items that would move"
-    assert_eq "${CASE_COUNTERS}" "0 0 0 0" "${DEV_TOOL} idle dry-run: counters"
+    assert_eq "${CASE_COUNTERS}" "2 ${OLD_BYTES} 0 0" "${DEV_TOOL} idle dry-run: counters (1 per item a real run moves)"
 
     build_dev "${DEV_TOOL}"
     MAC_OPS_DRY_RUN=false char_case case_dev
     assert_no_unexpected "${DEV_TOOL} idle real"
     assert_set "${CASE_MOVES}" "${dir}/cx_old|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup
 ${dir}/cx_age31|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup" "${DEV_TOOL} idle real: exact candidate set"
-    # characterization: current behaviour, see #60 (CLEANED_COUNT is +1 per tool, not per moved item)
-    assert_eq "${CASE_COUNTERS}" "1 ${OLD_BYTES} 0 0" "${DEV_TOOL} idle real: counters (+1 per tool, bytes of the moved items)"
+    # One item per moved item (#60; was +1 per tool)
+    assert_eq "${CASE_COUNTERS}" "2 ${OLD_BYTES} 0 0" "${DEV_TOOL} idle real: counters (1 per moved item, bytes of the moved items)"
     assert_reason cx_new "reason: used after" "${DEV_TOOL} idle real: recently used item reason"
     assert_reason cx_age29 "reason: used after" "${DEV_TOOL} idle real: 29-day item reason"
     assert_reason cx_open "reason: open by a running process" "${DEV_TOOL} idle real: open item reason"
@@ -200,11 +200,7 @@ for DEV_TOOL in npm yarn pnpm pip gradle; do
         assert_no_unexpected "${DEV_TOOL} guards (dry-run=${mode})"
         assert_set "${CASE_MOVES}" "${dir}/cx_old|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup
 ${dir}/cx_age31|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup" "${DEV_TOOL} guards (dry-run=${mode}): whitelisted and oversized items are not candidates"
-        if [[ "${mode}" == false ]]; then
-            assert_eq "${CASE_COUNTERS}" "1 ${OLD_BYTES} 0 0" "${DEV_TOOL} guards (dry-run=${mode}): counters"
-        else
-            assert_eq "${CASE_COUNTERS}" "0 0 0 0" "${DEV_TOOL} guards (dry-run=${mode}): counters"
-        fi
+        assert_eq "${CASE_COUNTERS}" "2 ${OLD_BYTES} 0 0" "${DEV_TOOL} guards (dry-run=${mode}): counters"
         assert_reason cx_wl "Protected path: ${dir}/cx_wl" "${DEV_TOOL} guards (dry-run=${mode}): whitelisted item reason" WARN
         assert_reason cx_big "Size guard: skipped ${dir}/cx_big" "${DEV_TOOL} guards (dry-run=${mode}): oversized item reason" WARN
     done
@@ -214,7 +210,7 @@ done
 # =============================================================================
 # mac_ops_dev_cleanup over every tool at once (Xcode DerivedData, the five
 # package managers, CocoaPods). Every tool hands the same items to the trash
-# in dry-run as in a real run, and counts only in real mode (#71).
+# in dry-run as in a real run (#71) and counts 1 per item in both modes (#60).
 # =============================================================================
 PODS="${HOME}/Library/Caches/CocoaPods"
 DERIVED="${HOME}/Library/Developer/Xcode/DerivedData"
@@ -255,12 +251,12 @@ MAC_OPS_DRY_RUN=true char_case case_dev_all
 assert_no_unexpected "dev entry dry-run"
 # Dry-run lists the items of every tool, the same set as a real run (#71)
 assert_set "${CASE_MOVES}" "${DEV_ALL_REAL}" "dev entry dry-run: exact candidate set"
-assert_eq "${CASE_COUNTERS}" "0 0 0 0" "dev entry dry-run: counters"
+assert_eq "${CASE_COUNTERS}" "13 ${ALL_BYTES} 0 0" "dev entry dry-run: counters (1 per item a real run moves)"
 build_dev_all
 MAC_OPS_DRY_RUN=false char_case case_dev_all
 assert_no_unexpected "dev entry real"
 assert_set "${CASE_MOVES}" "${DEV_ALL_REAL}" "dev entry real: exact candidate set"
-assert_eq "${CASE_COUNTERS}" "7 ${ALL_BYTES} 0 0" "dev entry real: counters (+1 per tool block that moved something)"
+assert_eq "${CASE_COUNTERS}" "13 ${ALL_BYTES} 0 0" "dev entry real: counters (1 per moved item)"
 print ""
 
 # --- Teardown ---

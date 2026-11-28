@@ -215,16 +215,16 @@ Enabled by default: `cache`, `tmp`, `log`, `orphan-app`. The others are off unti
 
 | Module | Description |
 |--------|-------------|
-| `cache` | Clean `~/Library/Caches` (Apple system caches excluded) |
-| `tmp` | Clean `/private/var/folders` (files you own, up to 6 levels deep, in every area of your folder: `T`, `C`, `X` and `0`) and CrashReporter. `/tmp` itself is not scanned: the scan root `/tmp` is a symbolic link to `/private/tmp`, which `find` does not follow |
-| `log` | Clean `~/Library/Logs`, system diagnostic reports |
+| `cache` | Clean `~/Library/Caches` (Apple system caches excluded; caches of installed or running apps are kept, see [Cache Protection Policy](#cache-protection-policy)) |
+| `tmp` | Clean `/private/var/folders` (files you own, up to 6 levels deep, in every area of your folder: `T`, `C`, `X` and `0`) and CrashReporter. `/tmp` itself is not scanned: the scan root `/tmp` is a symbolic link to `/private/tmp`, which `find` does not follow, so nothing in `/tmp` is ever moved (the log says so on every run) |
+| `log` | Clean `~/Library/Logs`, system diagnostic reports; the logs of a running app are kept (folder name, or a file name up to its first `.` or `_`, matched against running apps like the cache module does), and every log is kept in a run where the running-app list cannot be read |
 | `zombie` | Report zombie processes (opt-in: send SIGCHLD to eligible parents; never SIGTERM/SIGKILL) |
 | `orphan` | Report orphan process candidates (sends SIGTERM only with `MAC_OPS_ORPHAN_ACTION=term`, never SIGKILL) |
 | `orphan-app` | Clean residual files from deleted applications |
 | `brew` | Clean Homebrew caches and outdated downloads (skipped while a running process uses an old keg) |
 | `dev` | Clean Xcode DerivedData and simulator caches, npm, yarn, pnpm, pip, Gradle and CocoaPods caches; items used within 30 days are kept; `--dry-run` lists the same items a real run moves; Xcode Archives are only reported |
 | `docker` | Report Docker disk usage (opt-in: prune old unused images and build cache; never containers or volumes) |
-| `browser` | Clean Safari, Chrome, Firefox caches |
+| `browser` | Clean Safari, Chrome, Firefox caches while the browser is not running; an item with anything inside modified or read within `Modules.browser-cleanup.MaxAgeDays` / `MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS` (default 30) days is kept |
 
 ### Parallel Execution
 
@@ -256,6 +256,8 @@ mac-ops install
 `mac-ops status` starts with a health section read from the newest run manifest: last run time, its exit status, how many ERROR and WARN lines it logged, how many settings/app-data items it moved, and whether the `com.mac-ops.cleanup` and `com.mac-ops.monitor` agents are loaded (`launchctl list <label>`). When the last scheduled run failed, the cleanup agent is installed but not loaded, or it has not run for more than three intervals (`StartInterval` of the installed plist; for `StartCalendarInterval` the period of its coarsest field: Month a year, Day 31 days, Weekday a week, Hour a day, Minute an hour), the **first line** of the output is an `[ALERT] ...` line saying so. `status` is read-only.
 
 Every run gets a run ID (`<local start time>-<pid>`, for example `20261128T101500-12345`) and a manifest at `~/.mac-ops/runs/<run-id>.json`: start and end time, exit status, ERROR/WARN counts, per-module counts, every moved path with its trash path and reason, and free space (`df -k`) before and after. A run that fails or is interrupted (ERR_EXIT, INT/TERM/HUP) still writes its manifest with its exit status. The newest 200 manifests are kept (independent of log rotation); `--dry-run` writes none. Each trash index record of a run carries its `run_id`. `mac-ops restore --run <run-id>` restores every item of that run that is still in the trash, one by one through the single-item restore: an item whose original location exists again is refused and left alone, items already restored or purged are reported as no longer in the trash, and the command exits non-zero if anything was refused or failed. It honours `--dry-run`.
+
+The cleaned-item count (run report, notification, `cleaned_items` and the per-module counts of the manifest) counts **items moved to the mac-ops trash**: one per path handed to the trash, whatever it holds. A cache directory with 500 files is one item, a log file is one item, a dev cache entry (an npm `_cacache` sub-folder, a DerivedData project folder) is one item. In `--dry-run` the count is the number of items a real run would move. The modules that do not move to the trash count differently: `brew` counts the `Removing:` lines of `brew cleanup` (permanent deletion), Docker `prune` adds 1 per prune run (permanent deletion, nothing is moved), and `orphan` counts the processes it signals in a separate figure.
 
 `mac-ops status` shows two trash figures: the indexed total (moved to trash, **pending purge** - that space is not reclaimed until the items are purged) and what the trash directory really occupies on disk. `mac-ops purge` logs the measured change in free space (`df`) next to the indexed size, because a `du` figure is not always reclaimable space (APFS clones share blocks).
 
@@ -306,9 +308,9 @@ Modules: a plain `mac-ops run` runs only enabled modules and logs one line for e
 | `Modules.cache-cleanup.MaxAgeDays` | `MAC_OPS_CACHE_MAX_AGE_DAYS` | `30` | integer >= 1 |
 | `Modules.cache-cleanup.RecentDays` | `MAC_OPS_CACHE_RECENT_DAYS` | `7` | integer >= 0 |
 | `Modules.tmp-cleanup.Enabled` | `MAC_OPS_MODULE_TMP_CLEANUP_ENABLED` | `true` | true / false |
-| `Modules.tmp-cleanup.MaxAgeDays` | `MAC_OPS_TMP_MAX_AGE_DAYS` | `3` | integer >= 1 |
-| `Modules.tmp-cleanup.VarFoldersMaxAgeDays` | `MAC_OPS_VAR_FOLDERS_MAX_AGE_DAYS` | `7` | integer >= 1 |
-| `Modules.tmp-cleanup.CrashMaxAgeDays` | `MAC_OPS_CRASH_MAX_AGE_DAYS` | `14` | integer >= 1 |
+| `Modules.tmp-cleanup.MaxAgeDays` | `MAC_OPS_TMP_MAX_AGE_DAYS` | `3` | integer >= 1 (applies to `/tmp` only, which is not scanned: see the `tmp` module; no effect today) |
+| `Modules.tmp-cleanup.VarFoldersMaxAgeDays` | `MAC_OPS_VAR_FOLDERS_MAX_AGE_DAYS` | `7` | integer >= 1 (selected with `find -mtime +N`; measured on macOS 27, `/usr/bin/find` takes files more than N+1 days old, so about one day later than the value) |
+| `Modules.tmp-cleanup.CrashMaxAgeDays` | `MAC_OPS_CRASH_MAX_AGE_DAYS` | `14` | integer >= 1 (same `find -mtime +N` rule: more than N+1 days) |
 | `Modules.log-cleanup.Enabled` | `MAC_OPS_MODULE_LOG_CLEANUP_ENABLED` | `true` | true / false |
 | `Modules.log-cleanup.MaxAgeDays` | `MAC_OPS_LOG_CLEANUP_MAX_AGE_DAYS` | `7` | integer >= 1 |
 | `Modules.log-cleanup.DiagReportMaxAgeDays` | `MAC_OPS_DIAG_REPORT_MAX_AGE_DAYS` | `30` | integer >= 1 |
@@ -319,6 +321,7 @@ Modules: a plain `mac-ops run` runs only enabled modules and logs one line for e
 | `Modules.dev-cleanup.Enabled` | `MAC_OPS_MODULE_DEV_CLEANUP_ENABLED` | `false` | true / false |
 | `Modules.dev-cleanup.MaxAgeDays` | `MAC_OPS_DEV_CACHE_MAX_AGE_DAYS` | `30` | integer >= 1 |
 | `Modules.browser-cleanup.Enabled` | `MAC_OPS_MODULE_BROWSER_CLEANUP_ENABLED` | `false` | true / false |
+| `Modules.browser-cleanup.MaxAgeDays` | `MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS` | `30` | integer >= 1 |
 | `Modules.docker-cleanup.Enabled` | `MAC_OPS_MODULE_DOCKER_CLEANUP_ENABLED` | `false` | true / false |
 | `Modules.docker-cleanup.Action` | `MAC_OPS_DOCKER_ACTION` | `report` | report / prune |
 | `Modules.docker-cleanup.PruneUntilHours` | `MAC_OPS_DOCKER_PRUNE_UNTIL_HOURS` | `720` | integer >= 1 |
@@ -343,6 +346,9 @@ You can customize cleanup behavior by setting environment variables:
 # Cache cleanup settings
 export MAC_OPS_CACHE_MAX_AGE_DAYS=30   # Move caches older than N days to the trash (default: 30)
 export MAC_OPS_CACHE_RECENT_DAYS=7     # Protect caches used within N days (default: 7)
+
+# Browser cache settings (module off by default)
+export MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS=30  # Keep items used (modified or read) within N days (whole number >= 1, default: 30)
 
 # Orphan process settings
 export MAC_OPS_ORPHAN_ACTION=report          # report (default): list candidates only, term: send SIGTERM to candidates
@@ -416,8 +422,8 @@ Copy `config/ignore.example` as a starting template.
 The cache cleanup module includes **smart protection** to prevent accidental deletion of active application data:
 
 1. ✅ **Apple system caches** (`com.apple.*`) - Always protected
-2. ✅ **Installed applications** - Caches from apps in `/Applications` and `~/Applications` are protected
-3. ✅ **Running applications** - Caches from currently running apps are protected
+2. ✅ **Installed applications** - Caches of installed apps are protected. "Installed" is the same set the orphan-app module uses (`/Applications`, `~/Applications`, `/System/Applications`, Spotlight, Homebrew Caskroom, launchd labels, and helpers/login items nested inside apps) plus every `*.app` (symbolic links included) in `/Applications` and `~/Applications`. A cache folder is protected when its name is an installed bundle ID, a sub-identifier of one (`com.example.app.helper`) or has the same vendor (`com.example.*`), compared case-insensitively
+3. ✅ **Running applications** - Caches of running apps are protected, with the check the tmp module uses: bundle ID, sub-identifier, vendor or app name (`Telegram`), case-insensitive; nothing is moved when the running-app list cannot be read
 4. ✅ **Recently used caches** - Caches accessed within `MAC_OPS_CACHE_RECENT_DAYS` (default: 7 days) are protected
 5. ✅ **Orphan caches only** - Only caches from uninstalled/inactive apps older than `MAC_OPS_CACHE_MAX_AGE_DAYS` (default: 30 days) are cleaned
 
@@ -559,6 +565,8 @@ UserEventAgent, trustd, securityd, syslogd, notifyd, logd, powerd
 ### Docker Module
 
 Report-only by default: logs `docker system df`, the number of stopped containers, unused images older than the age limit and the reclaimable build cache. Stopped containers and volumes are never removed (they can hold data, and Docker deletes permanently). Skipped when Docker is not installed or the daemon does not answer `docker info` within `MAC_OPS_DOCKER_PROBE_TIMEOUT` seconds (default 10); Docker Desktop is never started or quit.
+
+The age limit is the image's **creation (build) date**, not the date it was pulled: Docker's `until=<N>h` filter matches on `Created`. With `Action=prune`, an unused image that was built long ago but pulled today is removed on the next run, and you need to pull or build it again. Build cache entries are filtered by their own creation time the same way.
 
 ```bash
 export MAC_OPS_DOCKER_ACTION=report             # report (default) or prune; only the exact value "prune" acts

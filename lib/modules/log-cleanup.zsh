@@ -51,6 +51,41 @@ mac_ops_log_cleanup() {
 }
 
 # -----------------------------------------------------------------------------
+# Internal: Set _MAC_OPS_LOG_OWNER_REASON to why the app owning a log item may
+# still be writing to it (empty = not protected). Runs in the caller's shell
+# (no command substitution), so the running-app list is built once per run. The owner is named by the item directly below the
+# scanned directory: a folder (~/Library/Logs/<App>/...) or a file, whose
+# name is also tried up to its first "." and up to its first "_"
+# ("Safari_2026-01-01-120000_host.crash" -> "Safari"). Matching is the
+# shared running-app check (bundle ID, vendor or app name). When the
+# running-app list cannot be built every item is protected.
+# Usage: _mac_ops_log_owner_reason <top-level name> <file|dir>
+# -----------------------------------------------------------------------------
+_mac_ops_log_owner_reason() {
+  local top_name="${1}" kind="${2}" candidate="" rc=0
+  local -a candidates=("${top_name}")
+
+  _MAC_OPS_LOG_OWNER_REASON=""
+
+  if [[ "${kind}" == "file" ]]; then
+    candidates+=("${top_name%%.*}" "${top_name%%_*}")
+  fi
+  for candidate in "${candidates[@]}"; do
+    [[ -z "${candidate}" ]] && continue
+    rc=0
+    _mac_ops_fc_app_running "${candidate}" || rc=$?
+    if [[ ${rc} -eq 0 ]]; then
+      _MAC_OPS_LOG_OWNER_REASON="owning app is running: ${candidate}"
+      return 0
+    elif [[ ${rc} -ne 1 ]]; then
+      _MAC_OPS_LOG_OWNER_REASON="running-app list unavailable"
+      return 0
+    fi
+  done
+  return 0
+}
+
+# -----------------------------------------------------------------------------
 # Internal: Cleanup old files with target extensions in directory
 # Usage: _mac_ops_log_clean_dir <directory> <max_days> <reason> [excluded_subdirectory]
 # -----------------------------------------------------------------------------
@@ -60,6 +95,7 @@ _mac_ops_log_clean_dir() {
   local reason="${3}"
   local exclude_dir="${4:-}"
   local now_epoch
+  # Age rule 1 of the three in tmp-cleanup.zsh ("Age checks"): exactly N days
   local threshold_seconds=$((max_age_days * 86400))
   local find_args=()
   local first=true
@@ -68,6 +104,8 @@ _mac_ops_log_clean_dir() {
   local mtime
   local age_seconds
   local file_size
+  local rel="" top_name="" top_kind="" owner_reason=""
+  local -A owner_reasons=()
 
   now_epoch=$(date +%s)
 
@@ -113,6 +151,22 @@ _mac_ops_log_clean_dir() {
     # Calculate elapsed time
     age_seconds=$((now_epoch - mtime))
     if [[ ${age_seconds} -lt ${threshold_seconds} ]]; then
+      continue
+    fi
+
+    # The app owning the log folder (or file) is running: it may still write
+    # to it. Checked once per top-level item.
+    rel="${file_path#${target_dir%/}/}"
+    top_name="${rel%%/*}"
+    top_kind="dir"
+    [[ "${rel}" == "${top_name}" ]] && top_kind="file"
+    if [[ -z "${owner_reasons[${top_name}]+set}" ]]; then
+      _mac_ops_log_owner_reason "${top_name}" "${top_kind}"
+      owner_reasons[${top_name}]="${_MAC_OPS_LOG_OWNER_REASON}"
+    fi
+    owner_reason="${owner_reasons[${top_name}]}"
+    if [[ -n "${owner_reason}" ]]; then
+      mac_ops_log_debug "Protected, skipped (log-cleanup): ${file_path} (reason: ${owner_reason})"
       continue
     fi
 

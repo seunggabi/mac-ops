@@ -4,6 +4,17 @@
 # =============================================================================
 
 # -----------------------------------------------------------------------------
+# Internal: Return 0 if a path lies inside ~/Library/Caches, whose non-Apple
+# part is already in the "System Cache" figure (so it must not be added twice)
+# Usage: _mac_ops_analyze_in_caches <path>
+# -----------------------------------------------------------------------------
+_mac_ops_analyze_in_caches() {
+  local caches="${HOME}/Library/Caches"
+  local target="${1:A}"
+  [[ "${target}" == "${caches:A}/"* ]]
+}
+
+# -----------------------------------------------------------------------------
 # Disk space analysis report
 # Check current size of each cleanup target path and show reclaimable space
 # -----------------------------------------------------------------------------
@@ -106,8 +117,13 @@ mac_ops_analyze() {
     if [[ -n "${target_path}" && -d "${target_path}" ]]; then
       size_bytes=$(mac_ops_get_dir_size "${target_path}")
       formatted_size=$(mac_ops_format_bytes "${size_bytes}")
-      print -- "$(mac_ops_color_blue '●') ${category_name}: ${formatted_size}"
-      total_bytes=$((total_bytes + size_bytes))
+      if _mac_ops_analyze_in_caches "${target_path}"; then
+        # Default location ~/Library/Caches/Homebrew: already in System Cache
+        print -- "$(mac_ops_color_blue '●') ${category_name}: ${formatted_size} (included in System Cache)"
+      else
+        print -- "$(mac_ops_color_blue '●') ${category_name}: ${formatted_size}"
+        total_bytes=$((total_bytes + size_bytes))
+      fi
       mac_ops_log_debug "Homebrew cache: ${formatted_size}"
     else
       print -- "$(mac_ops_color_blue '●') ${category_name}: N/A"
@@ -191,7 +207,10 @@ mac_ops_analyze() {
     while IFS= read -r item; do
       item_size=$(mac_ops_get_dir_size "${item}")
       user_tmp_size=$((user_tmp_size + item_size))
-    done < <(find "${target_path}" -maxdepth 1 -user "${current_user}" 2>/dev/null)
+    # -mindepth 1: the scan root itself is not added on top of its children.
+    # The root is passed as given, so a symlinked /tmp is not followed: like
+    # tmp-cleanup, which never scans it (README, tmp row of "10 Cleanup Modules")
+    done < <(find "${target_path}" -mindepth 1 -maxdepth 1 -user "${current_user}" 2>/dev/null)
     formatted_size=$(mac_ops_format_bytes "${user_tmp_size}")
     print -- "$(mac_ops_color_blue '●') ${category_name}: ${formatted_size}"
     total_bytes=$((total_bytes + user_tmp_size))
@@ -264,9 +283,9 @@ mac_ops_analyze() {
   if [[ -d "${target_path}" ]]; then
     size_bytes=$(mac_ops_get_dir_size "${target_path}")
     formatted_size=$(mac_ops_format_bytes "${size_bytes}")
-    print -- "  $(mac_ops_color_green '└─') Chrome: ${formatted_size}"
-    total_bytes=$((total_bytes + size_bytes))
-    mac_ops_log_debug "Chrome cache: ${formatted_size}"
+    # Inside ~/Library/Caches: already counted in System Cache, not added again
+    print -- "  $(mac_ops_color_green '└─') Chrome: ${formatted_size} (included in System Cache)"
+    mac_ops_log_debug "Chrome cache: ${formatted_size} (included in System Cache)"
   else
     print -- "  $(mac_ops_color_green '└─') Chrome: Not installed"
   fi
@@ -276,9 +295,9 @@ mac_ops_analyze() {
   if [[ -d "${target_path}" ]]; then
     size_bytes=$(mac_ops_get_dir_size "${target_path}")
     formatted_size=$(mac_ops_format_bytes "${size_bytes}")
-    print -- "  $(mac_ops_color_green '└─') Firefox: ${formatted_size}"
-    total_bytes=$((total_bytes + size_bytes))
-    mac_ops_log_debug "Firefox cache: ${formatted_size}"
+    # Inside ~/Library/Caches: already counted in System Cache, not added again
+    print -- "  $(mac_ops_color_green '└─') Firefox: ${formatted_size} (included in System Cache)"
+    mac_ops_log_debug "Firefox cache: ${formatted_size} (included in System Cache)"
   else
     print -- "  $(mac_ops_color_green '└─') Firefox: Not installed"
   fi

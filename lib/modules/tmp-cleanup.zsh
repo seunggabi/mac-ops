@@ -28,6 +28,25 @@ MAC_OPS_VAR_FOLDERS_DIR=${MAC_OPS_VAR_FOLDERS_DIR:-/private/var/folders}
 _MAC_OPS_FC_OPEN_PATHS="${_MAC_OPS_FC_OPEN_PATHS:-}"
 
 # -----------------------------------------------------------------------------
+# Age checks: the file modules use three, and they are NOT equivalent (#60).
+# They are documented, not unified: making any of them use another's rule
+# would let some item move earlier than it does today.
+#   1. Epoch arithmetic, "now - mtime >= N * 86400": moved from exactly N
+#      days. cache (MaxAgeDays, RecentDays, top-level files), log, diagnostic
+#      reports.
+#   2. find -mtime +N: measured with /usr/bin/find on macOS 27 (#60), -mtime
+#      +1 selects a 49-hour-old file but not a 47-hour-old one, and +2 a
+#      73-hour-old file but not a 71-hour-old one: more than N+1 days, so
+#      about one day later than the setting says. tmp-cleanup (/tmp,
+#      /private/var/folders, CrashReporter).
+#   3. _mac_ops_fc_cutoff_time below with find -newermt / -newerat: an item is
+#      kept while anything inside was modified OR read after "N calendar days
+#      ago" (date -v-Nd keeps the wall-clock time, so across a daylight-saving
+#      change the cutoff is N * 86400 +/- 3600 seconds back). dev, browser,
+#      the cache "deferred" count, tmp's in-use check.
+# -----------------------------------------------------------------------------
+
+# -----------------------------------------------------------------------------
 # Print the absolute local timestamp of "N days ago" for find -newermt/-newerat
 # A relative date ("3 days ago") is rejected by bfs with "Invalid timestamp".
 # Usage: _mac_ops_fc_cutoff_time <days>
@@ -362,6 +381,12 @@ _mac_ops_tmp_clean_path() {
   fi
 
   mac_ops_log_info "${target_dir} cleanup started (threshold: ${max_age_days} days or older)"
+
+  # find does not follow a symlinked scan root (/tmp -> /private/tmp), so
+  # nothing below it is scanned; say so instead of reporting "no targets"
+  if [[ -L "${target_dir}" ]]; then
+    mac_ops_log_info "${target_dir} is a symbolic link (to ${target_dir:A}) and is not followed: nothing in it is scanned or moved"
+  fi
 
   # Search old files with find (based on modification time)
   # Prevent too deep search with -maxdepth limit

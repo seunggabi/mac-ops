@@ -3,12 +3,33 @@
 # Move Safari, Chrome, Firefox cache directories to trash
 # =============================================================================
 
+# --- Default settings ---
+# Only cache items with nothing inside modified or read within this many days
+# are moved (checked by _mac_ops_fc_guard, as for the dev caches). Default 30,
+# the cache module's MaxAgeDays; config.plist key
+# Modules.browser-cleanup.MaxAgeDays. A value that is not a whole number >= 1
+# falls back to 30.
+MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS=${MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS:-30}
+
+# -----------------------------------------------------------------------------
+# Internal: Print the cutoff timestamp of the browser age limit
+# Prints nothing when it cannot be computed: the guard then keeps every item.
+# -----------------------------------------------------------------------------
+_mac_ops_browser_cutoff() {
+  local days="${MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS}"
+  if [[ ! "${days}" =~ ^[0-9]+$ ]] || (( days < 1 )); then
+    days=30
+  fi
+  _mac_ops_fc_cutoff_time "${days}" 2>/dev/null
+  return 0
+}
+
 # -----------------------------------------------------------------------------
 # Safari cache cleanup internal function
 # -----------------------------------------------------------------------------
 _mac_ops_browser_safari() {
   local safari_cache_dir="${HOME}/Library/Containers/com.apple.Safari/Data/Library/Caches"
-  local cache_item="" item_basename="" item_size=0
+  local cache_item="" item_basename="" item_size=0 cutoff=""
 
   # Check if Safari cache directory exists
   if [[ ! -d "${safari_cache_dir}" ]]; then
@@ -23,6 +44,7 @@ _mac_ops_browser_safari() {
   fi
 
   mac_ops_log_info "Starting Safari cache cleanup: ${safari_cache_dir}"
+  cutoff=$(_mac_ops_browser_cutoff)
 
   # Safety check
   if ! mac_ops_is_path_safe "${safari_cache_dir}"; then
@@ -36,8 +58,9 @@ _mac_ops_browser_safari() {
 
     item_basename=$(basename "${cache_item}")
 
-    # Security software, or still open in a running process (helper agents)
-    if ! _mac_ops_fc_guard "${cache_item}" "browser-cleanup"; then
+    # Security software, still open in a running process (helper agents), or
+    # used within MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS
+    if ! _mac_ops_fc_guard "${cache_item}" "browser-cleanup" "${cutoff}"; then
       continue
     fi
 
@@ -76,7 +99,7 @@ _mac_ops_browser_safari() {
 # -----------------------------------------------------------------------------
 _mac_ops_browser_chrome() {
   local chrome_cache_base="${HOME}/Library/Caches/Google/Chrome/Default"
-  local cache_dir="" cache_item="" item_basename="" item_size=0
+  local cache_dir="" cache_item="" item_basename="" item_size=0 cutoff=""
 
   # Check if Chrome cache base directory exists
   if [[ ! -d "${chrome_cache_base}" ]]; then
@@ -91,6 +114,7 @@ _mac_ops_browser_chrome() {
   fi
 
   mac_ops_log_info "Starting Chrome cache cleanup: ${chrome_cache_base}"
+  cutoff=$(_mac_ops_browser_cutoff)
 
   # Process Cache and Code Cache directories
   for cache_dir in "${chrome_cache_base}/Cache" "${chrome_cache_base}/Code Cache"; do
@@ -111,8 +135,9 @@ _mac_ops_browser_chrome() {
 
       item_basename=$(basename "${cache_item}")
 
-      # Security software, or still open in a running process (helper agents)
-      if ! _mac_ops_fc_guard "${cache_item}" "browser-cleanup"; then
+      # Security software, still open in a running process (helper agents), or
+      # used within MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS
+      if ! _mac_ops_fc_guard "${cache_item}" "browser-cleanup" "${cutoff}"; then
         continue
       fi
 
@@ -152,7 +177,7 @@ _mac_ops_browser_chrome() {
 # -----------------------------------------------------------------------------
 _mac_ops_browser_firefox() {
   local firefox_cache_base="${HOME}/Library/Caches/Firefox/Profiles"
-  local profile_dir="" cache_dir="" cache_item="" item_basename="" item_size=0
+  local profile_dir="" cache_dir="" cache_item="" item_basename="" item_size=0 cutoff=""
 
   # Check if Firefox cache base directory exists
   if [[ ! -d "${firefox_cache_base}" ]]; then
@@ -167,6 +192,7 @@ _mac_ops_browser_firefox() {
   fi
 
   mac_ops_log_info "Starting Firefox cache cleanup: ${firefox_cache_base}"
+  cutoff=$(_mac_ops_browser_cutoff)
 
   # Iterate through profile directories (*.default*)
   for profile_dir in "${firefox_cache_base}"/*.default*(/N); do
@@ -189,8 +215,9 @@ _mac_ops_browser_firefox() {
 
       item_basename=$(basename "${cache_item}")
 
-      # Security software, or still open in a running process (helper agents)
-      if ! _mac_ops_fc_guard "${cache_item}" "browser-cleanup"; then
+      # Security software, still open in a running process (helper agents), or
+      # used within MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS
+      if ! _mac_ops_fc_guard "${cache_item}" "browser-cleanup" "${cutoff}"; then
         continue
       fi
 
