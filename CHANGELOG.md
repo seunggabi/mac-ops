@@ -60,7 +60,79 @@ safe choice, and failures are visible without repeating forever.
   unread config/protected-processes.plist is removed (#56)
 - cache-cleanup never moves ms-playwright-mcp (#56)
 
-## [1.0.0] - 2025-02-07
+## [1.4.2] - 2026-11-28
+
+### Fixed
+- orphan-app: the bundle ID pattern lost its escaped dots and matched every
+  name of four or more characters, so live settings folders under
+  `~/Library/Application Support` of installed apps were moved to the trash
+  as orphan app data (#40)
+
+## [1.4.1] - 2026-03-02
+
+Documentation only: README readability and consistency (#38).
+
+## [1.4.0] - 2026-03-02
+
+### Added
+- `monitor setup` / `monitor unsetup` install a launchd agent that records a
+  snapshot every 5 minutes; `monitor --hours` in the help text (#36)
+
+## [1.3.1] - 2026-03-01
+
+### Fixed
+- Trash index writes are serialized during parallel module runs; trash
+  expiry only removes paths inside the trash (#34)
+- `[path]` ignore rules are applied by the cache, tmp, log, browser and dev
+  modules (#34)
+- Atomic lock file creation; quotes escaped in notifications; Docker size
+  parsing (#34)
+
+## [1.3.0] - 2026-03-01
+
+### Added
+- `~/.mac-ops/ignore` with `[bundle]`, `[process]` and `[path]` sections and
+  glob patterns; `config/ignore.example` (#32)
+- `monitor` command: CPU/memory dashboard with 7-day history (#32)
+
+### Changed
+- orphan-app also checks Homebrew casks and LaunchDaemons before calling an
+  app removed, and keeps more vendors on its safelist (#32)
+- browser and dev modules are disabled by default; dev skips Gradle items
+  newer than 30 days (#32)
+
+## [1.2.2] - 2026-02-12
+
+### Changed
+- Cache cleanup is more conservative: caches are moved after 30 days instead
+  of 7, and caches used within 7 days instead of 3 are protected (#30)
+
+## [1.2.1] - 2026-02-12
+
+### Fixed
+- `mac-ops version` shows the right version in a Homebrew install (#28)
+
+## [1.2.0] - 2026-02-12
+
+### Added
+- Cache protection: caches of installed apps, running apps and caches used
+  within `MAC_OPS_CACHE_RECENT_DAYS` are never cleaned (#26)
+
+## [1.1.0] - [1.1.8] - 2026-02-07 to 2026-02-10
+
+### Added
+- Before/after system report at the end of `run` (#3, 1.1.0)
+
+### Changed
+- All mac-ops directories are owner-only (chmod 700) (1.1.4)
+
+### Fixed
+- Homebrew cleanup math expression error (#18, 1.1.6)
+
+Other 1.1.x releases changed packaging and documentation only: the
+Homebrew tap moved to `seunggabi/tap` with a release workflow (#24, 1.1.8).
+
+## [1.0.0] - 2026-02-07
 
 ### Added
 - CLI entry point (`bin/mac-ops`) with ERR_EXIT/PIPE_FAIL strict mode
