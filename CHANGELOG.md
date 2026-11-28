@@ -138,9 +138,10 @@ agent install and uninstall.
 - A parallel module that runs past `ParallelTimeoutSeconds` is now ended
   with its child processes (a `find`, a copy): SIGTERM to the module and
   every process below it, then SIGKILL after 1 s to the same processes
-  still running (same PID and start time). Before, only the module subshell
-  was signalled and its children kept running after the run released the
-  lock (#60)
+  still running (same PID and start time). Only valid PIDs present in one
+  `ps` snapshot are signalled. Before, only the module subshell was
+  signalled and its children kept running after the run released the lock
+  (#60)
 - Failure notifications remember the last 8 distinct failures instead of
   one, so two failures that alternate are no longer notified on every run;
   run IDs and timestamps in an ERROR message no longer make every hour a
@@ -151,11 +152,17 @@ agent install and uninstall.
   file: lines another mac-ops process writes to the same log, and a log
   rotation during the run, no longer change them. They now also include a
   WARN logged while the configuration is read (an invalid setting), which
-  the log-position count skipped (#60)
-- zombie, orphan-killer: when the ignore rules were not loaded, or the
-  ignore file exists but cannot be read, no process is signalled (reason
-  "user ignore rules not loaded"); an unreadable ignore file is logged as
-  an ERROR. Before, every ignore check passed silently (#60)
+  the log-position count skipped. Logging never fails when the event file is
+  lost (the counts are then read from the log); event files of killed runs
+  are removed after 7 days (#60)
+- zombie, orphan-killer: no process is signalled unless the ignore rules
+  were loaded (reason "user ignore rules not loaded"). Before, a run that
+  skipped `mac_ops_ignore_load` let every ignore check pass silently. An
+  ignore file that exists but cannot be read still stops the run before any
+  module, now with an ERROR naming the file and the fix (before: a shell
+  redirection error); a directory or dangling symlink in its place, which
+  was taken as "no ignore file", now stops the run the same way. No ignore
+  file still means no rules (#60)
 - zombie: an ignore rule given as the full executable path under
   `[process]` now protects the parent, as it already did for orphan-killer
   (#60)

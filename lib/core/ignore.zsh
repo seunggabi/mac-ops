@@ -32,10 +32,12 @@ typeset -g _MAC_OPS_IGNORE_STATE=""
 # Load ignore rules from ~/.mac-ops/ignore
 # Parses [bundle], [process], [path] sections into global arrays.
 # Safe to call multiple times (resets on each call).
-# An ignore file that exists but cannot be read (permissions, a directory)
-# is logged as an ERROR, so the run is reported as failed, and leaves the
-# state "failed": the process modules then signal nothing. Returns 0 either
-# way (the run goes on; the file modules keep their own checks).
+# Returns 0 when the rules are loaded (no ignore file: no rules). An ignore
+# file that exists but cannot be read (permissions, a directory, a dangling
+# symlink) is logged as an ERROR naming the file and the fix, leaves the
+# state "failed" and returns 1: under ERR_EXIT the run stops here, before
+# any module, as it did when the redirection failed (no module may run
+# without the user's rules).
 # Usage: mac_ops_ignore_load
 # -----------------------------------------------------------------------------
 mac_ops_ignore_load() {
@@ -54,7 +56,7 @@ mac_ops_ignore_load() {
 
   if [[ ! -f "${ignore_file}" || ! -r "${ignore_file}" ]]; then
     _mac_ops_ignore_load_failed "${ignore_file}"
-    return 0
+    return 1
   fi
 
   local current_section=""
@@ -100,7 +102,7 @@ _mac_ops_ignore_load_failed() {
   _MAC_OPS_IGNORE_BUNDLES=()
   _MAC_OPS_IGNORE_PROCESSES=()
   _MAC_OPS_IGNORE_PATHS=()
-  mac_ops_log_error "Ignore file cannot be read: ${1}. No process is signalled this run; fix its permissions (it must be a readable file)."
+  mac_ops_log_error "Ignore file cannot be read: ${1}. Nothing is cleaned or signalled until it is a readable file again (chmod 600 '${1}', or move it away)."
 }
 
 # -----------------------------------------------------------------------------

@@ -45,6 +45,7 @@ mac_ops_run_start() {
   MAC_OPS_RUN_STARTED="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   _MAC_OPS_RUN_STATE="active"
   _MAC_OPS_RUN_LOCKED=false
+  mac_ops_log_events_sweep "${MAC_OPS_LOG_DIR}"
   mac_ops_log_events_begin "${MAC_OPS_LOG_DIR}/.events.${MAC_OPS_RUN_ID}" || true
   mac_ops_log_line_count; MAC_OPS_RUN_LOG_START="${REPLY}"
   mac_ops_trash_volume_free_kb; MAC_OPS_RUN_FREE_KB_BEFORE="${REPLY}"

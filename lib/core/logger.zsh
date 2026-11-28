@@ -47,7 +47,13 @@ mac_ops_log() {
   # Count this run's errors and warnings where they are logged (one line
   # each; O_APPEND keeps the lines of parallel subshells whole)
   if [[ -n "${MAC_OPS_LOG_EVENTS_FILE}" && ( "${level}" == "ERROR" || "${level}" == "WARN" ) ]]; then
-    print -r -- "${level} ${message//$'\n'/ }" >> "${MAC_OPS_LOG_EVENTS_FILE}" 2>/dev/null
+    # Logging never fails: an event file that cannot be written (log
+    # directory removed, file not writable) is dropped, and the counts are
+    # then read from the log
+    if ! { print -r -- "${level} ${message//$'\n'/ }" >> "${MAC_OPS_LOG_EVENTS_FILE}"; } 2>/dev/null; then
+      command rm -f -- "${MAC_OPS_LOG_EVENTS_FILE}" 2>/dev/null || :
+      MAC_OPS_LOG_EVENTS_FILE=""
+    fi
   fi
 
   local timestamp
@@ -140,6 +146,17 @@ mac_ops_log_events_begin() {
   return 0
 }
 
+# -----------------------------------------------------------------------------
+# Remove event files left by runs that were killed (older than 7 days):
+# regular files named .events.* directly in <dir> only.
+# Usage: mac_ops_log_events_sweep <log dir>
+# -----------------------------------------------------------------------------
+mac_ops_log_events_sweep() {
+  [[ -n "${1}" && -d "${1}" && ! -L "${1}" ]] || return 0
+  command find "${1}" -maxdepth 1 -type f -name '.events.*' -mtime +7 -delete 2>/dev/null || :
+  return 0
+}
+
 # Stop counting and remove the event file
 mac_ops_log_events_end() {
   [[ -n "${MAC_OPS_LOG_EVENTS_FILE}" ]] && rm -f -- "${MAC_OPS_LOG_EVENTS_FILE}" 2>/dev/null
@@ -154,7 +171,8 @@ mac_ops_log_events_end() {
 # -----------------------------------------------------------------------------
 mac_ops_log_events_count() {
   REPLY=0
-  [[ -n "${MAC_OPS_LOG_EVENTS_FILE}" && -f "${MAC_OPS_LOG_EVENTS_FILE}" ]] || return 1
+  # A file that can no longer be written may have missed lines: not used
+  [[ -n "${MAC_OPS_LOG_EVENTS_FILE}" && -f "${MAC_OPS_LOG_EVENTS_FILE}" && -w "${MAC_OPS_LOG_EVENTS_FILE}" ]] || return 1
   REPLY=$(grep -c "^${1} " "${MAC_OPS_LOG_EVENTS_FILE}" 2>/dev/null || true)
   [[ "${REPLY}" =~ ^[0-9]+$ ]] || REPLY=0
   return 0
@@ -166,7 +184,7 @@ mac_ops_log_events_count() {
 # Usage: mac_ops_log_events_messages <LEVEL>
 # -----------------------------------------------------------------------------
 mac_ops_log_events_messages() {
-  [[ -n "${MAC_OPS_LOG_EVENTS_FILE}" && -f "${MAC_OPS_LOG_EVENTS_FILE}" ]] || return 1
+  [[ -n "${MAC_OPS_LOG_EVENTS_FILE}" && -f "${MAC_OPS_LOG_EVENTS_FILE}" && -w "${MAC_OPS_LOG_EVENTS_FILE}" ]] || return 1
   sed -n "s/^${1} //p" "${MAC_OPS_LOG_EVENTS_FILE}" 2>/dev/null | LC_ALL=C sort -u
   return 0
 }

@@ -171,7 +171,10 @@ mac_ops_is_path_safe() {
   # Check if path is a symlink and resolve target
   if [[ -L "${target_path}" ]]; then
     local symlink_target
-    symlink_target=$(readlink -f "${target_path}" 2>/dev/null || readlink "${target_path}" 2>/dev/null)
+    # readlink -f prints the resolved path of a dangling link but exits 1:
+    # use its output, and the raw link text only when it printed nothing
+    symlink_target=$(readlink -f "${target_path}" 2>/dev/null) || :
+    [[ -n "${symlink_target}" ]] || symlink_target=$(readlink "${target_path}" 2>/dev/null) || :
     if [[ -n "${symlink_target}" && "${symlink_target}" != "${resolved_path}" ]]; then
       mac_ops_log_warn "Symlink detected: ${target_path} -> ${symlink_target}"
       # Check symlink target against whitelist too

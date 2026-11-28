@@ -154,7 +154,7 @@ print -r -- "[process]" > "${MAC_OPS_HOME}/ignore"
 chmod 000 "${MAC_OPS_HOME}/ignore"
 out=$( mac_ops_ignore_load 2>&1; print -r -- "rc=$? state=${_MAC_OPS_IGNORE_STATE}" )
 assert_contains "${out}" "[ERROR] Ignore file cannot be read: ${MAC_OPS_HOME}/ignore" "item 4: an unreadable ignore file is logged as an ERROR"
-assert_contains "${out}" "rc=0 state=failed" "item 4: the load returns 0 (the run goes on) and records the failure"
+assert_contains "${out}" "rc=1 state=failed" "item 4: the load fails (rc 1, the run stops under ERR_EXIT) and records the failure"
 MAC_OPS_DRY_RUN=false char_case case_zombie
 assert_eq "${CASE_SIGNALS}" "" "item 4: unreadable ignore file: zombie sends no SIGCHLD"
 MAC_OPS_DRY_RUN=false char_case case_orphan
@@ -475,7 +475,137 @@ assert_contains "${out}" "[WARN] Protected path: ${TEST_TMPDIR}/flink (resolves 
 rc=0; out=$(mac_ops_is_path_safe "${HOME}/Documents/sub/f" 2>&1) || rc=$?
 assert_eq "${rc}" "1" "item 11: the protected file itself is refused"
 assert_contains "${out}" "[WARN] Protected path: ${HOME}/Documents/sub/f (rule: ${HOME}/Documents)" "item 11: no resolved path when it is the same"
-rm -f -- "${TEST_TMPDIR}/plink" "${TEST_TMPDIR}/flink"
+ln -s "${HOME}/Documents/sub/missing" "${TEST_TMPDIR}/dlink"
+rc=0; out=$(mac_ops_is_path_safe "${TEST_TMPDIR}/dlink" 2>&1) || rc=$?
+assert_eq "${rc}" "1" "item 11: a dangling symlink into a protected directory is refused"
+assert_contains "${out}" "[WARN] Protected path: ${TEST_TMPDIR}/dlink (symlink to ${HOME}/Documents/sub/missing, a protected path; rule: ${HOME}/Documents)" "item 11: the symlink-target message names the item and its target"
+assert_eq "$(print -r -- "${out}" | grep -c 'Documents/sub/missing')" "2" "item 11: the target is printed once per line (no second readlink line)"
+rm -f -- "${TEST_TMPDIR}/plink" "${TEST_TMPDIR}/flink" "${TEST_TMPDIR}/dlink"
+print ""
+
+# =============================================================================
+# Review of #84, blocking 1: an ignore file that exists but cannot be read
+# stops the run before any module (as on main), under ERR_EXIT like
+# bin/mac-ops. A child zsh with its own mktemp HOME; the "module" only
+# prints that it was reached.
+# =============================================================================
+print "[TEST] review_unreadable_ignore_stops_the_run"
+_rv_ignore_run() {
+    local fx; fx=$(mktemp -d) || return 1
+    fx="${fx:A}"
+    mkdir -p "${fx}/home" "${fx}/ops/.logs"
+    case "$1" in
+        unreadable)
+            printf '[bundle]\ncom.example.keep\n[path]\n%s/home/keep\n' "${fx}" > "${fx}/ops/ignore"
+            chmod 000 "${fx}/ops/ignore" ;;
+        directory) mkdir -p "${fx}/ops/ignore" ;;
+        readable)  printf '[bundle]\ncom.example.keep\n' > "${fx}/ops/ignore" ;;
+    esac
+    HOME="${fx}/home" MAC_OPS_HOME="${fx}/ops" MAC_OPS_LOG_DIR="${fx}/ops/.logs" zsh -f -c '
+        setopt ERR_EXIT PIPE_FAIL
+        [[ "${HOME}" == "$2"/* ]] || exit 9
+        for f in core/config core/logger core/safety core/ignore; do source "$1/lib/${f}.zsh"; done
+        some_file_module() { print -r -- "MODULE_REACHED bundles=${#_MAC_OPS_IGNORE_BUNDLES[@]}"; }
+        mac_ops_ignore_load
+        some_file_module
+    ' _ "${MAC_OPS_ROOT}" "${fx}" 2>&1
+    print -r -- "rc=$?"
+    chmod 600 "${fx}/ops/ignore" 2>/dev/null
+    mkdir -p "/tmp${fx:h}" && command mv "${fx}" "/tmp${fx}" 2>/dev/null
+}
+out=$(_rv_ignore_run unreadable)
+assert_not_contains "${out}" "MODULE_REACHED" "review 1: unreadable ignore file: no module is reached"
+assert_contains "${out}" "[ERROR] Ignore file cannot be read: " "review 1: unreadable ignore file: ERROR names the file"
+assert_contains "${out}" "chmod 600" "review 1: the ERROR says how to fix it"
+assert_not_contains "${out}" "rc=0" "review 1: the run exits non-zero"
+out=$(_rv_ignore_run directory)
+assert_not_contains "${out}" "MODULE_REACHED" "review 1: a directory in place of the ignore file: no module is reached"
+out=$(_rv_ignore_run readable)
+assert_contains "${out}" "MODULE_REACHED bundles=1" "review 1: a readable ignore file: modules run with its rules"
+out=$(_rv_ignore_run missing)
+assert_contains "${out}" "MODULE_REACHED bundles=0" "review 1: no ignore file: modules run without rules"
+unset -f _rv_ignore_run
+print ""
+
+# =============================================================================
+# Review of #84, blocking 2: logging never aborts a run under ERR_EXIT when
+# the event file is lost; the counts then come from the log
+# =============================================================================
+print "[TEST] review_event_file_lost_logging_survives"
+FX5=$(mktemp -d); FX5="${FX5:A}"
+mkdir -p "${FX5}/ops/.logs" "${FX5}/home"
+out=$(HOME="${FX5}/home" MAC_OPS_HOME="${FX5}/ops" MAC_OPS_LOG_DIR="${FX5}/ops/.logs" zsh -f -c '
+    setopt ERR_EXIT PIPE_FAIL
+    [[ "${HOME}" == "$2"/* ]] || exit 9
+    source "$1/lib/core/config.zsh"; source "$1/lib/core/logger.zsh"
+    mac_ops_log_line_count; start="${REPLY}"
+    mac_ops_log_events_begin "${MAC_OPS_LOG_DIR}/.events.t1"
+    chmod 400 "${MAC_OPS_LOG_DIR}/.events.t1"
+    mac_ops_log_warn "warn after the event file became read-only"
+    print -r -- "SURVIVED_READONLY file=${MAC_OPS_LOG_EVENTS_FILE}"
+    mac_ops_log_events_count WARN || { mac_ops_log_count_since "${start}" WARN; print -r -- "FALLBACK warnings=${REPLY}"; }
+
+    mkdir -p "$2/side"
+    mac_ops_log_events_begin "$2/side/.events.t2"
+    command mv "$2/side" "$2/side.gone"
+    mac_ops_log_error "error after the event directory vanished"
+    print -r -- "SURVIVED_VANISHED file=${MAC_OPS_LOG_EVENTS_FILE}"
+    ( mac_ops_log_events_begin "$2/side.gone/.events.t3"; chmod 400 "$2/side.gone/.events.t3"
+      mac_ops_log_error "from a subshell"; print -r -- "SURVIVED_SUBSHELL" )
+    mac_ops_log_events_count ERROR || print -r -- "FALLBACK2"
+' _ "${MAC_OPS_ROOT}" "${FX5}" 2>&1)
+assert_contains "${out}" "SURVIVED_READONLY file=" "review 2: a read-only event file does not abort logging under ERR_EXIT"
+assert_not_contains "${out}" "file=/" "review 2: the lost event file is no longer used"
+assert_contains "${out}" "FALLBACK warnings=1" "review 2: the counts fall back to the log"
+assert_contains "${out}" "SURVIVED_VANISHED file=" "review 2: a removed event directory does not abort logging"
+assert_contains "${out}" "SURVIVED_SUBSHELL" "review 2: a module subshell survives too"
+assert_contains "${out}" "FALLBACK2" "review 2: no event file: callers read the log"
+chmod -R u+w "${FX5}" 2>/dev/null
+mkdir -p "/tmp${FX5:h}" && command mv "${FX5}" "/tmp${FX5}" 2>/dev/null
+print ""
+
+# =============================================================================
+# Review of #84 (d): stale event files of killed runs are swept at run start:
+# regular .events.* files older than 7 days, in the log directory only
+# =============================================================================
+print "[TEST] review_stale_event_files_swept"
+FX6=$(mktemp -d); FX6="${FX6:A}"
+mkdir -p "${FX6}/logs/.events.dir" "${FX6}/other"
+old_stamp=$(command date -v-8d +%Y%m%d%H%M)
+for f in "${FX6}/logs/.events.old" "${FX6}/logs/.events.new" "${FX6}/logs/mac-ops.log" "${FX6}/other/.events.old"; do print x > "${f}"; done
+for f in "${FX6}/logs/.events.old" "${FX6}/logs/mac-ops.log" "${FX6}/logs/.events.dir" "${FX6}/other/.events.old"; do command touch -t "${old_stamp}" "${f}"; done
+zsh -f -c 'source "$1/lib/core/logger.zsh"; mac_ops_log_events_sweep "$2"' _ "${MAC_OPS_ROOT}" "${FX6}/logs"
+left=$(cd "${FX6}" && command find . -mindepth 2 | LC_ALL=C sort | tr '\n' ' ')
+assert_eq "${left}" "./logs/.events.dir ./logs/.events.new ./logs/mac-ops.log ./other/.events.old " "review d: only old regular .events.* files in the log directory are removed"
+mkdir -p "/tmp${FX6:h}" && command mv "${FX6}" "/tmp${FX6}" 2>/dev/null
+print ""
+
+# =============================================================================
+# Review of #84 (a)-(c): the timeout signals only valid PIDs present in one
+# ps snapshot, and its helpers survive a bare call under ERR_EXIT
+# =============================================================================
+print "[TEST] review_parallel_pid_guards"
+out=$(zsh -f -c '
+    setopt ERR_EXIT
+    source "$1/lib/utils/parallel.zsh"
+    _mac_ops_parallel_signal_rec() { :; }
+    sent=""
+    kill() { [[ "$1" == "-0" ]] && { builtin kill "$@"; return; }; sent+="$* "; return 0; }
+    for p in "" 0 1 -1 -42 abc 12345678 $$; do
+        _mac_ops_parallel_pid_ok "${p}" && print -r -- "ACCEPTED <${p}>"
+        _mac_ops_parallel_terminate_tree "${p}" || :
+    done
+    _mac_ops_parallel_pid_ok 2 && print "ACCEPT_2"
+    _mac_ops_parallel_pid_ok 9999999 && print "ACCEPT_MAX"
+    _mac_ops_parallel_signal TERM "" 0 1 -1 $$ 12345678
+    # A valid PID that is not in the process table: no signal
+    _mac_ops_parallel_terminate_tree 9999998
+    print -r -- "SURVIVED sent=<${sent}>"
+' _ "${MAC_OPS_ROOT}" 2>&1)
+assert_not_contains "${out}" "ACCEPTED" "review a: empty, 0, 1, negative, non-numeric, over 7 digits and this shell are rejected"
+assert_contains "${out}" "ACCEPT_2" "review a: PID 2 is a valid PID"
+assert_contains "${out}" "ACCEPT_MAX" "review a: a 7-digit PID is valid"
+assert_contains "${out}" "SURVIVED sent=<>" "review a-c: nothing was signalled, and a bare call under ERR_EXIT returns"
 print ""
 
 # --- Teardown ---

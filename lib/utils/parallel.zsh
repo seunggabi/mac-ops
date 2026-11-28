@@ -7,95 +7,126 @@ zmodload zsh/system 2>/dev/null || true
 # Default timeout for parallel module execution (in seconds)
 : ${MAC_OPS_PARALLEL_TIMEOUT_SECONDS:=300}
 
+# --- Process table snapshot (filled by _mac_ops_parallel_snapshot) ---
+typeset -ga _MAC_OPS_PAR_PIDS _MAC_OPS_PAR_PPIDS
+typeset -gA _MAC_OPS_PAR_START
+_MAC_OPS_PAR_PIDS=() _MAC_OPS_PAR_PPIDS=()
+_MAC_OPS_PAR_START=()
+
 # -----------------------------------------------------------------------------
-# Internal: the descendants of a PID (children, their children, ...), from one
-# `ps -axo pid=,ppid=` snapshot, one per line. The PID itself, this shell and
-# PID 0/1 are never listed.
+# Internal: may this PID ever be signalled by the timeout? Only a whole number
+# 2..9999999 that is not this shell (or the subshell running this code).
+# Usage: _mac_ops_parallel_pid_ok <pid>
+# -----------------------------------------------------------------------------
+_mac_ops_parallel_pid_ok() {
+  [[ "${1}" =~ ^[1-9][0-9]{0,6}$ ]] || return 1
+  (( ${1} > 1 )) || return 1
+  [[ "${1}" != "$$" && "${1}" != "${sysparams[pid]:-$$}" ]]
+}
+
+# -----------------------------------------------------------------------------
+# Internal: one `ps -axo pid=,ppid=,lstart=` snapshot: pid and parent pid
+# (_MAC_OPS_PAR_PIDS / _MAC_OPS_PAR_PPIDS, same order) and start time
+# (_MAC_OPS_PAR_START[pid]). An unreadable table leaves them empty, so
+# nothing is signalled.
+# Usage: _mac_ops_parallel_snapshot
+# -----------------------------------------------------------------------------
+_mac_ops_parallel_snapshot() {
+  local table="" p="" pp="" st=""
+  _MAC_OPS_PAR_PIDS=() _MAC_OPS_PAR_PPIDS=()
+  _MAC_OPS_PAR_START=()
+  table=$(command ps -axo pid=,ppid=,lstart= 2>/dev/null) || table=""
+  while read -r p pp st; do
+    [[ "${p}" =~ ^[0-9]+$ && "${pp}" =~ ^[0-9]+$ && -n "${st}" ]] || continue
+    _MAC_OPS_PAR_PIDS+=("${p}")
+    _MAC_OPS_PAR_PPIDS+=("${pp}")
+    _MAC_OPS_PAR_START[${p}]="${st}"
+  done <<< "${table}"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Internal: the descendants of a PID (children, their children, ...) in the
+# last snapshot, one per line. The PID itself and any PID that fails
+# _mac_ops_parallel_pid_ok are never listed.
 # Usage: _mac_ops_parallel_descendants <pid>
 # -----------------------------------------------------------------------------
 _mac_ops_parallel_descendants() {
-  local root="${1}" table="" p="" pp="" self="${sysparams[pid]:-$$}" i=1 j=1
-  local -a pids ppids queue
-  [[ "${root}" =~ ^[0-9]+$ ]] || return 0
-  table=$(command ps -axo pid=,ppid= 2>/dev/null) || return 0
-  while read -r p pp; do
-    [[ "${p}" =~ ^[0-9]+$ && "${pp}" =~ ^[0-9]+$ ]] || continue
-    pids+=("${p}")
-    ppids+=("${pp}")
-  done <<< "${table}"
+  local root="${1}" p="" pp="" i=1 j=1
+  local -a queue
+  _mac_ops_parallel_pid_ok "${root}" || return 0
   # Breadth-first from the root; queue[i] is the next parent to expand
   queue=("${root}")
   while (( i <= ${#queue[@]} )); do
     pp="${queue[i]}"
     i=$((i + 1))
-    for (( j = 1; j <= ${#pids[@]}; j++ )); do
-      [[ "${ppids[j]}" == "${pp}" ]] || continue
-      p="${pids[j]}"
-      [[ "${p}" == "${root}" || "${p}" == "$$" || "${p}" == "${self}" ]] && continue
-      (( p > 1 )) || continue
+    for (( j = 1; j <= ${#_MAC_OPS_PAR_PIDS[@]}; j++ )); do
+      [[ "${_MAC_OPS_PAR_PPIDS[j]}" == "${pp}" ]] || continue
+      p="${_MAC_OPS_PAR_PIDS[j]}"
+      [[ "${p}" == "${root}" ]] && continue
+      _mac_ops_parallel_pid_ok "${p}" || continue
       (( ${queue[(Ie)${p}]} )) && continue
       queue+=("${p}")
       print -r -- "${p}"
     done
   done
+  return 0
 }
 
 # -----------------------------------------------------------------------------
-# Internal: start time of each live PID, "<pid> <lstart>" per line (identity
-# check before the KILL: a PID that died and was reused is not signalled)
-# Usage: _mac_ops_parallel_identities <pid>...
-# -----------------------------------------------------------------------------
-_mac_ops_parallel_identities() {
-  local p=""
-  for p in "$@"; do
-    print -r -- "${p} $(command ps -o lstart= -p "${p}" 2>/dev/null)"
-  done
-}
-
-# -----------------------------------------------------------------------------
-# Internal: the only place of this file that sends a signal
+# Internal: the only place of this file that sends a signal. PIDs that fail
+# _mac_ops_parallel_pid_ok are dropped.
 # Usage: _mac_ops_parallel_signal <TERM|KILL> <pid>...
 # -----------------------------------------------------------------------------
 _mac_ops_parallel_signal() {
-  local sig="${1}"
+  local sig="${1}" p=""
+  local -a ok
   shift
-  (( $# )) || return 0
-  kill "-${sig}" "$@" 2>/dev/null
+  ok=()
+  for p in "$@"; do
+    _mac_ops_parallel_pid_ok "${p}" && ok+=("${p}")
+  done
+  (( ${#ok[@]} )) || return 0
+  kill "-${sig}" "${ok[@]}" 2>/dev/null
   return 0
 }
 
 # -----------------------------------------------------------------------------
 # Internal: end a timed-out module: SIGTERM to the module subshell and every
 # process below it (a find, a copy), then after 1 s SIGKILL to the ones still
-# running, the same processes only (same PID and start time) plus anything
-# the survivors started meanwhile. Children re-parented to PID 1 when the
-# subshell died are still reached: the list is taken before the first signal.
+# running, the same processes only (same PID and start time in a second
+# snapshot) plus anything the survivors started meanwhile. Children
+# re-parented to PID 1 when the subshell died are still reached: the list is
+# taken before the first signal. Only PIDs present in the snapshot get a
+# signal; a root that is not a valid PID (empty, 0, 1, negative) gets none.
 # Usage: _mac_ops_parallel_terminate_tree <pid>
 # -----------------------------------------------------------------------------
 _mac_ops_parallel_terminate_tree() {
-  local pid="${1}" p="" line="" now=""
-  local -a tree survivors
+  local pid="${1}" p="" line=""
+  local -a tree survivors extra
   local -A started
+  _mac_ops_parallel_pid_ok "${pid}" || return 1
+
+  _mac_ops_parallel_snapshot
+  [[ -n "${_MAC_OPS_PAR_START[${pid}]:-}" ]] || return 0
   tree=("${pid}")
   while IFS= read -r p; do
     [[ -n "${p}" ]] && tree+=("${p}")
   done <<< "$(_mac_ops_parallel_descendants "${pid}")"
-  while IFS= read -r line; do
-    started[${line%% *}]="${line#* }"
-  done <<< "$(_mac_ops_parallel_identities "${tree[@]}")"
+  for p in "${tree[@]}"; do
+    started[${p}]="${_MAC_OPS_PAR_START[${p}]}"
+  done
 
   _mac_ops_parallel_signal TERM "${tree[@]}"
   sleep 1
 
+  _mac_ops_parallel_snapshot
   survivors=()
   for p in "${tree[@]}"; do
-    kill -0 "${p}" 2>/dev/null || continue
-    now=$(command ps -o lstart= -p "${p}" 2>/dev/null)
-    [[ -n "${now}" && "${now}" == "${started[${p}]}" ]] || continue
+    [[ -n "${_MAC_OPS_PAR_START[${p}]:-}" && "${_MAC_OPS_PAR_START[${p}]}" == "${started[${p}]}" ]] || continue
     survivors+=("${p}")
   done
-  # Processes a survivor started after the list was taken
-  local -a extra
+  # Processes a survivor started after the first snapshot
   extra=()
   for p in "${survivors[@]}"; do
     while IFS= read -r line; do
@@ -152,7 +183,7 @@ mac_ops_parallel_wait_with_timeout() {
         if [[ $elapsed -ge $timeout ]]; then
           echo "Process $pid exceeded timeout (${timeout}s), terminating it and its child processes..." >&2
           # SIGTERM to the module and its descendants, SIGKILL to survivors
-          _mac_ops_parallel_terminate_tree "$pid"
+          _mac_ops_parallel_terminate_tree "$pid" || true
           # Reap the killed process
           wait "$pid" 2>/dev/null || true
           has_timeout=1
