@@ -228,6 +228,27 @@ assert_contains "${out}" "$(mac_ops_format_bytes ${_MAC_OPS_IDX_SIZE[${REPLY}]})
 out=$(zsh -c "source '${MAC_OPS_ROOT}/lib/core/logger.zsh' 2>/dev/null; source '${MAC_OPS_ROOT}/lib/core/trash.zsh' && _mac_ops_human_size 1610612736" 2>&1)
 assert_eq "${out}" "1.5 GB" "trash.zsh sourced on its own still formats sizes"
 
+# =============================================================================
+# 3. restore --run and a quarantined record of the run
+# =============================================================================
+print "[TEST] restore --run does not call a quarantined item gone"
+reset_trash
+mac_ops_trash_run_begin "20261129T000000-3"
+trash_item q3.txt "run data"
+trash_item ok3.txt
+mac_ops_trash_run_end
+# Damage the record of q3: a non-canonical trash path is quarantined
+sed -i '' "/\"trash_path\"/s|${HOME}/w/q3.txt\",|${HOME}/w/./q3.txt\",|" "${MAC_OPS_INDEX_FILE}"
+grep -q '/w/./q3.txt' "${MAC_OPS_INDEX_FILE}"
+assert_eq "$?" "0" "fixture: q3 record damaged"
+mac_ops_trash_reconcile >/dev/null 2>&1      # re-indexes the q3 file, untagged
+rc=0; out=$(mac_ops_trash_restore_run "20261129T000000-3" 2 2>&1) || rc=$?
+assert_contains "${out}" "RESTORED: ${HOME}/w/ok3.txt" "intact record restored"
+assert_contains "${out}" "SKIPPED (ignored index record, not restored by --run): ${HOME}/w/q3.txt" "quarantined item named"
+assert_contains "${out}" "1 restored, 0 refused, 0 failed, 0 no longer in the trash, 1 held by an ignored index record" "summary does not call it gone"
+assert_eq "$(in_trash q3.txt)" "kept" "the file is still in the trash"
+assert_eq "${rc}" "0" "exit status unchanged (nothing refused or failed)"
+
 # --- Teardown ---
 chmod -R u+rwx "${TEST_TMPDIR}" 2>/dev/null
 rm -rf -- "${TEST_TMPDIR}"

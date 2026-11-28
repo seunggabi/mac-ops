@@ -2552,8 +2552,11 @@ mac_ops_trash_restore() {
 # that run ID), newest move first, each through the single-item restore,
 # under one index lock for the whole batch. An item whose original location
 # exists again is refused. Prints one line per item and a summary; the
-# summary counts <recorded> - (items found) as no longer in the trash.
-# Honours dry-run. Returns 1 when any item was refused or failed.
+# summary counts <recorded> - (items found) as no longer in the trash, except
+# items whose record of this run is quarantined (its trash path is damaged;
+# the file may still be in the trash, re-indexed without the run tag): those
+# are named and counted as held by an ignored index record, never restored
+# here. Honours dry-run. Returns 1 when any item was refused or failed.
 # Usage: mac_ops_trash_restore_run <run-id> <items recorded for the run>
 # -----------------------------------------------------------------------------
 mac_ops_trash_restore_run() {
@@ -2575,6 +2578,14 @@ mac_ops_trash_restore_run() {
   keys=()
   for key in "${_MAC_OPS_IDX_KEYS[@]}"; do
     [[ "${_MAC_OPS_IDX_RUNID[${key}]}" == "${run_id}" ]] && keys+=("${key}")
+  done
+
+  # Quarantined records of this run: never acted on, only reported
+  local -i ignored=0
+  for key in "${_MAC_OPS_IDX_QKEYS[@]}"; do
+    [[ "${_MAC_OPS_IDX_RUNID[${key}]}" == "${run_id}" ]] || continue
+    ignored=$((ignored + 1))
+    print -r -- "SKIPPED (ignored index record, not restored by --run): ${_MAC_OPS_IDX_ORIG[${key}]}"
   done
 
   # Newest move first: when a run moved X/sub and later X, X is restored
@@ -2601,13 +2612,18 @@ mac_ops_trash_restore_run() {
   done
   _mac_ops_index_unlock
 
-  local not_in_trash=$(( recorded - ${#keys} ))
+  local not_in_trash=$(( recorded - ${#keys} - ignored ))
   (( not_in_trash < 0 )) && not_in_trash=0
   gone=$((gone + not_in_trash))
-  local verb="restored"
+  local verb="restored" held=""
   [[ "${MAC_OPS_DRY_RUN}" == "true" ]] && verb="would be restored"
-  print "Run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash"
-  mac_ops_log_info "Restore of run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash"
+  if (( ignored == 1 )); then
+    held=", 1 held by an ignored index record (see the WARN in the log; 'mac-ops restore <path>' restores it by path)"
+  elif (( ignored > 1 )); then
+    held=", ${ignored} held by ignored index records (see the WARN in the log; 'mac-ops restore <path>' restores them by path)"
+  fi
+  print -r -- "Run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash${held}"
+  mac_ops_log_info "Restore of run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash${held}"
   (( refused == 0 && failed == 0 ))
 }
 
