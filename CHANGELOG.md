@@ -54,6 +54,12 @@ trash (both only keep items longer), stricter process-kill checks, and safer
 agent install and uninstall.
 
 ### Changed
+- docs: the three age checks of the file modules (exact `N * 86400` seconds;
+  `find -mtime +N`, which macOS `find` reads as more than N+1 days; and the
+  calendar cutoff with modified-or-read checks) are described in
+  `lib/modules/tmp-cleanup.zsh`; the README notes the one-day offset of the
+  tmp settings. They are not unified, since that would move some items
+  earlier (#60)
 - cache: the installed-app check now uses the shared collector of the
   orphan-app module (adds `/System/Applications`, Spotlight, Homebrew
   Caskroom, launchd labels and nested helper bundles) on top of the

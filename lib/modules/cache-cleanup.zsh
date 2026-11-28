@@ -125,6 +125,7 @@ mac_ops_cache_cleanup() {
   local recent_days="${MAC_OPS_CACHE_RECENT_DAYS}"
   local now_epoch
   now_epoch=$(date +%s)
+  # Age rule 1 of the three in tmp-cleanup.zsh ("Age checks"): exactly N days
   local threshold_seconds=$((max_age_days * 86400))
   local recent_threshold_seconds=$((recent_days * 86400))
   local bundle_name="" newest_mtime="" age_seconds=0 dir_size=0 file_count=0

@@ -92,6 +92,7 @@ _mac_ops_log_clean_dir() {
   local reason="${3}"
   local exclude_dir="${4:-}"
   local now_epoch
+  # Age rule 1 of the three in tmp-cleanup.zsh ("Age checks"): exactly N days
   local threshold_seconds=$((max_age_days * 86400))
   local find_args=()
   local first=true
