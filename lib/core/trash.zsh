@@ -2888,9 +2888,9 @@ mac_ops_trash_restore_run() {
   local verb="restored" held=""
   [[ "${MAC_OPS_DRY_RUN}" == "true" ]] && verb="would be restored"
   if (( ignored == 1 )); then
-    held=", 1 held by an ignored index record (see the WARN in the log; 'mac-ops restore <path>' restores it by path)"
+    held=", 1 held by an ignored index record (see the WARN in the log; once a purge pass has re-indexed its file, 'mac-ops restore <path>' restores it by path)"
   elif (( ignored > 1 )); then
-    held=", ${ignored} held by ignored index records (see the WARN in the log; 'mac-ops restore <path>' restores them by path)"
+    held=", ${ignored} held by ignored index records (see the WARN in the log; once a purge pass has re-indexed their files, 'mac-ops restore <path>' restores them by path)"
   fi
   print -r -- "Run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash${held}"
   mac_ops_log_info "Restore of run ${run_id}: ${restored} ${verb}, ${refused} refused, ${failed} failed, ${gone} no longer in the trash${held}"

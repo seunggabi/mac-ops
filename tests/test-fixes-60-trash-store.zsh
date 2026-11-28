@@ -259,6 +259,19 @@ assert_contains "${out}" "SKIPPED (ignored index record, not restored by --run):
 assert_contains "${out}" "1 restored, 0 refused, 0 failed, 0 no longer in the trash, 1 held by an ignored index record" "summary does not call it gone"
 assert_eq "$(in_trash q3.txt)" "kept" "the file is still in the trash"
 assert_eq "${rc}" "0" "exit status unchanged (nothing refused or failed)"
+key_for "${HOME}/w/q3.txt"
+rc=0; out=$(mac_ops_trash_restore "${HOME}/w/q3.txt" 2>&1) || rc=$?
+assert_eq "${rc}/$(cat "${HOME}/w/q3.txt" 2>/dev/null)" "0/run data" "after the re-index, restore by path works as the hint says"
+
+print "[TEST] restore --run before any re-index: the hint says when restore by path works"
+reset_trash
+mac_ops_trash_run_begin "20261129T000000-3"
+trash_item q3b.txt
+mac_ops_trash_run_end
+sed -i '' "/\"trash_path\"/s|${HOME}/w/q3b.txt\",|${HOME}/w/./q3b.txt\",|" "${MAC_OPS_INDEX_FILE}"
+_MAC_OPS_IDX_QWARNED=()
+out=$(mac_ops_trash_restore_run "20261129T000000-3" 1 2>&1)
+assert_contains "${out}" "0 no longer in the trash, 1 held by an ignored index record (see the WARN in the log; once a purge pass has re-indexed its file" "hint names the re-index"
 
 # =============================================================================
 # 4. Quarantined records: one WARN (persisted), counted by status
