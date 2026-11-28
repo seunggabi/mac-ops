@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - dev: `--dry-run` for npm, yarn, pnpm, pip and Gradle lists the items a
   real run would move and their size, instead of the whole cache
   directory; when nothing would move it prints no "Will clean" line (#71)
+- zombie, orphan: when the protected-process or user-ignore check is not
+  loaded, no process is signalled, with the reason "protected process check
+  unavailable" / "user ignore check unavailable"; before, zombie-killer sent
+  SIGCHLD to protected and ignored parents and orphan-killer sent SIGTERM to
+  ignored processes. orphan-killer under ERR_EXIT no longer stops at the
+  first refused or dry-run candidate (#77)
 
 ## [1.5.1] - 2026-11-29
 
