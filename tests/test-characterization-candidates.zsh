@@ -455,7 +455,7 @@ print ""
 # dev-cleanup, Xcode part (DerivedData, CoreSimulator, Archives)
 # Age: DerivedData items are kept when anything inside is modified or read
 # after the MAC_OPS_DEV_CACHE_MAX_AGE_DAYS (30) cutoff (find -newermt /
-# -newerat); CoreSimulator items have no age check.
+# -newerat); CoreSimulator items have the same age check (#71).
 # The npm/yarn/pnpm/pip/gradle functions: tests/test-characterization-dev.zsh
 # =============================================================================
 DERIVED="${HOME}/Library/Developer/Xcode/DerivedData"
@@ -508,6 +508,8 @@ check_xcode_reasons() {
     assert_reason cx_big "Size guard: skipped ${DERIVED}/cx_big" "${m}: oversized item reason" WARN
     assert_reason cx_wl "Protected path: ${DERIVED}/cx_wl" "${m}: whitelisted item reason" WARN
     assert_reason cx_simopen "reason: open by a running process" "${m}: open simulator item reason"
+    assert_reason cx_simnew "reason: used after" "${m}: recently used simulator item reason"
+    assert_reason cx_simign "User ignore (path)" "${m}: user-ignored simulator item reason"
     assert_reason Archives "Xcode Archives: 1 archives" "${m}: archives are reported"
 }
 
@@ -516,13 +518,11 @@ for mode in true false; do
     build_xcode_fixture
     MAC_OPS_DRY_RUN=${mode} char_case case_xcode
     assert_no_unexpected "xcode (dry-run=${mode})"
-    # DerivedData items pass the size guard and the whitelist (cx_big, cx_wl are not candidates, #71)
-    # characterization: current behaviour, see #60 (CoreSimulator items have no age limit and no ignore check: cx_simnew, cx_simign)
+    # DerivedData items pass the size guard and the whitelist (cx_big, cx_wl are not candidates);
+    # CoreSimulator items have the same age limit and ignore check (cx_simnew, cx_simign are not candidates) (#71)
     assert_set "${CASE_MOVES}" "${DERIVED}/cx_plain|Xcode DerivedData cleanup|dev-cleanup
 ${DERIVED}/cx_age31|Xcode DerivedData cleanup|dev-cleanup
-${SIM}/cx_simold|Xcode Simulator cache cleanup|dev-cleanup
-${SIM}/cx_simnew|Xcode Simulator cache cleanup|dev-cleanup
-${SIM}/cx_simign|Xcode Simulator cache cleanup|dev-cleanup" "xcode (dry-run=${mode}): exact candidate set"
+${SIM}/cx_simold|Xcode Simulator cache cleanup|dev-cleanup" "xcode (dry-run=${mode}): exact candidate set"
     check_xcode_reasons "${mode}"
 done
 

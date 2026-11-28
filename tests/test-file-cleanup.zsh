@@ -561,6 +561,10 @@ make_old "${DERIVED}/Idle-abc"
 print "x" > "${DERIVED}/Held-def/data"
 print "x" > "${SIMCACHE}/dyld/data"
 print "x" > "${SIMCACHE}/held/data"
+# CoreSimulator caches have the same age limit as DerivedData (#71)
+make_old "${SIMCACHE}/dyld"
+mkdir -p "${SIMCACHE}/fresh"
+print "x" > "${SIMCACHE}/fresh/data"
 
 seed_running "${IDLE_PROCESSES}"
 _MAC_OPS_FC_OPEN_PATHS="n/nonexistent/placeholder
@@ -570,6 +574,7 @@ dev_output=$(_mac_ops_dev_xcode 2>&1)
 assert_moved "${dev_output}" "${DERIVED}/Idle-abc" "idle DerivedData item"
 assert_survives "${dev_output}" "${DERIVED}/Held-def" "open by a running process" "DerivedData item open in a process" "dev-cleanup"
 assert_moved "${dev_output}" "${SIMCACHE}/dyld" "idle simulator cache item"
+assert_survives "${dev_output}" "${SIMCACHE}/fresh" "used after" "simulator cache item used within the age limit" "dev-cleanup"
 assert_survives "${dev_output}" "${SIMCACHE}/held" "open by a running process" "simulator cache item open in a process" "dev-cleanup"
 assert_output_not_contains "${dev_output}" "Will clean: ${DERIVED} " "dry-run does not announce the whole DerivedData folder"
 

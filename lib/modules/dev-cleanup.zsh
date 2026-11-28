@@ -101,24 +101,16 @@ _mac_ops_dev_xcode() {
     fi
   fi
 
-  # CoreSimulator Caches cleanup
+  # CoreSimulator Caches: same item checks and age cutoff as DerivedData;
+  # only what was actually moved is counted
   if [[ -d "${xcode_simulator}" ]]; then
-    local sim_size
-    sim_size=$(mac_ops_get_dir_size "${xcode_simulator}")
+    _mac_ops_dev_trash_items "${xcode_simulator}" "Xcode Simulator cache cleanup" "${_dev_cutoff}"
+    _dev_cleaned="${REPLY}"
 
-    if [[ ${sim_size} -gt 0 ]]; then
-      # Dry-run takes the same path as a real run (see DerivedData above)
-      for item in "${xcode_simulator}"/*(N); do
-        [[ ! -e "${item}" ]] && continue
-        _mac_ops_fc_guard "${item}" "dev-cleanup" || continue
-        mac_ops_trash_move "${item}" "Xcode Simulator cache cleanup" "dev-cleanup"
-      done
-
-      if [[ "${MAC_OPS_DRY_RUN}" != "true" ]]; then
-        MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + sim_size))
-        MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
-        mac_ops_log_info "Xcode Simulator cache cleanup completed: $(mac_ops_format_bytes ${sim_size})"
-      fi
+    if [[ "${MAC_OPS_DRY_RUN}" != "true" && ${_dev_cleaned} -gt 0 ]]; then
+      MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
+      MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
+      mac_ops_log_info "Xcode Simulator cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
     fi
   fi
 

@@ -204,8 +204,8 @@ assert_eq "$(in_trash "${SAFARI}/cx_s")" "yes" "browser: real run moved the Safa
 print ""
 
 # =============================================================================
-# dev-cleanup, Xcode: +1 per non-empty block, nothing counted in dry-run;
-# CoreSimulator adds the size of the whole Caches folder, moved or not
+# dev-cleanup, Xcode: +1 per block that moved something, nothing counted in
+# dry-run; CoreSimulator counts only the items it moved (#71)
 # =============================================================================
 DERIVED="${HOME}/Library/Developer/Xcode/DerivedData"
 SIM="${HOME}/Library/Developer/CoreSimulator/Caches"
@@ -215,14 +215,13 @@ build_xcode() {
     make_file "${SIM}/cx_s/f"; make_file "${SIM}/cx_held/f" 16
     make_old "${HOME}/Library/Developer"
     DERIVED_BYTES=$(char_du_bytes "${DERIVED}/cx_a" "${DERIVED}/cx_b")
-    SIM_BYTES=$(char_du_bytes "${SIM}")
+    SIM_BYTES=$(char_du_bytes "${SIM}/cx_s")
 }
 case_xcode() { CHAR_LSOF_OPEN="${SIM}/cx_held/f"; _mac_ops_dev_xcode }
 
 print "[TEST] dev_xcode_counters"
 run_both build_xcode case_xcode
-# characterization: current behaviour, see #60 (dry-run counts nothing; CoreSimulator counts
-# the folder size, including cx_held which stays, and +1 for the block)
+# Dry-run counts nothing; CoreSimulator counts the bytes of cx_s, not of cx_held which stays (#71)
 assert_counters "dev xcode" "0 0 0 0" "2 $((DERIVED_BYTES + SIM_BYTES)) 0 0"
 assert_eq "$(in_trash "${SIM}/cx_s")$(in_trash "${SIM}/cx_held")" "yesno" "dev xcode: the open simulator item stays"
 
@@ -230,11 +229,10 @@ build_sim_only_held() {
     char_discard "${HOME}/Library/Developer"
     make_file "${SIM}/cx_held/f" 16
     make_old "${HOME}/Library/Developer"
-    SIM_BYTES=$(char_du_bytes "${SIM}")
 }
 run_both build_sim_only_held case_xcode
-# characterization: current behaviour, see #60 (nothing moved, yet counted)
-assert_counters "dev xcode, only an open simulator item" "0 0 0 0" "1 ${SIM_BYTES} 0 0"
+# Nothing moved, nothing counted (#71)
+assert_counters "dev xcode, only an open simulator item" "0 0 0 0" "0 0 0 0"
 assert_eq "$(in_trash "${SIM}/cx_held")" "no" "dev xcode: nothing was moved"
 print ""
 
