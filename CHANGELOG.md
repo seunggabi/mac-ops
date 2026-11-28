@@ -99,6 +99,10 @@ agent install and uninstall.
   SIGCHLD to protected and ignored parents and orphan-killer sent SIGTERM to
   ignored processes. orphan-killer under ERR_EXIT no longer stops at the
   first refused or dry-run candidate (#77)
+- `install`, `monitor setup`: the plist placeholders are substituted in one
+  pass, so a program path or `MAC_OPS_HOME` that contains the text
+  `REPLACEME_MAC_OPS_HOME` or `REPLACEME_MAC_OPS_BIN` is written unchanged
+  (#60)
 
 ## [1.5.1] - 2026-11-29
 

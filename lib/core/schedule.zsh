@@ -166,15 +166,29 @@ _mac_ops_xml_escape() {
 # (the plist is the same as before). Returns 1 unless plutil -lint accepts it.
 # -----------------------------------------------------------------------------
 _mac_ops_schedule_render() {
-  local src="$1" bin="$2" home="$3" out="$4" text e_bin e_home
+  local src="$1" bin="$2" home="$3" out="$4" text e_bin e_home head result=""
+  local p_bin="REPLACEME_MAC_OPS_BIN" p_home="REPLACEME_MAC_OPS_HOME"
   [[ -r "${src}" ]] || return 1
   text="$(cat -- "${src}"; print -n .)"
   text="${text%.}"
   e_bin=$(_mac_ops_xml_escape "${bin}")
   e_home=$(_mac_ops_xml_escape "${home}")
-  text="${text//REPLACEME_MAC_OPS_BIN/${e_bin}}"
-  text="${text//REPLACEME_MAC_OPS_HOME/${e_home}}"
-  print -rn -- "${text}" > "${out}" || return 1
+  # One pass over the template: an inserted value is never scanned again, so
+  # a path that contains a placeholder name is written as it is
+  while [[ "${text}" == *REPLACEME_MAC_OPS_* ]]; do
+    head="${text%%REPLACEME_MAC_OPS_*}"
+    result+="${head}"
+    text="${text:${#head}}"
+    if [[ "${text}" == "${p_bin}"* ]]; then
+      result+="${e_bin}"; text="${text:${#p_bin}}"
+    elif [[ "${text}" == "${p_home}"* ]]; then
+      result+="${e_home}"; text="${text:${#p_home}}"
+    else
+      result+="REPLACEME_MAC_OPS_"; text="${text:18}"
+    fi
+  done
+  result+="${text}"
+  print -rn -- "${result}" > "${out}" || return 1
   if [[ "${home}" != "${HOME}/.mac-ops" ]]; then
     plutil -insert EnvironmentVariables.MAC_OPS_HOME -string "${home}" "${out}" >/dev/null 2>&1 || return 1
   fi
