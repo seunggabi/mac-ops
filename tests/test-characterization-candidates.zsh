@@ -81,6 +81,8 @@ cat > "${MAC_OPS_HOME}/ignore" <<EOF
 ${HOME}/Library/Logs/App/cx_ign.log
 ${HOME}/Library/Caches/cx_ign
 ${HOME}/Library/Caches/Google/Chrome/Default/Cache/cx_ign
+${HOME}/Library/Containers/com.apple.Safari/Data/Library/Caches/cx_safign
+${HOME}/Library/Caches/Firefox/Profiles/x.default-release/cache2/cx_ffign
 ${HOME}/Library/Developer/Xcode/DerivedData/cx_ign
 ${HOME}/Library/Developer/CoreSimulator/Caches/cx_simign
 ${HOME}/Library/Caches/com.cxv.ignpath
@@ -328,8 +330,9 @@ check_cache_reasons() {
     assert_reason cx_open "reason: open by a running process" "${m}: open item reason"
     assert_reason cx_big "Size guard: skipped ${CACHES}/cx_big" "${m}: oversized item reason" WARN
     assert_reason cx_ign "User ignore (path)" "${m}: user-ignored item reason"
-    # characterization: current behaviour, see #60 (an ignored item is announced as being cleaned first)
-    assert_reason cx_ign "Cache directory cleanup: cx_ign" "${m}: user-ignored item is announced as cleaned"
+    # The ignore rules are checked before the clean is announced (#71)
+    assert_not_contains "${CASE_OUT}" "Cache directory cleanup: cx_ign" "${m}: user-ignored item is not announced as cleaned"
+    assert_reason cx_wl "Protected path: ${CACHES}/cx_wl" "${m}: whitelisted bundle directory reason" WARN
     assert_reason cx_topwl "Protected path: ${CACHES}/cx_topwl" "${m}: whitelisted top-level file reason" WARN
     assert_reason com.example.running "Running app cache protected" "${m}: running app reason"
     assert_reason com.example.installed "Installed app cache protected" "${m}: installed app reason"
@@ -349,10 +352,9 @@ for mode in true false; do
     build_cache_fixture
     MAC_OPS_DRY_RUN=${mode} char_case case_cache
     assert_no_unexpected "cache (dry-run=${mode})"
-    # characterization: current behaviour, see #60 (cx_wl: a bundle directory is never checked against the whitelist)
+    # A whitelisted bundle directory (cx_wl) is not a candidate (#71)
     assert_set "${CASE_MOVES}" "${CACHES}/cx_plain|cache-expired|cache-cleanup
 ${CACHES}/cx_age31|cache-expired|cache-cleanup
-${CACHES}/cx_wl|cache-expired|cache-cleanup
 ${CACHES}/pnpm|cache-expired|cache-cleanup
 ${CACHES}/cx_topfile|cache-expired|cache-cleanup" "cache (dry-run=${mode}): exact candidate set"
     check_cache_reasons "${mode}"
@@ -380,7 +382,11 @@ build_browser_fixture() {
     make_file "${CHROME}/Cache/com.example.installed/a"  # installed app's name
     make_file "${CHROME}/Code Cache/cx_code"             # Code Cache item
     make_file "${SAFARI}/cx_safari"                      # Safari item (data area)
-    make_file "${FIREFOX}/x.default-release/cache2/cx_ff" # Firefox runs
+    make_file "${SAFARI}/cx_safwl"                       # Safari item, whitelisted path
+    make_file "${SAFARI}/cx_safign"                      # Safari item, user ignore rule
+    make_file "${FIREFOX}/x.default-release/cache2/cx_ff" # Firefox item
+    make_file "${FIREFOX}/x.default-release/cache2/cx_ffwl"  # Firefox item, whitelisted path
+    make_file "${FIREFOX}/x.default-release/cache2/cx_ffign" # Firefox item, user ignore rule
     make_old "${CACHES}"; make_old "${HOME}/Library/Containers"
     touch "${CHROME}/Cache/cx_toonew"
 }
@@ -390,7 +396,14 @@ case_browser() {
     CHAR_LSOF_OPEN="${CHROME}/Cache/cx_open"
     CHAR_EXECS="${CHAR_IDLE_EXECS}
 $(app_exec Firefox)"
-    MAC_OPS_WHITELIST+=("${CHROME}/Cache/cx_wl")
+    MAC_OPS_WHITELIST+=("${CHROME}/Cache/cx_wl" "${SAFARI}/cx_safwl" "${FIREFOX}/x.default-release/cache2/cx_ffwl")
+    mac_ops_browser_cleanup
+}
+
+# Same fixture with no browser running: the Firefox items are reached too
+case_browser_idle() {
+    char_record_trash
+    MAC_OPS_WHITELIST+=("${CHROME}/Cache/cx_wl" "${SAFARI}/cx_safwl" "${FIREFOX}/x.default-release/cache2/cx_ffwl")
     mac_ops_browser_cleanup
 }
 
@@ -401,8 +414,12 @@ check_browser_reasons() {
     assert_reason cx_big "Size guard: skipped ${CHROME}/Cache/cx_big" "${m}: oversized item reason" WARN
     assert_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Chrome/Cache/cx_big" "${m}: oversized item, second warning"
     assert_reason cx_ign "User ignore (path)" "${m}: user-ignored item reason"
-    # characterization: current behaviour, see #60 (an ignored item is announced as being cleaned first)
-    assert_contains "${CASE_OUT}" "Cleaning Chrome cache item: Cache/cx_ign" "${m}: user-ignored item is announced as cleaned"
+    # The ignore rules and the whitelist are checked item by item, before the clean is announced (#71)
+    assert_not_contains "${CASE_OUT}" "Cleaning Chrome cache item: Cache/cx_ign" "${m}: user-ignored item is not announced as cleaned"
+    assert_reason cx_wl "Protected path: ${CHROME}/Cache/cx_wl" "${m}: whitelisted Chrome item reason" WARN
+    assert_reason cx_safwl "Protected path: ${SAFARI}/cx_safwl" "${m}: whitelisted Safari item reason" WARN
+    assert_reason cx_safign "User ignore (path)" "${m}: user-ignored Safari item reason"
+    assert_not_contains "${CASE_OUT}" "Cleaning Safari cache item: cx_safign" "${m}: user-ignored Safari item is not announced as cleaned"
     assert_reason Profiles "reason: Firefox is running" "${m}: running browser reason"
     assert_no_line cx_ff "${m}: running browser's item, no line"
 }
@@ -412,14 +429,24 @@ for mode in true false; do
     build_browser_fixture
     MAC_OPS_DRY_RUN=${mode} char_case case_browser
     assert_no_unexpected "browser (dry-run=${mode})"
-    # characterization: current behaviour, see #60 (no age limit: cx_toonew; no per-item whitelist check: cx_wl)
+    # characterization: current behaviour, see #60 (no age limit: cx_toonew)
+    # A whitelisted or ignored item (cx_wl, cx_safwl, cx_safign) is not a candidate (#71)
     assert_set "${CASE_MOVES}" "${CHROME}/Cache/cx_plain|browser-cache|chrome
 ${CHROME}/Cache/cx_toonew|browser-cache|chrome
-${CHROME}/Cache/cx_wl|browser-cache|chrome
 ${CHROME}/Cache/com.example.installed|browser-cache|chrome
 ${CHROME}/Code Cache/cx_code|browser-cache|chrome
 ${SAFARI}/cx_safari|browser-cache|safari" "browser (dry-run=${mode}): exact candidate set"
     check_browser_reasons "${mode}"
+done
+
+for mode in true false; do
+    build_browser_fixture
+    MAC_OPS_DRY_RUN=${mode} char_case case_browser_idle
+    assert_no_unexpected "browser idle (dry-run=${mode})"
+    assert_set "$(print -r -- "${CASE_MOVES}" | grep -F "|firefox")" "${FIREFOX}/x.default-release/cache2/cx_ff|browser-cache|firefox" "browser idle (dry-run=${mode}): exact Firefox candidate set"
+    assert_reason cx_ffwl "Protected path: ${FIREFOX}/x.default-release/cache2/cx_ffwl" "browser idle (dry-run=${mode}): whitelisted Firefox item reason" WARN
+    assert_reason cx_ffign "User ignore (path)" "browser idle (dry-run=${mode}): user-ignored Firefox item reason"
+    assert_not_contains "${CASE_OUT}" "Cleaning Firefox cache item: x.default-release/cx_ffign" "browser idle (dry-run=${mode}): user-ignored Firefox item is not announced as cleaned"
 done
 
 print ""
@@ -428,7 +455,7 @@ print ""
 # dev-cleanup, Xcode part (DerivedData, CoreSimulator, Archives)
 # Age: DerivedData items are kept when anything inside is modified or read
 # after the MAC_OPS_DEV_CACHE_MAX_AGE_DAYS (30) cutoff (find -newermt /
-# -newerat); CoreSimulator items have no age check.
+# -newerat); CoreSimulator items have the same age check (#71).
 # The npm/yarn/pnpm/pip/gradle functions: tests/test-characterization-dev.zsh
 # =============================================================================
 DERIVED="${HOME}/Library/Developer/Xcode/DerivedData"
@@ -478,7 +505,11 @@ check_xcode_reasons() {
     assert_reason cx_ahnlab "reason: security software path" "${m}: security item reason"
     assert_reason cx_ign "User ignore (path)" "${m}: user-ignored item reason"
     assert_reason cx_open "reason: open by a running process" "${m}: open item reason"
+    assert_reason cx_big "Size guard: skipped ${DERIVED}/cx_big" "${m}: oversized item reason" WARN
+    assert_reason cx_wl "Protected path: ${DERIVED}/cx_wl" "${m}: whitelisted item reason" WARN
     assert_reason cx_simopen "reason: open by a running process" "${m}: open simulator item reason"
+    assert_reason cx_simnew "reason: used after" "${m}: recently used simulator item reason"
+    assert_reason cx_simign "User ignore (path)" "${m}: user-ignored simulator item reason"
     assert_reason Archives "Xcode Archives: 1 archives" "${m}: archives are reported"
 }
 
@@ -487,15 +518,11 @@ for mode in true false; do
     build_xcode_fixture
     MAC_OPS_DRY_RUN=${mode} char_case case_xcode
     assert_no_unexpected "xcode (dry-run=${mode})"
-    # characterization: current behaviour, see #60 (dev has no size guard and no whitelist check: cx_big, cx_wl;
-    # CoreSimulator items have no age limit and no ignore check: cx_simnew, cx_simign)
+    # DerivedData items pass the size guard and the whitelist (cx_big, cx_wl are not candidates);
+    # CoreSimulator items have the same age limit and ignore check (cx_simnew, cx_simign are not candidates) (#71)
     assert_set "${CASE_MOVES}" "${DERIVED}/cx_plain|Xcode DerivedData cleanup|dev-cleanup
 ${DERIVED}/cx_age31|Xcode DerivedData cleanup|dev-cleanup
-${DERIVED}/cx_big|Xcode DerivedData cleanup|dev-cleanup
-${DERIVED}/cx_wl|Xcode DerivedData cleanup|dev-cleanup
-${SIM}/cx_simold|Xcode Simulator cache cleanup|dev-cleanup
-${SIM}/cx_simnew|Xcode Simulator cache cleanup|dev-cleanup
-${SIM}/cx_simign|Xcode Simulator cache cleanup|dev-cleanup" "xcode (dry-run=${mode}): exact candidate set"
+${SIM}/cx_simold|Xcode Simulator cache cleanup|dev-cleanup" "xcode (dry-run=${mode}): exact candidate set"
     check_xcode_reasons "${mode}"
 done
 

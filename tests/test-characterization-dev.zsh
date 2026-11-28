@@ -124,9 +124,10 @@ for DEV_TOOL in npm yarn pnpm pip gradle; do
     build_dev "${DEV_TOOL}"
     MAC_OPS_DRY_RUN=true char_case case_dev
     assert_no_unexpected "${DEV_TOOL} idle dry-run"
-    # characterization: current behaviour, see #60 (dry-run lists no item and counts nothing)
-    assert_eq "${CASE_MOVES}" "" "${DEV_TOOL} idle dry-run: no item is handed to the trash"
-    assert_like "$(print -r -- "${CASE_OUT}" | grep -F "[DRY_RUN] Will clean")" "[INFO] [DRY_RUN] Will clean ${DEV_DRY[${DEV_TOOL}]}: ${dir} (*)" "${DEV_TOOL} idle dry-run: announces the whole directory"
+    # Dry-run takes the per-item path of a real run and counts nothing (#71)
+    assert_set "${CASE_MOVES}" "${dir}/cx_old|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup
+${dir}/cx_age31|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup" "${DEV_TOOL} idle dry-run: lists exactly the items a real run moves"
+    assert_eq "$(print -r -- "${CASE_OUT}" | grep -F "[DRY_RUN] Will clean")" "[INFO] [DRY_RUN] Will clean ${DEV_DRY[${DEV_TOOL}]}: ${dir} ($(mac_ops_format_bytes ${OLD_BYTES}))" "${DEV_TOOL} idle dry-run: announces the size of the items that would move"
     assert_eq "${CASE_COUNTERS}" "0 0 0 0" "${DEV_TOOL} idle dry-run: counters"
 
     build_dev "${DEV_TOOL}"
@@ -158,9 +159,10 @@ ${dir}/cx_age31|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup" "${DEV_TOOL} idle real: 
     build_dev "${DEV_TOOL}"
     MAC_OPS_DRY_RUN=true char_case case_dev
     assert_no_unexpected "${DEV_TOOL} no lsof dry-run"
-    # characterization: current behaviour, see #60 (dry-run announces a clean a real run would refuse)
-    assert_contains "${CASE_OUT}" "[DRY_RUN] Will clean ${DEV_DRY[${DEV_TOOL}]}: ${dir} (" "${DEV_TOOL} no lsof dry-run: still announces the clean"
+    # Dry-run refuses what a real run refuses and announces no clean (#71)
+    assert_not_contains "${CASE_OUT}" "[DRY_RUN] Will clean ${DEV_DRY[${DEV_TOOL}]}" "${DEV_TOOL} no lsof dry-run: announces no clean"
     assert_eq "${CASE_MOVES}|${CASE_COUNTERS}" "|0 0 0 0" "${DEV_TOOL} no lsof dry-run: nothing handed to the trash"
+    assert_reason cx_old "reason: open-file list unavailable" "${DEV_TOOL} no lsof dry-run: reason line"
 
     build_dev "${DEV_TOOL}"
     MAC_OPS_DRY_RUN=false char_case case_dev
@@ -171,9 +173,48 @@ ${dir}/cx_age31|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup" "${DEV_TOOL} idle real: 
 done
 
 # =============================================================================
+# Protected path and size guard, per tool (#71): a whitelisted item (cx_wl)
+# and an item over the size guard (cx_big, 200 KiB against a 64 KiB limit),
+# both old and idle, are refused; the other candidates still move.
+# =============================================================================
+build_dev_guards() {
+    local dir="${DEV_DIR[$1]}"
+    build_dev "$1"
+    make_file "${dir}/cx_wl/a"
+    make_file "${dir}/cx_big/a" 200
+    make_old "${dir}/cx_wl"; make_old "${dir}/cx_big"
+}
+case_dev_guards() {
+    MAC_OPS_MAX_SINGLE_FILE_BYTES=65536
+    MAC_OPS_WHITELIST+=("${DEV_DIR[${DEV_TOOL}]}/cx_wl")
+    case_dev
+}
+
+DEV_STATE=idle
+for DEV_TOOL in npm yarn pnpm pip gradle; do
+    dir="${DEV_DIR[${DEV_TOOL}]}"
+    print "[TEST] dev_${DEV_TOOL}_guards"
+    for mode in true false; do
+        build_dev_guards "${DEV_TOOL}"
+        MAC_OPS_DRY_RUN=${mode} char_case case_dev_guards
+        assert_no_unexpected "${DEV_TOOL} guards (dry-run=${mode})"
+        assert_set "${CASE_MOVES}" "${dir}/cx_old|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup
+${dir}/cx_age31|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup" "${DEV_TOOL} guards (dry-run=${mode}): whitelisted and oversized items are not candidates"
+        if [[ "${mode}" == false ]]; then
+            assert_eq "${CASE_COUNTERS}" "1 ${OLD_BYTES} 0 0" "${DEV_TOOL} guards (dry-run=${mode}): counters"
+        else
+            assert_eq "${CASE_COUNTERS}" "0 0 0 0" "${DEV_TOOL} guards (dry-run=${mode}): counters"
+        fi
+        assert_reason cx_wl "Protected path: ${dir}/cx_wl" "${DEV_TOOL} guards (dry-run=${mode}): whitelisted item reason" WARN
+        assert_reason cx_big "Size guard: skipped ${dir}/cx_big" "${DEV_TOOL} guards (dry-run=${mode}): oversized item reason" WARN
+    done
+    print ""
+done
+
+# =============================================================================
 # mac_ops_dev_cleanup over every tool at once (Xcode DerivedData, the five
-# package managers, CocoaPods). CocoaPods hands items to the trash in dry-run
-# too but counts only in real mode.
+# package managers, CocoaPods). Every tool hands the same items to the trash
+# in dry-run as in a real run, and counts only in real mode (#71).
 # =============================================================================
 PODS="${HOME}/Library/Caches/CocoaPods"
 DERIVED="${HOME}/Library/Developer/Xcode/DerivedData"
@@ -202,10 +243,9 @@ case_dev_all() {
 }
 
 print "[TEST] dev_cleanup_entry"
-DEV_ALL_DRY="${DERIVED}/cx_old|Xcode DerivedData cleanup|dev-cleanup
+DEV_ALL_REAL="${DERIVED}/cx_old|Xcode DerivedData cleanup|dev-cleanup
 ${PODS}/cx_old|CocoaPods cache cleanup|dev-cleanup
 ${PODS}/cx_pod31|CocoaPods cache cleanup|dev-cleanup"
-DEV_ALL_REAL="${DEV_ALL_DRY}"
 for t in npm yarn pnpm pip gradle; do
     DEV_ALL_REAL+=$'\n'"${DEV_DIR[$t]}/cx_old|${DEV_REASON[$t]}|dev-cleanup"
     DEV_ALL_REAL+=$'\n'"${DEV_DIR[$t]}/cx_age31|${DEV_REASON[$t]}|dev-cleanup"
@@ -213,8 +253,8 @@ done
 build_dev_all
 MAC_OPS_DRY_RUN=true char_case case_dev_all
 assert_no_unexpected "dev entry dry-run"
-# characterization: current behaviour, see #60 (dry-run lists Xcode and CocoaPods items, not the five package managers)
-assert_set "${CASE_MOVES}" "${DEV_ALL_DRY}" "dev entry dry-run: exact candidate set"
+# Dry-run lists the items of every tool, the same set as a real run (#71)
+assert_set "${CASE_MOVES}" "${DEV_ALL_REAL}" "dev entry dry-run: exact candidate set"
 assert_eq "${CASE_COUNTERS}" "0 0 0 0" "dev entry dry-run: counters"
 build_dev_all
 MAC_OPS_DRY_RUN=false char_case case_dev_all

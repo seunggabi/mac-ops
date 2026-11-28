@@ -8,9 +8,10 @@
 MAC_OPS_DEV_CACHE_MAX_AGE_DAYS=${MAC_OPS_DEV_CACHE_MAX_AGE_DAYS:-30}
 
 # -----------------------------------------------------------------------------
-# Move every top-level item of a cache directory that passes the file-cleanup
-# guard (security software, open items, anything used inside since <cutoff>)
-# and the user ignore rules. Runs in the current shell so mac_ops_trash_move
+# Move every top-level item of a cache directory that passes, in the order
+# log-cleanup and tmp-cleanup use, the file-cleanup guard (security software,
+# open items, anything used inside since <cutoff>), the protected-path check,
+# the size guard and the user ignore rules. Runs in the current shell so mac_ops_trash_move
 # keeps its counters. In dry-run mac_ops_trash_move only reports, so dry-run
 # lists exactly the items a real run would move.
 # REPLY: total size of the items moved (bytes)
@@ -23,6 +24,8 @@ _mac_ops_dev_trash_items() {
   for item in "${_dev_dir}"/*(N); do
     [[ ! -e "${item}" ]] && continue
     _mac_ops_fc_guard "${item}" "dev-cleanup" "${_dev_cutoff}" || continue
+    mac_ops_is_path_safe "${item}" || continue
+    mac_ops_check_size_guard "${item}" || continue
     if mac_ops_ignore_check_path "${item}"; then
       mac_ops_log_debug "User ignore (path): ${item}"
       continue
@@ -98,24 +101,20 @@ _mac_ops_dev_xcode() {
     fi
   fi
 
-  # CoreSimulator Caches cleanup
-  if [[ -d "${xcode_simulator}" ]]; then
-    local sim_size
-    sim_size=$(mac_ops_get_dir_size "${xcode_simulator}")
+  # CoreSimulator Caches: same item checks and age cutoff as DerivedData;
+  # only what was actually moved is counted. A Caches folder of size 0 (only
+  # empty trees or 0-byte files) is left alone, as the package-manager
+  # caches are.
+  local sim_size=0
+  [[ -d "${xcode_simulator}" ]] && sim_size=$(mac_ops_get_dir_size "${xcode_simulator}")
+  if [[ -d "${xcode_simulator}" && ${sim_size} -gt 0 ]]; then
+    _mac_ops_dev_trash_items "${xcode_simulator}" "Xcode Simulator cache cleanup" "${_dev_cutoff}"
+    _dev_cleaned="${REPLY}"
 
-    if [[ ${sim_size} -gt 0 ]]; then
-      # Dry-run takes the same path as a real run (see DerivedData above)
-      for item in "${xcode_simulator}"/*(N); do
-        [[ ! -e "${item}" ]] && continue
-        _mac_ops_fc_guard "${item}" "dev-cleanup" || continue
-        mac_ops_trash_move "${item}" "Xcode Simulator cache cleanup" "dev-cleanup"
-      done
-
-      if [[ "${MAC_OPS_DRY_RUN}" != "true" ]]; then
-        MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + sim_size))
-        MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
-        mac_ops_log_info "Xcode Simulator cache cleanup completed: $(mac_ops_format_bytes ${sim_size})"
-      fi
+    if [[ "${MAC_OPS_DRY_RUN}" != "true" && ${_dev_cleaned} -gt 0 ]]; then
+      MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
+      MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
+      mac_ops_log_info "Xcode Simulator cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
     fi
   fi
 
@@ -152,11 +151,6 @@ _mac_ops_dev_npm() {
     return 0
   fi
 
-  if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
-    mac_ops_log_info "[DRY_RUN] Will clean npm cache: ${npm_cache} ($(mac_ops_format_bytes ${cache_size}))"
-    return 0
-  fi
-
   mac_ops_log_info "Cleaning npm cache..."
 
   local _dev_cutoff _dev_cleaned=0
@@ -167,7 +161,11 @@ _mac_ops_dev_npm() {
   _mac_ops_dev_trash_items "${npm_cache}" "npm cache cleanup" "${_dev_cutoff}"
   _dev_cleaned="${REPLY}"
 
-  if [[ ${_dev_cleaned} -gt 0 ]]; then
+  # Dry-run takes the same per-item path (mac_ops_trash_move only reports)
+  # and states the size of the items that would move, not of the directory
+  if [[ ${_dev_cleaned} -gt 0 && "${MAC_OPS_DRY_RUN}" == "true" ]]; then
+    mac_ops_log_info "[DRY_RUN] Will clean npm cache: ${npm_cache} ($(mac_ops_format_bytes ${_dev_cleaned}))"
+  elif [[ ${_dev_cleaned} -gt 0 ]]; then
     MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
     MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
     mac_ops_log_info "npm cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
@@ -206,11 +204,6 @@ _mac_ops_dev_yarn() {
     return 0
   fi
 
-  if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
-    mac_ops_log_info "[DRY_RUN] Will clean yarn cache: ${yarn_cache} ($(mac_ops_format_bytes ${cache_size}))"
-    return 0
-  fi
-
   mac_ops_log_info "Cleaning yarn cache..."
 
   local _dev_cutoff _dev_cleaned=0
@@ -221,7 +214,11 @@ _mac_ops_dev_yarn() {
   _mac_ops_dev_trash_items "${yarn_cache}" "yarn cache cleanup" "${_dev_cutoff}"
   _dev_cleaned="${REPLY}"
 
-  if [[ ${_dev_cleaned} -gt 0 ]]; then
+  # Dry-run takes the same per-item path (mac_ops_trash_move only reports)
+  # and states the size of the items that would move, not of the directory
+  if [[ ${_dev_cleaned} -gt 0 && "${MAC_OPS_DRY_RUN}" == "true" ]]; then
+    mac_ops_log_info "[DRY_RUN] Will clean yarn cache: ${yarn_cache} ($(mac_ops_format_bytes ${_dev_cleaned}))"
+  elif [[ ${_dev_cleaned} -gt 0 ]]; then
     MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
     MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
     mac_ops_log_info "yarn cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
@@ -260,11 +257,6 @@ _mac_ops_dev_pnpm() {
     return 0
   fi
 
-  if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
-    mac_ops_log_info "[DRY_RUN] Will clean pnpm store: ${pnpm_store} ($(mac_ops_format_bytes ${store_size}))"
-    return 0
-  fi
-
   mac_ops_log_info "Cleaning pnpm store..."
 
   local _dev_cutoff _dev_cleaned=0
@@ -275,7 +267,11 @@ _mac_ops_dev_pnpm() {
   _mac_ops_dev_trash_items "${pnpm_store}" "pnpm store cleanup" "${_dev_cutoff}"
   _dev_cleaned="${REPLY}"
 
-  if [[ ${_dev_cleaned} -gt 0 ]]; then
+  # Dry-run takes the same per-item path (mac_ops_trash_move only reports)
+  # and states the size of the items that would move, not of the directory
+  if [[ ${_dev_cleaned} -gt 0 && "${MAC_OPS_DRY_RUN}" == "true" ]]; then
+    mac_ops_log_info "[DRY_RUN] Will clean pnpm store: ${pnpm_store} ($(mac_ops_format_bytes ${_dev_cleaned}))"
+  elif [[ ${_dev_cleaned} -gt 0 ]]; then
     MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
     MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
     mac_ops_log_info "pnpm store cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
@@ -314,11 +310,6 @@ _mac_ops_dev_pip() {
     return 0
   fi
 
-  if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
-    mac_ops_log_info "[DRY_RUN] Will clean pip cache: ${pip_cache} ($(mac_ops_format_bytes ${cache_size}))"
-    return 0
-  fi
-
   mac_ops_log_info "Cleaning pip cache..."
 
   local _dev_cutoff _dev_cleaned=0
@@ -329,7 +320,11 @@ _mac_ops_dev_pip() {
   _mac_ops_dev_trash_items "${pip_cache}" "pip cache cleanup" "${_dev_cutoff}"
   _dev_cleaned="${REPLY}"
 
-  if [[ ${_dev_cleaned} -gt 0 ]]; then
+  # Dry-run takes the same per-item path (mac_ops_trash_move only reports)
+  # and states the size of the items that would move, not of the directory
+  if [[ ${_dev_cleaned} -gt 0 && "${MAC_OPS_DRY_RUN}" == "true" ]]; then
+    mac_ops_log_info "[DRY_RUN] Will clean pip cache: ${pip_cache} ($(mac_ops_format_bytes ${_dev_cleaned}))"
+  elif [[ ${_dev_cleaned} -gt 0 ]]; then
     MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
     MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
     mac_ops_log_info "pip cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
@@ -369,11 +364,6 @@ _mac_ops_dev_gradle() {
     return 0
   fi
 
-  if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
-    mac_ops_log_info "[DRY_RUN] Will clean gradle cache: ${gradle_cache} ($(mac_ops_format_bytes ${cache_size}))"
-    return 0
-  fi
-
   mac_ops_log_info "Cleaning gradle cache..."
 
   local _dev_cutoff _dev_sz _dev_item_name _dev_cleaned=0
@@ -396,6 +386,8 @@ _mac_ops_dev_gradle() {
     if ! _mac_ops_fc_guard "${item}" "dev-cleanup" "${_dev_cutoff}"; then
       continue
     fi
+    mac_ops_is_path_safe "${item}" || continue
+    mac_ops_check_size_guard "${item}" || continue
     if mac_ops_ignore_check_path "${item}"; then
       mac_ops_log_debug "User ignore (path): ${item}"
       continue
@@ -406,7 +398,11 @@ _mac_ops_dev_gradle() {
     fi
   done
 
-  if [[ ${_dev_cleaned} -gt 0 ]]; then
+  # Dry-run takes the same per-item path (mac_ops_trash_move only reports)
+  # and states the size of the items that would move, not of the directory
+  if [[ ${_dev_cleaned} -gt 0 && "${MAC_OPS_DRY_RUN}" == "true" ]]; then
+    mac_ops_log_info "[DRY_RUN] Will clean gradle cache: ${gradle_cache} ($(mac_ops_format_bytes ${_dev_cleaned}))"
+  elif [[ ${_dev_cleaned} -gt 0 ]]; then
     MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + _dev_cleaned))
     MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + 1))
     mac_ops_log_info "gradle cache cleanup completed: $(mac_ops_format_bytes ${_dev_cleaned})"
