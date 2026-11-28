@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Nothing was previewed: run PID <pid> holds the run lock (started <age>
   ago)" on stderr and exits 1 instead of exiting 0 having previewed nothing.
   A scheduled run and a real run that meet the lock still exit 0 (#68)
+- `monitor kill` now also skips security software (executable path or name
+  matches the shared security keywords) and the shell it was started from
+  and every parent process of it. Both checks fail closed: when the keyword
+  helper is not loaded or the parent chain cannot be read, nothing is
+  signalled. Before, only the protected-name list was checked (#68)
 
 ### Fixed
 - cache, browser: every item now passes the protected-path check

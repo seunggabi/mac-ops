@@ -1047,9 +1047,13 @@ test_monitor_kill_protected() {
         out=$(print -r -- "${input}" | HOME="${fx}/home" zsh -f -c '
             MAC_OPS_ROOT="$1"; kills="$2"
             export MAC_OPS_HOME="${HOME}/.mac-ops" MAC_OPS_LOG_DIR="${HOME}/.mac-ops/.logs" MAC_OPS_SCHEDULED=false
-            for f in core/config core/logger core/safety utils/format; do source "${MAC_OPS_ROOT}/lib/${f}.zsh"; done
+            for f in core/config core/logger core/safety utils/format utils/security-keywords; do source "${MAC_OPS_ROOT}/lib/${f}.zsh"; done
             source "${MAC_OPS_ROOT}/lib/modules/monitor.zsh"
             ps() {
+                if [[ "$1" == "-p" && "$3 $4" == "-o ppid=" ]]; then
+                    print -r -- "1"
+                    return 0
+                fi
                 if [[ "$1" == "-p" ]]; then
                     case "$2" in
                         101) print -r -- "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer" ;;

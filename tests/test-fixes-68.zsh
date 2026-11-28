@@ -143,6 +143,92 @@ test_dry_run_lock_held() {
 }
 test_dry_run_lock_held
 
+# =============================================================================
+# Fix 4: monitor kill skips security software and the calling shell's own
+# process chain, fail-closed. ps and kill are shell functions over a fake
+# process table (the child shell's $$ and a fake parent 555 are listed as
+# high-memory candidates); kill only records its arguments.
+# Usage: _monitor_kill_fx <input> <kills_file> <mode: normal|nohelper|nochain>
+# =============================================================================
+_monitor_kill_fx() {
+    print -r -- "$1" | zsh -f -c '
+        setopt ERR_EXIT
+        MAC_OPS_ROOT="$1"; kills="$2"; mode="$3"
+        for f in core/config core/logger core/safety utils/format; do source "${MAC_OPS_ROOT}/lib/${f}.zsh"; done
+        [[ "${mode}" == nohelper ]] || source "${MAC_OPS_ROOT}/lib/utils/security-keywords.zsh"
+        source "${MAC_OPS_ROOT}/lib/modules/monitor.zsh"
+        typeset -A EXE PPID_OF
+        EXE=(
+            101 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+            202 /usr/local/bin/my-node-app
+            303 /Applications/FortiClient.app/Contents/MacOS/FortiClient
+            404 /opt/AhnLab/bin/v3daemon
+            555 /usr/local/bin/my-terminal-helper
+            $$ /bin/zsh
+        )
+        PPID_OF=( 101 1 202 1 303 1 404 1 555 1 $$ 555 )
+        [[ "${mode}" == nochain ]] && PPID_OF[$$]=""
+        ps() {
+            if [[ "$1" == "-p" && "$3 $4" == "-o ppid=" ]]; then
+                print -r -- "${PPID_OF[$2]}"; return 0
+            fi
+            if [[ "$1" == "-p" && "$3 $4" == "-o comm=" ]]; then
+                [[ -n "${EXE[$2]}" ]] && print -r -- "${EXE[$2]}"
+                return 0
+            fi
+            if [[ "$1" == "-eo" ]]; then
+                print -r -- "  PID    RSS  %CPU COMM"
+                local k
+                for k in "${(@k)EXE}"; do print -r -- "  ${k} 2097152  1.0 ${EXE[$k]}"; done
+                return 0
+            fi
+            print -r -- "UNEXPECTED_PS $*"; return 1
+        }
+        kill() { print -r -- "$*" >> "${kills}"; return 0; }
+        [[ "$(whence -w kill)" == "kill: function" && "$(whence -w ps)" == "ps: function" ]] || { print REAL_KILL_OR_PS; exit 9; }
+        print -r -- "SELF=$$"
+        mac_ops_monitor_kill 500
+    ' _ "${MAC_OPS_ROOT}" "$2" "$3" 2>&1
+}
+
+test_monitor_kill_guards() {
+    print "[TEST] test_monitor_kill_guards"
+    local fx="${TEST_TMPDIR}/killfx" out self input
+    mkdir -p "${fx}"
+    : > "${fx}/kills"
+    out=$(_monitor_kill_fx all "${fx}/kills" normal)
+    self="${${out#*SELF=}%%$'\n'*}"
+    assert_output_not_contains "${out}" "REAL_KILL_OR_PS" "kill and ps are test functions"
+    assert_output_not_contains "${out}" "UNEXPECTED_PS" "every ps call matches the fake table"
+    assert_eq "$(cat "${fx}/kills")" "-15 202" "all: only the ordinary process (202) gets SIGTERM"
+    assert_output_contains "${out}" "FortiClient (PID 303): security software" "all: FortiClient skipped as security software (name)"
+    assert_output_contains "${out}" "v3daemon (PID 404): security software" "all: /opt/AhnLab/... skipped as security software (path)"
+    assert_output_contains "${out}" "zsh (PID ${self}): this shell or one of its parent processes" "all: the calling shell is skipped"
+    assert_output_contains "${out}" "my-terminal-helper (PID 555): this shell or one of its parent processes" "all: the calling shell's parent is skipped"
+    assert_output_contains "${out}" "WindowServer (PID 101): protected process" "all: protected name still skipped"
+
+    for input in 303 404 555 101; do
+        : > "${fx}/kills"
+        out=$(_monitor_kill_fx "${input}" "${fx}/kills" normal)
+        assert_eq "$(grep -c . "${fx}/kills")" "0" "typed PID ${input}: nothing signalled"
+    done
+    : > "${fx}/kills"
+    out=$(_monitor_kill_fx 202 "${fx}/kills" normal)
+    assert_eq "$(cat "${fx}/kills")" "-15 202" "typed PID 202: ordinary process gets SIGTERM"
+
+    : > "${fx}/kills"
+    out=$(_monitor_kill_fx all "${fx}/kills" nohelper)
+    assert_eq "$(grep -c . "${fx}/kills")" "0" "security helper missing: nothing signalled (fail-closed)"
+    assert_output_contains "${out}" "my-node-app (PID 202): security software check unavailable" "security helper missing: reason shown"
+
+    : > "${fx}/kills"
+    out=$(_monitor_kill_fx all "${fx}/kills" nochain)
+    assert_eq "$(grep -c . "${fx}/kills")" "0" "parent chain unreadable: nothing signalled (fail-closed)"
+    assert_output_contains "${out}" "cannot read the parent processes of this shell" "parent chain unreadable: reason shown"
+    rm -rf -- "${fx}"
+}
+test_monitor_kill_guards
+
 # --- Teardown ---
 rm -rf -- "${TEST_TMPDIR}"
 

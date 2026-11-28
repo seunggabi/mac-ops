@@ -346,6 +346,59 @@ mac_ops_monitor_top() {
 }
 
 # =============================================================================
+# Private: may monitor kill signal this PID? Fail-closed.
+# Returns 0 when the PID may get SIGTERM. Returns 1 (REPLY = the reason) for
+# an unreadable process, a protected name (mac_ops_is_process_protected
+# returns 1 for those), security software by executable path or name (or
+# when the security keyword helper is not loaded), the calling shell or any
+# of its ancestors (or when that chain cannot be read up to PID 1).
+# REPLY_NAME is the short process name ("" when unreadable).
+# Usage: _mac_ops_monitor_kill_allowed <pid>
+# =============================================================================
+_mac_ops_monitor_kill_allowed() {
+  local target="${1}" exe pname cur ppid depth=0
+  REPLY="" REPLY_NAME=""
+  exe=$(ps -p "${target}" -o comm= 2>/dev/null) || exe=""
+  pname="${exe##*/}"
+  REPLY_NAME="${pname}"
+  if [[ -z "${pname}" ]]; then
+    REPLY="process not found or unreadable"
+    return 1
+  fi
+  # mac_ops_is_process_protected returns 1 for a protected process
+  if ! mac_ops_is_process_protected "${pname}" >/dev/null 2>&1; then
+    REPLY="protected process"
+    return 1
+  fi
+  if ! typeset -f _mac_ops_fc_is_security_path >/dev/null 2>&1; then
+    REPLY="security software check unavailable"
+    return 1
+  fi
+  if _mac_ops_fc_is_security_path "${exe}" || _mac_ops_fc_is_security_path "${pname}"; then
+    REPLY="security software"
+    return 1
+  fi
+  # Never the calling shell or one of its ancestors
+  cur="$$"
+  while :; do
+    if [[ "${target}" == "${cur}" ]]; then
+      REPLY="this shell or one of its parent processes"
+      return 1
+    fi
+    (( cur <= 1 )) && break
+    depth=$((depth + 1))
+    ppid=$(ps -p "${cur}" -o ppid= 2>/dev/null) || ppid=""
+    ppid="${ppid//[[:space:]]/}"
+    if [[ ! "${ppid}" =~ ^[0-9]+$ ]] || (( depth > 64 )); then
+      REPLY="cannot read the parent processes of this shell"
+      return 1
+    fi
+    cur="${ppid}"
+  done
+  return 0
+}
+
+# =============================================================================
 # Public: kill high-memory processes interactively
 # Usage: mac_ops_monitor_kill [threshold_MB]
 # =============================================================================
@@ -403,15 +456,14 @@ mac_ops_monitor_kill() {
       return 0
       ;;
     all|ALL)
-      local p
+      local p pname
       for p in "${candidate_pids[@]}"; do
-        local pname
-        pname=$(ps -p "$p" -o comm= 2>/dev/null | awk -F/ '{print $NF}')
-        # mac_ops_is_process_protected returns 1 for a protected process
-        # (and for an empty name), 0 when it may be signalled
-        if ! mac_ops_is_process_protected "${pname}" >/dev/null 2>&1; then
-          printf "  \033[33m⚠\033[0m  Skipping protected process: %s (PID %s)\n" "$pname" "$p"
-        elif kill -15 "$p" 2>/dev/null; then
+        if ! _mac_ops_monitor_kill_allowed "$p"; then
+          printf "  \033[33m⚠\033[0m  Skipping protected process: %s (PID %s): %s\n" "${REPLY_NAME:-unknown}" "$p" "${REPLY}"
+          continue
+        fi
+        pname="${REPLY_NAME}"
+        if kill -15 "$p" 2>/dev/null; then
           printf "  \033[32m✓\033[0m  SIGTERM sent to %s (PID %s)\n" "${pname:-unknown}" "$p"
         else
           printf "  \033[31m✗\033[0m  Failed to kill PID %s (try with sudo)\n" "$p"
@@ -421,15 +473,15 @@ mac_ops_monitor_kill() {
     *)
       if [[ "${input}" =~ ^[0-9]+$ ]]; then
         local pname
-        pname=$(ps -p "$input" -o comm= 2>/dev/null | awk -F/ '{print $NF}')
-        # mac_ops_is_process_protected returns 1 for a protected process
-        # (and for an empty name), 0 when it may be signalled
-        if ! mac_ops_is_process_protected "${pname}" >/dev/null 2>&1; then
-          printf "  \033[33m⚠\033[0m  Skipping protected process: %s (PID %s)\n" "$pname" "$input"
-        elif kill -15 "$input" 2>/dev/null; then
-          printf "  \033[32m✓\033[0m  SIGTERM sent to %s (PID %s)\n" "${pname:-unknown}" "$input"
+        if ! _mac_ops_monitor_kill_allowed "$input"; then
+          printf "  \033[33m⚠\033[0m  Skipping protected process: %s (PID %s): %s\n" "${REPLY_NAME:-unknown}" "$input" "${REPLY}"
         else
-          printf "  \033[31m✗\033[0m  Failed to kill PID %s (try with sudo)\n" "$input"
+          pname="${REPLY_NAME}"
+          if kill -15 "$input" 2>/dev/null; then
+            printf "  \033[32m✓\033[0m  SIGTERM sent to %s (PID %s)\n" "${pname:-unknown}" "$input"
+          else
+            printf "  \033[31m✗\033[0m  Failed to kill PID %s (try with sudo)\n" "$input"
+          fi
         fi
       else
         printf "  \033[31m✗\033[0m  Invalid input: %s\n" "$input"
