@@ -82,7 +82,8 @@ Commands:
   monitor unsetup  Uninstall launchd agent
   status           Show health (last run, its exit status, errors, warnings,
                    data items moved, agents loaded/overdue), trash and disk
-  restore <path>   Restore from trash to original location
+  restore <path>   Restore from trash to original location (write a path
+                   that starts with - as ./-name)
   restore --run <run-id>, restore --run=<run-id>
                    Restore every item of one run that is still in the trash
                    (refuses items whose original location exists again)

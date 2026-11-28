@@ -100,7 +100,7 @@ This matches `mac-ops help`. The last column says what each command changes on d
 | `monitor collect` | Record one memory/CPU snapshot | Appends to `~/.mac-ops/monitor/<date>.csv`, deletes its own CSVs older than 7 days |
 | `monitor setup` / `unsetup` | Install or remove the snapshot agent (every 5 minutes) | Writes or removes `~/Library/LaunchAgents/com.mac-ops.monitor.plist` and loads or unloads it |
 | `status` | Health, trash and disk status, agent paths | Read-only |
-| `restore <path>` | Put one item back from the trash | Moves it back, refuses if the original location exists |
+| `restore <path>` | Put one item back from the trash (write a path that starts with `-` as `./-name`) | Moves it back, refuses if the original location exists |
 | `restore --run <run-id>` (or `--run=<run-id>`) | Put back every item of one run that is still in the trash | Same, item by item |
 | `runs [N]` | List the last N runs (default 20) | Read-only |
 | `list-trash` | List the trash with expiry times | Read-only |

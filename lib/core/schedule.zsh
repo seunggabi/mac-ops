@@ -324,10 +324,12 @@ mac_ops_schedule_install() {
     MAC_OPS_SCHEDULE[program]="${bin_path}"
     launchctl unload "${plist_dst}" 2>/dev/null || true
     if [[ "${had_old}" == "true" ]]; then
-      if mv -f -- "${prev_plist}" "${plist_dst}" 2>/dev/null && _mac_ops_schedule_load "${plist_dst}" "${label}"; then
+      if ! mv -f -- "${prev_plist}" "${plist_dst}" 2>/dev/null; then
+        # Keep the copy: it is the only one left of the previous plist
+        mac_ops_log_error "launchctl load failed for the new ${plist_dst} (${load_err}), and the previous plist could not be put back; the agent is NOT running. A copy of the previous plist is kept at ${prev_plist}. Fix the cause, then install it again"
+      elif _mac_ops_schedule_load "${plist_dst}" "${label}"; then
         mac_ops_log_error "launchctl load failed for the new ${plist_dst} (${load_err}); the previous plist was put back and loaded again, so the agent runs as before the install. Fix the cause, then install it again"
       else
-        rm -f -- "${prev_plist}"
         mac_ops_log_error "launchctl load failed for the new ${plist_dst} (${load_err}), and the previous plist could not be loaded again; the agent is NOT running. Fix the cause, then install it again"
       fi
     else

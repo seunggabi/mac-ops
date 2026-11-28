@@ -196,6 +196,12 @@ test_install_write_beside() {
     assert_eq "$([[ -e "${fx}/a/lctl/com.mac-ops.cleanup" ]] && print loaded)" "loaded" "read-only old plist: agent loaded"
     assert_eq "$(stat -f %Lp "${p}")" "644" "new plist has mode 644"
     assert_eq "$(print -l "${la}"/.*(N) | grep -c .)" "0" "read-only old plist: no temp file left beside it"
+    # The temp file is created beside the destination, never under TMPDIR
+    out=$(_sched_fx "${fx}/a" '
+        mktemp() { print -r -- "MKTEMP $*" >> "${HOME}/mktemp.log"; command mktemp "$@"; }
+        mac_ops_schedule_install cleanup >/dev/null 2>&1')
+    assert_output_contains "$(cat "${fx}/a/mktemp.log" 2>/dev/null)" "MKTEMP ${la}/.com.mac-ops.cleanup.plist.new." "temp plist is created in the LaunchAgents directory"
+    assert_output_not_contains "$(cat "${fx}/a/mktemp.log" 2>/dev/null)" "MKTEMP ${fx}/a/tmp/" "temp plist is not created under TMPDIR"
 
     # (b) no temp file can be created beside the destination: nothing changes
     la="${fx}/b/Library/LaunchAgents"; p="${la}/com.mac-ops.cleanup.plist"
@@ -260,6 +266,19 @@ test_install_load_failure() {
     assert_output_contains "${out}" "could not be loaded again; the agent is NOT running" "reinstall, nothing loads: says the agent is not running"
     assert_eq "$(cat "${p}")" "OLD" "reinstall, nothing loads: previous plist back in place"
     assert_eq "$(print -l "${la}"/.*(N) | grep -c .)" "0" "reinstall, nothing loads: no temp file left"
+
+    # (c2) the new plist does not load and the previous one cannot be moved
+    #      back: its copy is kept and named
+    la="${fx}/c2/Library/LaunchAgents"
+    _sched_old "${fx}/c2" cleanup
+    out=$(LCTL_LOAD_FAIL=once _sched_fx "${fx}/c2" '
+        mv() { [[ "${@[-2]}" == *.prev.* ]] && return 1; command mv "$@"; }
+        mac_ops_schedule_install cleanup; print -r -- "rc=$?"')
+    assert_output_contains "${out}" "rc=1" "previous plist cannot be put back: install fails"
+    local copy=("${la}"/.com.mac-ops.cleanup.plist.prev.*(N))
+    assert_eq "${#copy[@]}" "1" "previous plist cannot be put back: its copy is kept"
+    assert_eq "$(cat "${copy[1]}" 2>/dev/null)" "OLD" "previous plist cannot be put back: the copy holds the previous plist"
+    assert_output_contains "${out}" "A copy of the previous plist is kept at ${copy[1]}" "previous plist cannot be put back: ERROR names the copy"
 
     # (d) success removes the copy of the previous plist
     la="${fx}/d/Library/LaunchAgents"
