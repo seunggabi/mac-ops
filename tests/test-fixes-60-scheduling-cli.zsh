@@ -422,6 +422,72 @@ test_install_fda_hint() {
 }
 test_install_fda_hint
 
+# =============================================================================
+# Item 7: argument parsing. _mac_ops_main (and the helper it uses) is
+# extracted from bin/mac-ops into a child zsh under ERR_EXIT; every command
+# function is a stub that prints its name and arguments, so no command runs.
+# Usage: _parse <args...>  -> "<output>|rc=<rc>"
+# =============================================================================
+_parse() {
+    zsh -f -c '
+        setopt ERR_EXIT PIPE_FAIL
+        typeset -gA MAC_OPS_CLI_OVERRIDES
+        MAC_OPS_DRY_RUN=false MAC_OPS_SCHEDULED=false
+        for f in run analyze monitor status restore runs list_trash purge install uninstall config; do
+            functions[_mac_ops_cmd_${f}]="print -r -- \"CMD ${f} [\$*] dry=\${MAC_OPS_DRY_RUN} sched=\${MAC_OPS_SCHEDULED}\""
+        done
+        _mac_ops_agent_bin_path() { print -r -- "CMD agent-bin-path [$*]"; }
+        _mac_ops_show_help() { print HELP; }
+        _mac_ops_show_version() { print VERSION; }
+        source <(sed -n -e "/^_mac_ops_claim_command() {/,/^}/p" -e "/^_mac_ops_main() {/,/^}/p" "$1/bin/mac-ops")
+        shift
+        _mac_ops_main "$@"
+    ' _ "${MAC_OPS_ROOT}" "$@" 2>&1
+    print -r -- "|rc=$?"
+}
+
+test_cli_parsing() {
+    print "[TEST] test_cli_parsing"
+    local out
+    # Help wins wherever it is given
+    for args in "restore -h" "restore --help" "status help" "-h monitor" "monitor --help" "runs 5 --help" "status runs --help"; do
+        out=$(_parse ${=args})
+        assert_eq "${out}" "HELP
+|rc=0" "'${args}': prints help, runs nothing"
+    done
+    # Several command words: an error naming both, nothing runs
+    for args in "status runs" "analyze purge" "list-trash run" "status -v" "restore /x status"; do
+        out=$(_parse ${=args})
+        assert_output_contains "${out}" "[ERROR] More than one command" "'${args}': refused"
+        assert_output_not_contains "${out}" "CMD " "'${args}': no command runs"
+        assert_output_contains "${out}" "|rc=1" "'${args}': exits 1"
+    done
+    # What the agents and documented usage depend on still parses
+    assert_eq "$(_parse run --scheduled)" "CMD run [] dry=false sched=true
+|rc=0" "run --scheduled (cleanup agent)"
+    assert_eq "$(_parse monitor collect)" "CMD monitor [collect] dry=false sched=false
+|rc=0" "monitor collect (monitor agent)"
+    assert_eq "$(_parse monitor -h)" "CMD monitor [-h] dry=false sched=false
+|rc=0" "monitor -h is the hourly view"
+    assert_eq "$(_parse monitor setup --dry-run)" "CMD monitor [setup] dry=true sched=false
+|rc=0" "monitor setup --dry-run"
+    assert_eq "$(_parse --dry-run run)" "CMD run [] dry=true sched=false
+|rc=0" "--dry-run run"
+    assert_eq "$(_parse)" "CMD run [] dry=false sched=false
+|rc=0" "no argument runs run"
+    assert_eq "$(_parse restore /a/b --dry-run)" "CMD restore [/a/b ] dry=true sched=false
+|rc=0" "restore <path> --dry-run"
+    assert_eq "$(_parse restore --run 20261128T101500-1)" "CMD restore [ 20261128T101500-1] dry=false sched=false
+|rc=0" "restore --run <id>"
+    assert_eq "$(_parse runs 5)" "CMD runs [5] dry=false sched=false
+|rc=0" "runs 5"
+    assert_eq "$(_parse -v)" "VERSION
+|rc=0" "-v prints the version"
+    assert_eq "$(_parse version)" "VERSION
+|rc=0" "version prints the version"
+}
+test_cli_parsing
+
 # --- Teardown ---
 rm -rf -- "${TEST_TMPDIR}"
 

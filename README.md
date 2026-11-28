@@ -107,7 +107,7 @@ This matches `mac-ops help`. The last column says what each command changes on d
 | `purge` | Delete expired trash items now | **Permanently deletes** expired items |
 | `install` / `uninstall` | Enable or disable the hourly job | Writes or removes `~/Library/LaunchAgents/com.mac-ops.cleanup.plist` and loads or unloads it |
 | `config` | Every setting with its effective value and source | Read-only |
-| `help` (`-h`, `--help`), `version` (`-v`, `--version`) | Help text, version | Read-only |
+| `help` (`-h`, `--help`), `version` (`-v`, `--version`) | Help text, version. Help given anywhere on the command line (`restore -h`, `status --help`) prints the help and runs nothing; two command words (`status runs`) are an error | Read-only |
 
 Options: `--dry-run` (preview; also honoured by `restore`, `purge`, `install`, `uninstall` and `monitor setup` / `unsetup`), `--module=NAME` (run only that module, even when it is disabled), `--verbose`, `--force` (ignore the size guard), and `--scheduled` (set by launchd).
 

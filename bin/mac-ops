@@ -63,6 +63,8 @@ mac-ops - macOS optimization CLI tool
 
 Usage:
   mac-ops [command] [options]
+  One command per call (two command words are an error). help, -h or
+  --help anywhere prints this help and runs nothing.
 
 Commands:
   run              Run cleanup (default command)
@@ -527,8 +529,28 @@ _mac_ops_cmd_config() {
 # =============================================================================
 # CLI parsing and main
 # =============================================================================
+
+# -----------------------------------------------------------------------------
+# Record the command word <word> in _mac_ops_main's command / command_given.
+# A second command word is recorded in command_conflict; _mac_ops_main
+# refuses it after parsing unless help was asked for (before, the last
+# command word silently won).
+# Usage: _mac_ops_claim_command <word>
+# -----------------------------------------------------------------------------
+_mac_ops_claim_command() {
+  if [[ -n "${command_given}" ]]; then
+    [[ -n "${command_conflict}" ]] || command_conflict="'${command_given}' and '${1}'"
+    return 0
+  fi
+  command="${1}"
+  command_given="${1}"
+  return 0
+}
+
+# Help (help, -h, --help) wins wherever it is given and runs nothing else;
+# after "monitor", -h means --hours, but --help is still help.
 _mac_ops_main() {
-  local command="run"
+  local command="run" command_given="" command_conflict="" show_help=false
   local module_name=""
   local restore_path=""
   local restore_run=""
@@ -538,12 +560,16 @@ _mac_ops_main() {
   # Parse arguments
   while [[ $# -gt 0 ]]; do
     case "${1}" in
-      run|analyze|status|list-trash|purge|install|uninstall|config|help|version)
-        command="${1}"
+      help)
+        show_help=true
+        shift
+        ;;
+      run|analyze|status|list-trash|purge|install|uninstall|config|version)
+        _mac_ops_claim_command "${1}"
         shift
         ;;
       monitor)
-        command="monitor"
+        _mac_ops_claim_command monitor
         shift
         # Capture remaining args as monitor subcommand (top/kill/collect/--hours)
         # --dry-run is a global option: honour it here too, so
@@ -554,6 +580,8 @@ _mac_ops_main() {
           if [[ "${monitor_arg}" == "--dry-run" ]]; then
             MAC_OPS_DRY_RUN=true
             MAC_OPS_CLI_OVERRIDES[MAC_OPS_DRY_RUN]=true
+          elif [[ "${monitor_arg}" == "--help" ]]; then
+            show_help=true
           else
             monitor_subcmd+=("${monitor_arg}")
           fi
@@ -562,16 +590,17 @@ _mac_ops_main() {
         ;;
       __agent-bin-path)
         # Internal (tests): print the path install would write for <script>
-        command="__agent-bin-path"
+        _mac_ops_claim_command "__agent-bin-path"
         shift
         restore_path="${1:-}"
         set --
         ;;
       restore)
-        command="restore"
+        _mac_ops_claim_command restore
         shift
-        # Capture path argument after restore (or --run <run-id>, below)
-        if [[ $# -gt 0 && "${1}" != --* ]]; then
+        # Capture path argument after restore (or --run <run-id>, below).
+        # An argument starting with - is an option (-h is help), not a path
+        if [[ $# -gt 0 && "${1}" != -* ]]; then
           restore_path="${1}"
           shift
         fi
@@ -590,7 +619,7 @@ _mac_ops_main() {
         shift
         ;;
       runs)
-        command="runs"
+        _mac_ops_claim_command runs
         shift
         if [[ $# -gt 0 && "${1}" =~ ^[0-9]+$ ]]; then
           runs_count="${1}"
@@ -621,11 +650,11 @@ _mac_ops_main() {
         shift
         ;;
       --help|-h)
-        command="help"
+        show_help=true
         shift
         ;;
       --version|-v)
-        command="version"
+        _mac_ops_claim_command version
         shift
         ;;
       *)
@@ -635,6 +664,15 @@ _mac_ops_main() {
         ;;
     esac
   done
+
+  if [[ "${show_help}" == "true" ]]; then
+    _mac_ops_show_help
+    return 0
+  fi
+  if [[ -n "${command_conflict}" ]]; then
+    print -r -- "[ERROR] More than one command: ${command_conflict}. Give one command (see: mac-ops help)" >&2
+    return 1
+  fi
 
   if [[ -n "${restore_run}" && "${command}" != "restore" ]]; then
     print -- "[ERROR] --run is only valid with restore: mac-ops restore --run <run-id>" >&2
@@ -678,9 +716,6 @@ _mac_ops_main() {
       ;;
     config)
       _mac_ops_cmd_config
-      ;;
-    help)
-      _mac_ops_show_help
       ;;
     version)
       _mac_ops_show_version

@@ -128,6 +128,11 @@ agent install and uninstall.
 - `install`: the Full Disk Access hint names the program the agent runs and,
   when it is a script, its `#!` interpreter (`/bin/zsh`), because macOS may
   attribute a script's file access to the interpreter (#60)
+- Argument parsing: `restore -h` printed nothing useful (it took `-h` as the
+  path); `-h`, `--help` or `help` anywhere now prints the help and runs
+  nothing (also `-h monitor` and `monitor --help`; `monitor -h` stays the
+  hourly view). Two command words (`status purge`) are refused with exit 1
+  instead of the last one running (#60)
 
 ## [1.5.1] - 2026-11-29
 
