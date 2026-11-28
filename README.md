@@ -1,44 +1,186 @@
 # mac-ops
 
-**Safe, zero-dependency macOS system optimizer with 72-hour recovery.**
+**Hourly macOS cleanup that is safe by default: old caches, temp files and logs go to its own trash for 72 hours, and anything riskier is only reported.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
-[![GitHub Stars](https://img.shields.io/github/stars/seunggabi/mac-ops?style=social)](https://github.com/seunggabi/mac-ops/stargazers)
-[![macOS](https://img.shields.io/badge/macOS-13%2B-black?logo=apple)](https://github.com/seunggabi/mac-ops)
+[![CI](https://github.com/seunggabi/mac-ops/actions/workflows/ci.yml/badge.svg)](https://github.com/seunggabi/mac-ops/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/seunggabi/mac-ops?color=blue)](https://github.com/seunggabi/mac-ops/releases)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](https://github.com/seunggabi/mac-ops)
-[![Tests](https://img.shields.io/badge/tests-108%2B%20passed-brightgreen)](https://github.com/seunggabi/mac-ops)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 
----
+mac-ops is a zsh CLI with no dependencies outside macOS. Once you enable it, launchd runs it every hour. With the default settings:
 
-## Demo
-
-<!-- Record with: cd mac-ops && vhs demo/demo.tape -->
-
-<p align="center"><img src="demo/demo.gif" alt="mac-ops demo" width="720"></p>
+- **It moves to its trash** (modules `cache`, `tmp`, `log`, `orphan-app`): caches in `~/Library/Caches` of apps that are not installed or running, untouched for 30 days, temp files you own under `/private/var/folders` and old crash reports, logs older than 7 days and diagnostic reports older than 30 days, and the caches and saved window state of apps you have removed. Items that are open, belong to a running app, were used recently or belong to security software are skipped.
+- **It only reports**: settings and data folders of removed apps (`~/Library/Application Support`, `Preferences`, `Containers`, `HTTPStorages`, `WebKit`). They move only if you set `Modules.orphan-app-cleanup.DataAction` to `trash`.
+- **It leaves off**: `brew` (deletes permanently), `dev`, `browser`, `docker`, `zombie` and `orphan`. Even when enabled, `docker`, `zombie` and `orphan` only report until you choose their action.
+- **You can undo it**: moved items stay in `~/.mac-ops/.trash/` for 72 hours. `mac-ops restore <path>` puts one back, and `mac-ops restore --run <run-id>` puts back everything one run moved.
 
 ## Quick Start
 
 ```bash
-# Install via Homebrew
-brew install seunggabi/tap/mac-ops
+brew install seunggabi/tap/mac-ops   # 1. install
+mac-ops run --dry-run                # 2. preview: lists what a run would move, moves nothing
+mac-ops install                      # 3. enable the hourly job
 ```
 
-Or clone from source:
+Read the preview before step 3. For the scheduled job, macOS may require Full Disk Access (see [Full Disk Access](#full-disk-access-permission-required)).
+
+From source instead of Homebrew:
 
 ```bash
 git clone https://github.com/seunggabi/mac-ops.git
 cd mac-ops
-chmod +x bin/mac-ops
 export PATH="$PWD/bin:$PATH"  # or use ./bin/mac-ops instead of mac-ops
 ```
 
-First run:
+## What a run looks like
 
+These examples are assembled from the output formats in v1.5.0 and its test fixtures. They were not captured from a real machine; paths, times, sizes and run IDs are made up.
+
+**Preview** (`mac-ops run --dry-run`, excerpt; a before/after report follows):
+
+```
+[2026-11-28 10:15:02] [INFO] Starting parallel execution of file cleanup modules (timeout: 300s per module)
+[2026-11-28 10:15:02] [INFO] Module brew-cleanup is disabled, skipped. To enable it set Modules.brew-cleanup.Enabled to true in /Users/you/.mac-ops/config.plist, or MAC_OPS_MODULE_BREW_CLEANUP_ENABLED=true (run once: mac-ops run --module=brew)
+[2026-11-28 10:15:04] [INFO] [DRY_RUN] Will move to trash: /Users/you/Library/Caches/com.example.OldApp (reason: cache-expired)
+[2026-11-28 10:15:05] [INFO] [DRY_RUN] Will move to trash: /Users/you/Library/Logs/ExampleApp/sync.log (reason: log-expired)
+[2026-11-28 10:15:07] [INFO] Orphan app data reported, not moved: /Users/you/Library/Application Support/com.example.RemovedApp (settings/data location, set MAC_OPS_ORPHAN_APP_DATA_ACTION=trash to move)
+```
+
+**Result** (`mac-ops status`, the health section at the top):
+
+```
+=== Health ===
+Last run:         2026-11-28T10:15:00Z UTC (20261128T101500-12345, scheduled)
+Exit status:      0 (ok)
+Errors/warnings:  0 errors, 2 warnings
+Data items moved: 0 (settings/app data)
+Run lock:         none
+Agent com.mac-ops.cleanup: loaded
+Agent com.mac-ops.monitor: not installed
+
+=== mac-ops Trash Status ===
+Total items: 12
+Total size:  1.4GB (indexed; moved to trash, pending purge - not reclaimed yet)
+On disk:     1.4GB (du of /Users/you/.mac-ops/.trash)
+```
+
+When the last scheduled run failed, the agent is not loaded, or the job is overdue, the first line is an `[ALERT] ...` line instead.
+
+**History** (`mac-ops runs`):
+
+```
+RUN ID                   STARTED (UTC)         STATUS         ITEMS   DATA ERRORS  WARNS
+20261128T111500-23456    2026-11-28T11:15:00Z  ok                 3      0      0      0
+20261128T101500-12345    2026-11-28T10:15:00Z  ok                12      0      0      2
+20261128T091500-11211    2026-11-28T09:15:00Z  failed(1)          0      0      1      0
+```
+
+**Undo** (`mac-ops restore --run 20261128T101500-12345 --dry-run`, then without `--dry-run`):
+
+```
+WOULD RESTORE: /Users/you/Library/Caches/com.example.OldApp
+WOULD RESTORE: /Users/you/Library/Logs/ExampleApp/sync.log
+...
+Run 20261128T101500-12345: 12 would be restored, 0 refused, 0 failed, 0 no longer in the trash
+```
+
+A real restore prints `RESTORED: <path>` for each item. It prints `REFUSED (destination exists): <path>` for an item whose original location exists again, leaves that item in the trash, and exits non-zero.
+
+## Command reference
+
+This matches `mac-ops help` in v1.5.0. The last column says what each command changes on disk or which processes it signals. Apart from that, most commands create `~/.mac-ops` if it is missing and append to its log; `status`, `runs`, `list-trash`, `help` and `version` write nothing.
+
+| Command | What it does | Changes |
+|---|---|---|
+| `run` | Run the enabled modules (the default command) | Moves items to the trash and purges expired trash items. Opt-in only: `brew` and Docker `prune` delete permanently, `zombie`/`orphan` with an action send signals |
+| `run --dry-run` | Preview a run | Nothing moved, deleted or signalled |
+| `analyze` | Disk space report of the cleanup targets | Read-only |
+| `monitor` / `monitor --hours` | Memory and CPU dashboard from the 7-day history | Read-only |
+| `monitor top [N]` | Top N processes by memory (default 10) | Read-only |
+| `monitor kill [M]` | List processes using more than M MB (default 500); asks which PIDs to end | Sends SIGTERM to the PIDs you enter (never to protected processes) |
+| `monitor collect` | Record one memory/CPU snapshot | Appends to `~/.mac-ops/monitor/<date>.csv`, deletes its own CSVs older than 7 days |
+| `monitor setup` / `unsetup` | Install or remove the snapshot agent (every 5 minutes) | Writes or removes `~/Library/LaunchAgents/com.mac-ops.monitor.plist` and loads or unloads it |
+| `status` | Health, trash and disk status, agent paths | Read-only |
+| `restore <path>` | Put one item back from the trash | Moves it back, refuses if the original location exists |
+| `restore --run <run-id>` | Put back every item of one run that is still in the trash | Same, item by item |
+| `runs [N]` | List the last N runs (default 20) | Read-only |
+| `list-trash` | List the trash with expiry times | Read-only |
+| `purge` | Delete expired trash items now | **Permanently deletes** expired items |
+| `install` / `uninstall` | Enable or disable the hourly job | Writes or removes `~/Library/LaunchAgents/com.mac-ops.cleanup.plist` and loads or unloads it |
+| `config` | Every setting with its effective value and source | Read-only |
+| `help`, `version` | Help text, version | Read-only |
+
+Options: `--dry-run` (preview; also honoured by `restore`, `purge`, `install`, `uninstall` and `monitor setup` / `unsetup`), `--module=NAME` (run only that module, even when it is disabled), `--verbose`, `--force` (ignore the size guard), and `--scheduled` (set by launchd).
+
+Modules: `cache`, `tmp`, `log`, `zombie`, `orphan`, `orphan-app`, `brew`, `dev`, `docker`, `browser`. Enabled by default: `cache`, `tmp`, `log` and `orphan-app`.
+
+## Usage examples
+
+**Before trusting a new install or a changed setting**, preview a run and read every path it would move:
 ```bash
-mac-ops run --dry-run   # Preview what will be cleaned
-mac-ops analyze          # Disk space report
-mac-ops run              # Execute cleanup
+mac-ops run --dry-run
+```
+
+**Run one module once**, for example after closing a large app:
+```bash
+mac-ops run --module=cache --dry-run
+mac-ops run --module=cache
+```
+
+**See what the last runs did, and undo one** when something you needed was moved:
+```bash
+mac-ops runs
+mac-ops restore --run 20261128T101500-12345 --dry-run
+mac-ops restore --run 20261128T101500-12345
+```
+
+**Look at the trash and free its space** (only items whose 72 hours have passed are deleted):
+```bash
+mac-ops list-trash
+mac-ops restore ~/Library/Caches/com.example.OldApp   # one item back
+mac-ops purge                                          # delete expired items now
+```
+
+**Turn the hourly job on or off:**
+```bash
+mac-ops install
+mac-ops uninstall
+```
+
+**Turn on an opt-in module, and back off.** The scheduled job reads only config.plist, so make lasting changes there:
+```bash
+mkdir -p ~/.mac-ops
+cp "$(brew --prefix)/opt/mac-ops/libexec/config/default.plist" ~/.mac-ops/config.plist   # once
+plutil -replace Modules.dev-cleanup.Enabled -bool true ~/.mac-ops/config.plist           # on
+plutil -replace Modules.dev-cleanup.Enabled -bool false ~/.mac-ops/config.plist          # off
+mac-ops config | grep DEV                                                                # check
+```
+For one manual run, the environment variable does the same: `MAC_OPS_MODULE_DEV_CLEANUP_ENABLED=true mac-ops run --dry-run`. Opt-in actions use the same steps, for example `plutil -replace Modules.orphan-app-cleanup.DataAction -string trash ~/.mac-ops/config.plist` (back to `report` to undo).
+
+**Keep something away from mac-ops** with the ignore file:
+```bash
+cat >> ~/.mac-ops/ignore <<'IGNORE'
+[path]
+~/work/.cache
+[bundle]
+com.example.*
+[process]
+my-dev-server
+IGNORE
+```
+
+**Check health after `brew upgrade mac-ops`**. When `status` reports an agent as BROKEN or STALE, re-register it:
+```bash
+mac-ops status
+mac-ops uninstall && mac-ops install                  # cleanup agent
+mac-ops monitor unsetup && mac-ops monitor setup      # monitor agent
+```
+
+**Watch memory and CPU:**
+```bash
+mac-ops monitor setup     # record a snapshot every 5 minutes
+mac-ops monitor           # 7-day dashboard
+mac-ops monitor --hours   # hourly sparklines
+mac-ops monitor top 20
 ```
 
 ## Why mac-ops
@@ -108,74 +250,7 @@ mac-ops install
 | Process cleanup | ✅ | ❌ | ❌ | Manual |
 | Disk analysis | ✅ | ✅ | ✅ | Manual |
 
-## Usage
-
-### Basic Commands
-
-```bash
-# Preview (dry-run) - Check cleanup targets without actual deletion
-mac-ops run --dry-run
-
-# Execute cleanup
-mac-ops run
-
-# Run specific module only
-mac-ops run --module=cache
-mac-ops run --module=browser
-mac-ops run --module=docker
-
-# Disk space analysis report
-mac-ops analyze
-
-# Verbose logging
-mac-ops run --verbose
-```
-
-> Available modules: `cache`, `tmp`, `log`, `zombie`, `orphan`, `orphan-app`, `brew`, `dev`, `docker`, `browser`
-
-### Monitor
-
-```bash
-# Memory & CPU dashboard with 7-day history
-mac-ops monitor
-
-# Hourly sparkline view (24h breakdown per day)
-mac-ops monitor --hours
-
-# Show top N processes by memory usage (default: 10)
-mac-ops monitor top 20
-
-# List processes using more than M MB (default: 500) and send SIGTERM to the PIDs you enter
-mac-ops monitor kill 1000
-
-# Record a memory/CPU snapshot manually
-mac-ops monitor collect
-```
-
-History is stored as CSV in `~/.mac-ops/monitor/YYYY-MM-DD.csv` and auto-purged after 7 days.
-
-### Trash Management
-
-```bash
-# List trash contents
-mac-ops list-trash
-
-# Restore accidentally deleted files
-mac-ops restore ~/Library/Caches/com.important.app
-
-# List recent runs (time, exit status, items moved, data items moved)
-mac-ops runs
-
-# Undo a whole run: restore every item of it that is still in the trash
-mac-ops restore --run 20261128T101500-12345 --dry-run
-mac-ops restore --run 20261128T101500-12345
-
-# Immediately purge expired items
-mac-ops purge
-
-# Check current status (health, trash, disk usage, launchd status)
-mac-ops status
-```
+## Trash, runs and restore in detail
 
 `mac-ops status` starts with a health section read from the newest run manifest: last run time, its exit status, how many ERROR and WARN lines it logged, how many settings/app-data items it moved, and whether the `com.mac-ops.cleanup` and `com.mac-ops.monitor` agents are loaded (`launchctl list <label>`). When the last scheduled run failed, the cleanup agent is installed but not loaded, or it has not run for more than three intervals (`StartInterval` of the installed plist; for `StartCalendarInterval` the period of its coarsest field: Month a year, Day 31 days, Weekday a week, Hour a day, Minute an hour), the **first line** of the output is an `[ALERT] ...` line saying so. `status` is read-only.
 
@@ -188,19 +263,6 @@ Before every purge the trash is reconciled with its index. An item that is on di
 `--dry-run` changes nothing on disk for `purge`, `restore`, `install`, `uninstall` and `monitor setup` / `unsetup`: no deletion, no index write, no plist migration, no lock file, no `lsof` cache. Every skipped action is logged as `[DRY_RUN] Will ...`. `list-trash` and `status` never write (they do not migrate legacy metadata or create a missing index). The index is serialized with an fcntl lock (`zsh/system` `zsystem flock` on `.index.flock`), which the kernel releases when its owner exits, so a live owner can never lose it to another process.
 
 Moves into the trash are all-or-nothing: a same-volume move is a single atomic rename; if a rename is not possible the copy is verified (entry count and total size) before the source is removed, and on any failure the source stays untouched and the partial copy is removed. Right before the source is removed it is checked again; if it changed after the copy, the source is kept and the trashed copy is removed. A file, or a directory with anything inside it, that a running process has open is not moved (for example a sqlite database in use). If that cannot be determined because `lsof` is missing or fails, nothing is moved and an error is logged. The check uses one cached `lsof` list per run; set `MAC_OPS_TRASH_SKIP_OPEN_DIRS=false` to disable it.
-
-### Miscellaneous
-
-```bash
-# Check current configuration
-mac-ops config
-
-# Check version
-mac-ops version
-
-# Show help
-mac-ops help
-```
 
 ## Configuration
 
