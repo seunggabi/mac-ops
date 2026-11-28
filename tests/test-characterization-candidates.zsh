@@ -148,6 +148,371 @@ assert_contains "${CASE_MOVES}" "${LOGS}/com.example.running/cx_runapp.log|" "lo
 
 print ""
 
+# =============================================================================
+# tmp-cleanup (/tmp, /private/var/folders, CrashReporter)
+# =============================================================================
+TMPR="${MAC_OPS_TMP_DIR}"
+VFU="${MAC_OPS_VAR_FOLDERS_DIR}/ab/cd"
+CRASH="${HOME}/Library/Application Support/CrashReporter"
+
+build_tmp_fixture() {
+    char_discard "${TMPR}"; char_discard "${MAC_OPS_VAR_FOLDERS_DIR}"; char_discard "${CRASH}"
+    make_file "${TMPR}/cx_plain.tmp"                          # old top-level file: moved
+    make_file "${TMPR}/cx_toonew.tmp"                         # fresh: not a candidate
+    make_file "${TMPR}/cxdir_plain/cx_inner.tmp"              # old file in an old folder: moved
+    make_file "${TMPR}/AhnLab-cx/cx_secfile.tmp"              # security keyword in the top-level item
+    make_file "${TMPR}/cx_ign.tmp"                            # user ignore rule
+    make_file "${TMPR}/cx_open.tmp"                           # held open
+    make_file "${TMPR}/cx_big.tmp" 200                        # over the size guard
+    make_file "${TMPR}/cx_wl.tmp"                             # whitelisted path
+    make_file "${TMPR}/claude-cx/scratch/cx_agent.tmp"        # agent scratch directory
+    make_file "${TMPR}/com.apple.cx/cx_apple.tmp"             # com.apple.* item
+    make_file "${TMPR}/com.example.running/cx_runfile.tmp"    # folder named after a running app
+    make_file "${TMPR}/cxdir_mixed/cx_mixold.tmp"             # old file next to a fresh one
+    make_file "${TMPR}/cxdir_mixed/cx_mixnew.tmp"
+    make_file "${VFU}/T/cx_vfplain.tmp"                       # old var-folders file: moved
+    make_file "${VFU}/C/com.example.running/cx_vfrun.tmp"     # running app's per-app folder
+    make_file "${CRASH}/cx_crash.plist"                       # old crash report (data area)
+    make_old "${TMPR}"; make_old "${MAC_OPS_VAR_FOLDERS_DIR}"; make_old "${CRASH}"
+    touch "${TMPR}/cx_toonew.tmp" "${TMPR}/cxdir_mixed/cx_mixnew.tmp"
+}
+
+case_tmp() {
+    char_record_trash
+    CHAR_LSOF_OPEN="${TMPR}/cx_open.tmp"
+    CHAR_BUNDLES="com.example.running"
+    MAC_OPS_WHITELIST+=("${TMPR}/cx_wl.tmp")
+    mac_ops_tmp_cleanup
+}
+
+print "[TEST] tmp_candidates"
+for mode in true false; do
+    build_tmp_fixture
+    MAC_OPS_DRY_RUN=${mode} char_case case_tmp
+    assert_no_unexpected "tmp (dry-run=${mode})"
+    assert_set "${CASE_MOVES}" "${TMPR}/cx_plain.tmp|tmp-expired|tmp-cleanup
+${TMPR}/cxdir_plain/cx_inner.tmp|tmp-expired|tmp-cleanup
+${VFU}/T/cx_vfplain.tmp|var-folders-expired|tmp-cleanup
+${CRASH}/cx_crash.plist|crash-report-expired|tmp-cleanup" "tmp (dry-run=${mode}): exact candidate set"
+done
+assert_first_line cx_secfile.tmp "[DEBUG] Protected, skipped (tmp-cleanup): ${TMPR}/AhnLab-cx/cx_secfile.tmp (reason: top-level item ${TMPR}/AhnLab-cx: in use or protected)" "tmp: file in a security item, first line"
+assert_first_line AhnLab-cx "[DEBUG] Protected, skipped (tmp-cleanup): ${TMPR}/AhnLab-cx (reason: security software path)" "tmp: security top-level item, first line"
+assert_first_line cx_open.tmp "[DEBUG] Protected, skipped (tmp-cleanup): ${TMPR}/cx_open.tmp (reason: open by a running process)" "tmp: open item, first line"
+assert_first_line cx_wl.tmp "[WARN] Protected path: ${TMPR}/cx_wl.tmp (rule: ${TMPR}/cx_wl.tmp)" "tmp: whitelisted item, first line"
+assert_first_line cx_big.tmp "[WARN] Size guard: skipped ${TMPR}/cx_big.tmp (*), larger than the MaxSingleFileBytes limit of *" "tmp: oversized item, first line"
+assert_first_line cx_ign.tmp "[DEBUG] User ignore (path): ${TMPR}/cx_ign.tmp" "tmp: user-ignored item, first line"
+assert_first_line cx_agent.tmp "[DEBUG] Protected, skipped (tmp-cleanup): ${TMPR}/claude-cx/scratch/cx_agent.tmp (reason: agent scratch directory)" "tmp: agent scratch file, first line"
+assert_first_line cx_apple.tmp "[DEBUG] Protected, skipped (tmp-cleanup): ${TMPR}/com.apple.cx/cx_apple.tmp (reason: com.apple.* item)" "tmp: com.apple.* file, first line"
+assert_first_line cx_runfile.tmp "[DEBUG] Protected, skipped (tmp-cleanup): ${TMPR}/com.example.running/cx_runfile.tmp (reason: top-level item ${TMPR}/com.example.running: owning app is running)" "tmp: running app's file, first line"
+assert_first_line cx_vfrun.tmp "[DEBUG] Protected, skipped (tmp-cleanup): ${VFU}/C/com.example.running/cx_vfrun.tmp (reason: top-level item ${VFU}/C/com.example.running: owning app is running)" "tmp: running app's var-folders file, first line"
+assert_first_line cx_mixold.tmp "[DEBUG] Protected, skipped (tmp-cleanup): ${TMPR}/cxdir_mixed/cx_mixold.tmp (reason: top-level item ${TMPR}/cxdir_mixed: in use or protected)" "tmp: old file next to a fresh one, first line"
+assert_first_line cxdir_mixed "[DEBUG] Protected, skipped (tmp-cleanup): ${TMPR}/cxdir_mixed (reason: used after *: ${TMPR}/cxdir_mixed/cx_mixnew.tmp)" "tmp: its top-level item, first line names the fresh file"
+assert_no_line cx_toonew.tmp "tmp: fresh file, no line"
+
+print ""
+
+# =============================================================================
+# cache-cleanup (~/Library/Caches)
+# =============================================================================
+CACHES="${HOME}/Library/Caches"
+
+build_cache_fixture() {
+    char_discard "${CACHES}"; char_discard "${HOME}/Applications"
+    make_file "${CACHES}/cx_plain/a"; make_file "${CACHES}/cx_plain/sub/b"   # old: moved
+    make_file "${CACHES}/cx_toonew/a"                    # fresh
+    make_file "${CACHES}/cx_mid/a"                       # 15 days: between RecentDays and MaxAgeDays
+    make_file "${CACHES}/com.wizvera.cx/a"               # security keyword
+    make_file "${CACHES}/cx_ign/a"                       # user ignore rule
+    make_file "${CACHES}/cx_open/a"                      # held open
+    make_file "${CACHES}/cx_big/a" 200                   # over the size guard
+    make_file "${CACHES}/cx_wl/a"                        # whitelisted path
+    make_file "${CACHES}/com.example.running/a"          # running app
+    make_file "${CACHES}/com.example.installed/a"        # installed app
+    make_file "${CACHES}/uv/a"                           # package manager running
+    make_file "${CACHES}/pnpm/a"                         # package manager idle
+    make_file "${CACHES}/JetBrains/a"                    # not a disposable cache
+    make_file "${CACHES}/com.apple.cx/a"                 # Apple cache
+    make_file "${CACHES}/cx_topfile"                     # old top-level file: moved
+    make_file "${CACHES}/cx_topwl"                       # old top-level file, whitelisted
+    make_file "${CACHES}/cx_topnew"                      # fresh top-level file
+    mkdir -p "${HOME}/Applications/CxInstalled.app/Contents"
+    make_old "${CACHES}"
+    make_age "${CACHES}/cx_mid" 15
+    touch "${CACHES}/cx_toonew/a" "${CACHES}/cx_toonew" "${CACHES}/cx_topnew"
+}
+
+case_cache() {
+    char_record_trash
+    CHAR_LSOF_OPEN="${CACHES}/cx_open/a"
+    CHAR_BUNDLES="com.example.running"
+    CHAR_EXECS="${CHAR_IDLE_EXECS}
+/opt/homebrew/bin/uv"
+    CHAR_DEFAULTS[${HOME}/Applications/CxInstalled.app]="com.example.installed"
+    MAC_OPS_WHITELIST+=("${CACHES}/cx_wl" "${CACHES}/cx_topwl")
+    mac_ops_cache_cleanup
+}
+
+print "[TEST] cache_candidates"
+for mode in true false; do
+    build_cache_fixture
+    MAC_OPS_DRY_RUN=${mode} char_case case_cache
+    assert_no_unexpected "cache (dry-run=${mode})"
+    # characterization: current behaviour, see #60 (cx_wl: a bundle directory is never checked against the whitelist)
+    assert_set "${CASE_MOVES}" "${CACHES}/cx_plain|cache-expired|cache-cleanup
+${CACHES}/cx_wl|cache-expired|cache-cleanup
+${CACHES}/pnpm|cache-expired|cache-cleanup
+${CACHES}/cx_topfile|cache-expired|cache-cleanup" "cache (dry-run=${mode}): exact candidate set"
+done
+assert_first_line com.wizvera.cx "[DEBUG] Protected, skipped (cache-cleanup): ${CACHES}/com.wizvera.cx (reason: security software path)" "cache: security item, first line"
+assert_first_line cx_open "[DEBUG] Protected, skipped (cache-cleanup): ${CACHES}/cx_open (reason: open by a running process)" "cache: open item, first line"
+assert_first_line cx_big "[WARN] Size guard: skipped ${CACHES}/cx_big (*), larger than the MaxSingleFileBytes limit of *" "cache: oversized item, first line"
+assert_first_line cx_ign "[INFO] Cache directory cleanup: cx_ign (1 files, *)" "cache: user-ignored item, first line announces the cleanup"
+assert_contains "${CASE_OUT}" "[DEBUG] User ignore (path): ${CACHES}/cx_ign" "cache: user-ignored item, ignore line follows"
+assert_first_line cx_topwl "[WARN] Protected path: ${CACHES}/cx_topwl (rule: ${CACHES}/cx_topwl)" "cache: whitelisted top-level file, first line"
+assert_first_line com.example.running "[DEBUG] Running app cache protected: com.example.running" "cache: running app, first line"
+assert_first_line com.example.installed "[DEBUG] Installed app cache protected: com.example.installed" "cache: installed app, first line"
+assert_first_line uv "[DEBUG] Protected, skipped (cache-cleanup): ${CACHES}/uv (reason: uv is running)" "cache: running package manager, first line"
+assert_first_line JetBrains "[DEBUG] Protected, skipped (cache-cleanup): ${CACHES}/JetBrains (reason: not a disposable cache)" "cache: protected name, first line"
+assert_first_line com.apple.cx "[DEBUG] Apple cache skipped: com.apple.cx" "cache: Apple cache, first line"
+assert_first_line cx_toonew "[DEBUG] Recently used cache protected: cx_toonew (used within 7 days)" "cache: fresh item, first line"
+assert_no_line cx_mid "cache: 15-day item, no line"
+assert_no_line cx_topnew "cache: fresh top-level file, no line"
+assert_first_line cx_plain "[INFO] Cache directory cleanup: cx_plain (2 files, *)" "cache: moved item is announced with its file count"
+
+print ""
+
+# =============================================================================
+# browser-cleanup (Safari, Chrome, Firefox)
+# =============================================================================
+CHROME="${CACHES}/Google/Chrome/Default"
+SAFARI="${HOME}/Library/Containers/com.apple.Safari/Data/Library/Caches"
+FIREFOX="${CACHES}/Firefox/Profiles"
+
+build_browser_fixture() {
+    char_discard "${CACHES}"; char_discard "${HOME}/Library/Containers"
+    make_file "${CHROME}/Cache/cx_plain"                 # old: moved
+    make_file "${CHROME}/Cache/cx_toonew"                # fresh
+    make_file "${CHROME}/Cache/ahnlab_cx"                # security keyword
+    make_file "${CHROME}/Cache/cx_ign"                   # user ignore rule
+    make_file "${CHROME}/Cache/cx_open"                  # held open
+    make_file "${CHROME}/Cache/cx_big" 200               # over the size guard
+    make_file "${CHROME}/Cache/cx_wl"                    # whitelisted path
+    make_file "${CHROME}/Cache/com.example.installed/a"  # installed app's name
+    make_file "${CHROME}/Code Cache/cx_code"             # Code Cache item
+    make_file "${SAFARI}/cx_safari"                      # Safari item (data area)
+    make_file "${FIREFOX}/x.default-release/cache2/cx_ff" # Firefox runs
+    make_old "${CACHES}"; make_old "${HOME}/Library/Containers"
+    touch "${CHROME}/Cache/cx_toonew"
+}
+
+case_browser() {
+    char_record_trash
+    CHAR_LSOF_OPEN="${CHROME}/Cache/cx_open"
+    CHAR_EXECS="${CHAR_IDLE_EXECS}
+$(app_exec Firefox)"
+    MAC_OPS_WHITELIST+=("${CHROME}/Cache/cx_wl")
+    mac_ops_browser_cleanup
+}
+
+print "[TEST] browser_candidates"
+for mode in true false; do
+    build_browser_fixture
+    MAC_OPS_DRY_RUN=${mode} char_case case_browser
+    assert_no_unexpected "browser (dry-run=${mode})"
+    # characterization: current behaviour, see #60 (no age limit: cx_toonew; no per-item whitelist check: cx_wl)
+    assert_set "${CASE_MOVES}" "${CHROME}/Cache/cx_plain|browser-cache|chrome
+${CHROME}/Cache/cx_toonew|browser-cache|chrome
+${CHROME}/Cache/cx_wl|browser-cache|chrome
+${CHROME}/Cache/com.example.installed|browser-cache|chrome
+${CHROME}/Code Cache/cx_code|browser-cache|chrome
+${SAFARI}/cx_safari|browser-cache|safari" "browser (dry-run=${mode}): exact candidate set"
+done
+assert_first_line ahnlab_cx "[DEBUG] Protected, skipped (browser-cleanup): ${CHROME}/Cache/ahnlab_cx (reason: security software path)" "browser: security item, first line"
+assert_first_line cx_open "[DEBUG] Protected, skipped (browser-cleanup): ${CHROME}/Cache/cx_open (reason: open by a running process)" "browser: open item, first line"
+assert_first_line cx_big "[WARN] Size guard: skipped ${CHROME}/Cache/cx_big (*), larger than the MaxSingleFileBytes limit of *" "browser: oversized item, first line"
+assert_contains "${CASE_OUT}" "[WARN] Skipping due to size guard exceeded: Chrome/Cache/cx_big (" "browser: oversized item, second warning"
+assert_first_line cx_ign "[INFO] Cleaning Chrome cache item: Cache/cx_ign (*)" "browser: user-ignored item, first line announces the cleaning"
+assert_contains "${CASE_OUT}" "[DEBUG] User ignore (path): ${CHROME}/Cache/cx_ign" "browser: user-ignored item, ignore line follows"
+assert_first_line Profiles "[DEBUG] Protected, skipped (browser-cleanup): ${FIREFOX} (reason: Firefox is running)" "browser: running browser, first line"
+assert_no_line cx_ff "browser: running browser's item, no line"
+
+print ""
+
+# =============================================================================
+# dev-cleanup, Xcode part (DerivedData, CoreSimulator, Archives)
+# The npm/yarn/pnpm/pip/gradle functions: tests/test-characterization-dev.zsh
+# =============================================================================
+DERIVED="${HOME}/Library/Developer/Xcode/DerivedData"
+SIM="${HOME}/Library/Developer/CoreSimulator/Caches"
+ARCHIVES="${HOME}/Library/Developer/Xcode/Archives"
+
+build_xcode_fixture() {
+    char_discard "${HOME}/Library/Developer"
+    make_file "${DERIVED}/cx_plain/a"                    # old: moved
+    make_file "${DERIVED}/cx_toonew/a"                   # used within 30 days
+    make_file "${DERIVED}/cx_ahnlab/a"                   # security keyword
+    make_file "${DERIVED}/cx_ign/a"                      # user ignore rule
+    make_file "${DERIVED}/cx_open/a"                     # held open
+    make_file "${DERIVED}/cx_big/a" 200                  # over the size guard
+    make_file "${DERIVED}/cx_wl/a"                       # whitelisted path
+    make_file "${SIM}/cx_simold/a"                       # old simulator cache
+    make_file "${SIM}/cx_simnew/a"                       # fresh simulator cache
+    make_file "${SIM}/cx_simign/a"                       # simulator cache with an ignore rule
+    make_file "${SIM}/cx_simopen/a"                      # simulator cache held open
+    make_file "${ARCHIVES}/2020-01-01/cx_app.xcarchive/Info.plist" # archive: reported only
+    make_old "${HOME}/Library/Developer"
+    touch "${DERIVED}/cx_toonew/a" "${SIM}/cx_simnew/a"
+}
+
+case_xcode() {
+    char_record_trash
+    CHAR_LSOF_OPEN="${DERIVED}/cx_open/a
+${SIM}/cx_simopen/a"
+    MAC_OPS_WHITELIST+=("${DERIVED}/cx_wl")
+    _mac_ops_dev_xcode
+}
+
+case_xcode_running() {
+    char_record_trash
+    CHAR_EXECS="${CHAR_IDLE_EXECS}
+$(app_exec Xcode)"
+    _mac_ops_dev_xcode
+}
+
+print "[TEST] dev_xcode_candidates"
+for mode in true false; do
+    build_xcode_fixture
+    MAC_OPS_DRY_RUN=${mode} char_case case_xcode
+    assert_no_unexpected "xcode (dry-run=${mode})"
+    # characterization: current behaviour, see #60 (dev has no size guard and no whitelist check: cx_big, cx_wl;
+    # CoreSimulator items have no age limit and no ignore check: cx_simnew, cx_simign)
+    assert_set "${CASE_MOVES}" "${DERIVED}/cx_plain|Xcode DerivedData cleanup|dev-cleanup
+${DERIVED}/cx_big|Xcode DerivedData cleanup|dev-cleanup
+${DERIVED}/cx_wl|Xcode DerivedData cleanup|dev-cleanup
+${SIM}/cx_simold|Xcode Simulator cache cleanup|dev-cleanup
+${SIM}/cx_simnew|Xcode Simulator cache cleanup|dev-cleanup
+${SIM}/cx_simign|Xcode Simulator cache cleanup|dev-cleanup" "xcode (dry-run=${mode}): exact candidate set"
+done
+assert_first_line cx_toonew "[DEBUG] Protected, skipped (dev-cleanup): ${DERIVED}/cx_toonew (reason: used after *: ${DERIVED}/cx_toonew/a)" "xcode: recently used item, first line"
+assert_first_line cx_ahnlab "[DEBUG] Protected, skipped (dev-cleanup): ${DERIVED}/cx_ahnlab (reason: security software path)" "xcode: security item, first line"
+assert_first_line cx_ign "[DEBUG] User ignore (path): ${DERIVED}/cx_ign" "xcode: user-ignored item, first line"
+assert_first_line cx_open "[DEBUG] Protected, skipped (dev-cleanup): ${DERIVED}/cx_open (reason: open by a running process)" "xcode: open item, first line"
+assert_first_line cx_simopen "[DEBUG] Protected, skipped (dev-cleanup): ${SIM}/cx_simopen (reason: open by a running process)" "xcode: open simulator item, first line"
+assert_first_line Archives "[INFO] Xcode Archives: 1 archives, * in ${ARCHIVES} (reported only, never moved; delete old ones in Xcode Organizer)" "xcode: archives are reported"
+
+build_xcode_fixture
+char_case case_xcode_running
+assert_no_unexpected "xcode running"
+assert_eq "${CASE_MOVES}" "" "xcode running: nothing is a candidate"
+assert_contains "${CASE_OUT}" "[DEBUG] Protected, skipped (dev-cleanup): Xcode caches (reason: Xcode is running)" "xcode running: reason line"
+
+print ""
+
+# =============================================================================
+# orphan-app-cleanup, driven through mac_ops_orphan_app_cleanup
+# Installed apps: the real app directories are read (read-only), mdfind is
+# stubbed to report the same apps plus a fixture app in ${HOME}/Applications,
+# so the Spotlight cross-check passes. Fixture bundle IDs use invented vendors.
+# =============================================================================
+OA_CACHES="${HOME}/Library/Caches"
+OA_SUPPORT="${HOME}/Library/Application Support"
+OA_PREFS="${HOME}/Library/Preferences"
+OA_INSTALLED_APP="${HOME}/Applications/CxInstalled.app"
+OA_REAL_APPS=$(command find /Applications /System/Applications -maxdepth 3 -name "*.app" -type d 2>/dev/null)
+
+build_orphan_app_fixture() {
+    local d
+    for d in "${OA_CACHES}" "${OA_SUPPORT}" "${OA_PREFS}" "${HOME}/Applications" \
+        "${HOME}/Library/Containers" "${HOME}/Library/Saved Application State"; do
+        char_discard "${d}"
+    done
+    mkdir -p "${OA_INSTALLED_APP}/Contents"
+    cat > "${OA_INSTALLED_APP}/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.cxinstalled.app</string></dict></plist>
+PLIST
+    make_file "${OA_CACHES}/com.cxv.plain/a"             # orphan in a cache location: moved
+    make_file "${OA_CACHES}/com.cxv.toonew/a"            # modified within the grace period
+    make_file "${OA_CACHES}/com.cxv.innerfresh/a"        # old entry, fresh file inside
+    make_file "${OA_CACHES}/com.cxv.ahnlabx/a"           # security keyword
+    make_file "${OA_CACHES}/com.cxv.ignbundle/a"         # [bundle] ignore rule
+    make_file "${OA_CACHES}/com.cxv.ignpath/a"           # [path] ignore rule
+    make_file "${OA_CACHES}/com.cxv.openitem/a"          # held open
+    make_file "${OA_CACHES}/com.cxv.big/a" 200           # over the size guard
+    make_file "${OA_CACHES}/com.cxv.wl/a"                # whitelisted path
+    make_file "${OA_CACHES}/org.cxinstalled.app.helper/a" # installed app's helper ID
+    make_file "${OA_CACHES}/org.cxinstalled.other/a"     # same vendor as an installed app
+    make_file "${OA_CACHES}/com.cxrun.app/a"             # running app
+    make_file "${OA_CACHES}/com.google.cxthing/a"        # safelisted vendor
+    make_file "${OA_CACHES}/com.apple.cxthing/a"         # Apple data
+    make_file "${OA_CACHES}/group.com.cxv.shared/a"      # group container name
+    make_file "${OA_CACHES}/CxPlainName/a"               # not a bundle ID
+    make_file "${OA_SUPPORT}/com.cxv.dataplain/a"        # orphan in a data location
+    make_file "${OA_SUPPORT}/JetBrains/a"                # not a bundle ID (the historical failure)
+    make_file "${OA_SUPPORT}/Naver/a"                    # not a bundle ID
+    make_file "${OA_PREFS}/com.cxv.pref.plist"           # orphan preference file
+    mkdir -p "${OA_CACHES}"
+    ln -s "${OA_CACHES}/com.cxv.plain" "${OA_CACHES}/com.cxv.link"   # symbolic link
+    make_old "${OA_CACHES}"; make_old "${OA_SUPPORT}"; make_old "${OA_PREFS}"
+    touch "${OA_CACHES}/com.cxv.toonew/a" "${OA_CACHES}/com.cxv.toonew"
+    touch "${OA_CACHES}/com.cxv.innerfresh/a"
+}
+
+oa_common_stubs() {
+    char_record_trash
+    mdfind() { print -r -- "mdfind $*" >> "${CALLS}"; print -r -- "${OA_REAL_APPS}"; print -r -- "${OA_INSTALLED_APP}"; return 0 }
+    mdutil() { print -r -- "mdutil $*" >> "${CALLS}"; print -- "/:"; print -- "	Indexing enabled. "; return 0 }
+    CHAR_LSOF_OPEN="${OA_CACHES}/com.cxv.openitem/a"
+    CHAR_BUNDLES="com.cxrun.app"
+    MAC_OPS_WHITELIST+=("${OA_CACHES}/com.cxv.wl")
+}
+case_orphan_app_report() { oa_common_stubs; MAC_OPS_ORPHAN_APP_DATA_ACTION=report; mac_ops_orphan_app_cleanup }
+case_orphan_app_trash()  { oa_common_stubs; MAC_OPS_ORPHAN_APP_DATA_ACTION=trash;  mac_ops_orphan_app_cleanup }
+
+OA_CACHE_SET="${OA_CACHES}/com.cxv.plain|orphan-app-data|orphan-app-cleanup
+${OA_CACHES}/com.cxv.openitem|orphan-app-data|orphan-app-cleanup"
+
+print "[TEST] orphan_app_candidates"
+for mode in true false; do
+    build_orphan_app_fixture
+    MAC_OPS_DRY_RUN=${mode} char_case case_orphan_app_report
+    assert_no_unexpected "orphan-app report (dry-run=${mode})"
+    # characterization: current behaviour, see #60 (no open-file check before the move: com.cxv.openitem)
+    assert_set "${CASE_MOVES}" "${OA_CACHE_SET}" "orphan-app DataAction=report (dry-run=${mode}): exact candidate set"
+done
+assert_contains "${CASE_OUT}" "[INFO] Orphan app data reported, not moved: ${OA_SUPPORT}/com.cxv.dataplain (settings/data location, set MAC_OPS_ORPHAN_APP_DATA_ACTION=trash to move)" "orphan-app report: data orphan is reported"
+assert_contains "${CASE_OUT}" "[INFO] Orphan Preference reported, not moved: ${OA_PREFS}/com.cxv.pref.plist (settings/data location" "orphan-app report: preference orphan is reported"
+
+for mode in true false; do
+    build_orphan_app_fixture
+    MAC_OPS_DRY_RUN=${mode} char_case case_orphan_app_trash
+    assert_no_unexpected "orphan-app trash (dry-run=${mode})"
+    assert_set "${CASE_MOVES}" "${OA_CACHE_SET}
+${OA_SUPPORT}/com.cxv.dataplain|orphan-app-data|orphan-app-cleanup
+${OA_PREFS}/com.cxv.pref.plist|orphan-app-preference|orphan-app-cleanup" "orphan-app DataAction=trash (dry-run=${mode}): exact candidate set"
+done
+assert_first_line com.cxv.toonew "[DEBUG] Recently modified, skipped: com.cxv.toonew" "orphan-app: fresh entry, first line"
+assert_first_line com.cxv.innerfresh "[DEBUG] Recently modified file inside, skipped: ${OA_CACHES}/com.cxv.innerfresh/a" "orphan-app: fresh file inside, first line"
+assert_first_line com.cxv.ahnlabx "[DEBUG] Security software keyword protected: com.cxv.ahnlabx" "orphan-app: security entry, first line"
+assert_first_line com.cxv.ignbundle "[DEBUG] User ignore (bundle): com.cxv.ignbundle" "orphan-app: [bundle] ignored entry, first line"
+assert_first_line com.cxv.ignpath "[DEBUG] User ignore (path): ${OA_CACHES}/com.cxv.ignpath" "orphan-app: [path] ignored entry, first line"
+assert_first_line com.cxv.big "[INFO] Orphan app data found: com.cxv.big (*" "orphan-app: oversized entry, first line announces the orphan"
+assert_contains "${CASE_OUT}" "[WARN] Size guard: skipped ${OA_CACHES}/com.cxv.big (" "orphan-app: oversized entry, size guard line follows"
+assert_first_line com.cxv.wl "[WARN] Protected path: ${OA_CACHES}/com.cxv.wl (rule: ${OA_CACHES}/com.cxv.wl)" "orphan-app: whitelisted entry, first line"
+assert_first_line org.cxinstalled.other "[DEBUG] Same vendor as an installed app (org.cxinstalled), protected: org.cxinstalled.other" "orphan-app: same-vendor entry, first line"
+assert_first_line com.cxrun.app "[DEBUG] Running app data protected: com.cxrun.app" "orphan-app: running app entry, first line"
+assert_first_line com.google.cxthing "[DEBUG] Safelist protected: com.google.cxthing" "orphan-app: safelisted entry, first line"
+assert_first_line com.cxv.link "[DEBUG] Symbolic link, skipped: ${OA_CACHES}/com.cxv.link" "orphan-app: symbolic link, first line"
+assert_no_line org.cxinstalled.app.helper "orphan-app: installed helper ID, no line"
+assert_no_line com.apple.cxthing "orphan-app: Apple entry, no line"
+assert_no_line group.com.cxv.shared "orphan-app: group container entry, no line"
+assert_no_line CxPlainName "orphan-app: non-bundle name in Caches, no line"
+assert_no_line JetBrains "orphan-app: JetBrains in Application Support (DataAction=trash), no line"
+assert_no_line Naver "orphan-app: Naver in Application Support (DataAction=trash), no line"
+
+print ""
+
 # --- Teardown ---
 mkdir -p "/tmp${TEST_TMPDIR:h}"
 command mv "${TEST_TMPDIR}" "/tmp${TEST_TMPDIR}" 2>/dev/null
