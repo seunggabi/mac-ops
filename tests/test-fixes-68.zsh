@@ -381,6 +381,90 @@ test_schedule_program_problem() {
 }
 test_schedule_program_problem
 
+# =============================================================================
+# Fix 1: uninstall.sh removes both agents through mac-ops itself
+# A copy of the script runs from a mktemp package dir next to a fake
+# bin/mac-ops that only records its arguments. HOME is its own mktemp dir;
+# PATH is the stub dir plus /usr/bin:/bin, and launchctl, crontab, rm, brew
+# and mac-ops on PATH are stubs that only record. Before the copy starts the
+# child shell checks all of that and aborts otherwise. The repository's
+# uninstall.sh and the real mac-ops are never executed. (The script writes,
+# deletes or unloads no absolute path outside HOME.)
+# Usage: _uninstall_fx <pkg_dir> <bin: ok|fail-monitor|none>
+# Leaves <pkg>.home (path of the fake HOME), <pkg>/bin.log, <pkg>/tools.log
+# =============================================================================
+# Parent directory that mktemp -d uses (the fixture was made the same way)
+_UNINST_TMP_ROOT="${TEST_TMPDIR:h}"
+_uninstall_fx() {
+    local pkg="$1" mode="$2" stubs="$1/stubs" fhome tool
+    fhome=$(mktemp -d) || return 9
+    fhome="${fhome:A}"
+    print -r -- "${fhome}" > "${pkg}.home"
+    mkdir -p "${pkg}/bin" "${stubs}" "${fhome}/.mac-ops/.trash" "${fhome}/Library/LaunchAgents"
+    : > "${pkg}/bin.log"; : > "${pkg}/tools.log"
+    print -r -- "keep" > "${fhome}/.mac-ops/data"
+    print -r -- "keep" > "${fhome}/.mac-ops/.trash/item"
+    for tool in cleanup monitor; do
+        print -r -- "<plist/>" > "${fhome}/Library/LaunchAgents/com.mac-ops.${tool}.plist"
+    done
+    cp "${MAC_OPS_ROOT}/uninstall.sh" "${pkg}/uninstall.sh"
+    for tool in launchctl crontab rm brew mac-ops; do
+        printf '#!/bin/sh\necho "%s $*" >> "%s"\nexit 0\n' "${tool}" "${pkg}/tools.log" > "${stubs}/${tool}"
+        chmod 755 "${stubs}/${tool}"
+    done
+    if [[ "${mode}" != none ]]; then
+        printf '#!/bin/sh\necho "mac-ops $*" >> "%s"\n[ "%s" = fail-monitor ] && [ "$1" = monitor ] && exit 3\nexit 0\n' \
+            "${pkg}/bin.log" "${mode}" > "${pkg}/bin/mac-ops"
+        chmod 755 "${pkg}/bin/mac-ops"
+    fi
+    HOME="${fhome}" PATH="${stubs}:/usr/bin:/bin" zsh -f -c '
+        pkg="$1" stubs="$2" fixture="$3" mode="$4" tmproot="$5"
+        real_home=$(print -r -- ~"$(id -un)")
+        [[ "${HOME}" != "${real_home}" && "${HOME}" == "${tmproot}"/* ]] || { print "GUARD: HOME is not a mktemp dir"; exit 9; }
+        [[ "${pkg}" == "${fixture}"/* ]] || { print "GUARD: package not in the fixture"; exit 9; }
+        [[ "${PATH}" == "${stubs}:/usr/bin:/bin" ]] || { print "GUARD: PATH"; exit 9; }
+        for t in launchctl crontab rm brew mac-ops; do
+            [[ "$(command -v "${t}")" == "${stubs}/${t}" ]] || { print "GUARD: ${t} is not the stub"; exit 9; }
+        done
+        if [[ "${mode}" != none ]]; then
+            [[ -x "${pkg}/bin/mac-ops" ]] && grep -q "bin.log" "${pkg}/bin/mac-ops" || { print "GUARD: fake bin/mac-ops"; exit 9; }
+        fi
+        exec zsh "${pkg}/uninstall.sh"
+    ' _ "${pkg}" "${stubs}" "${TEST_TMPDIR}" "${mode}" "${_UNINST_TMP_ROOT}" 2>&1
+}
+
+test_uninstall_script() {
+    print "[TEST] test_uninstall_script"
+    local fx="${TEST_TMPDIR}/uninstfx" out rc mode fhome
+    for mode in ok fail-monitor none; do
+        mkdir -p "${fx}/${mode}"
+        out=$(_uninstall_fx "${fx}/${mode}" "${mode}"); rc=$?
+        fhome=$(cat "${fx}/${mode}.home")
+        assert_output_not_contains "${out}" "GUARD:" "${mode}: isolation guards hold before the copy starts"
+        assert_eq "$(grep -v '^crontab -l' "${fx}/${mode}/tools.log")" "" "${mode}: no launchctl, rm, brew or PATH mac-ops call (only crontab -l)"
+        assert_eq "$(cat "${fhome}/.mac-ops/data" "${fhome}/.mac-ops/.trash/item" 2>/dev/null)" "keep
+keep" "${mode}: nothing under ~/.mac-ops removed"
+        case "${mode}" in
+            ok)
+                assert_eq "${rc}" "0" "ok: exits 0"
+                assert_eq "$(cat "${fx}/ok/bin.log")" "mac-ops uninstall
+mac-ops monitor unsetup" "ok: exactly mac-ops uninstall and mac-ops monitor unsetup" ;;
+            fail-monitor)
+                assert_eq "${rc}" "1" "monitor unsetup fails: exits 1"
+                assert_output_contains "${out}" "NOT removed: monitor agent com.mac-ops.monitor" "monitor unsetup fails: says what was not removed"
+                assert_eq "$(grep -c . "${fx}/fail-monitor/bin.log")" "2" "monitor unsetup fails: both commands still ran" ;;
+            none)
+                assert_eq "${rc}" "1" "no mac-ops binary: exits 1"
+                assert_output_contains "${out}" "NOT removed: launchd agents com.mac-ops.cleanup and com.mac-ops.monitor" "no mac-ops binary: says what was not removed" ;;
+        esac
+        if [[ -n "${fhome}" && "${fhome}" == "${_UNINST_TMP_ROOT}"/* && "${fhome}" != "${_real_home}" ]]; then
+            rm -rf -- "${fhome}"
+        fi
+    done
+    rm -rf -- "${fx}"
+}
+test_uninstall_script
+
 # --- Teardown ---
 rm -rf -- "${TEST_TMPDIR}"
 

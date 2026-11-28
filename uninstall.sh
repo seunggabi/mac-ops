@@ -1,13 +1,17 @@
 #!/bin/zsh
 # =============================================================================
 # mac-ops uninstall script
-# Remove crontab entry + uninstall launchd agent
+# Remove the crontab entry and both launchd agents (cleanup and monitor)
+# through mac-ops itself: "mac-ops uninstall" and "mac-ops monitor unsetup".
+# The data directory (~/.mac-ops) is never deleted.
+# Exits non-zero, naming what was not removed, when the mac-ops binary is
+# missing or either command fails.
 # =============================================================================
 
 set -e
 
 MAC_OPS_ROOT="$(cd "$(dirname "$0")" && pwd)"
-PLIST_PATH="${HOME}/Library/LaunchAgents/com.mac-ops.cleanup.plist"
+MAC_OPS_BIN="${MAC_OPS_ROOT}/bin/mac-ops"
 
 # --- Remove crontab ---
 EXISTING_CRON=$(crontab -l 2>/dev/null || true)
@@ -19,13 +23,32 @@ else
   echo "[SKIP] No mac-ops entry in crontab"
 fi
 
-# --- Remove launchd agent ---
-if [[ -f "${PLIST_PATH}" ]]; then
-  launchctl unload "${PLIST_PATH}" 2>/dev/null || true
-  rm -f "${PLIST_PATH}"
-  echo "[OK] Removed launchd agent: ${PLIST_PATH}"
+# --- Remove launchd agents (cleanup, monitor) ---
+if [[ ! -x "${MAC_OPS_BIN}" ]]; then
+  echo "[ERROR] mac-ops binary not found or not executable: ${MAC_OPS_BIN}" >&2
+  echo "[ERROR] NOT removed: launchd agents com.mac-ops.cleanup and com.mac-ops.monitor" >&2
+  echo "        (~/Library/LaunchAgents/com.mac-ops.cleanup.plist, com.mac-ops.monitor.plist)." >&2
+  echo "        Remove them with an installed mac-ops: mac-ops uninstall && mac-ops monitor unsetup" >&2
+  exit 1
+fi
+
+NOT_REMOVED=()
+if "${MAC_OPS_BIN}" uninstall; then
+  echo "[OK] Cleanup agent handled (mac-ops uninstall)"
 else
-  echo "[SKIP] launchd agent not installed"
+  NOT_REMOVED+=("cleanup agent com.mac-ops.cleanup (mac-ops uninstall failed)")
+fi
+if "${MAC_OPS_BIN}" monitor unsetup; then
+  echo "[OK] Monitor agent handled (mac-ops monitor unsetup)"
+else
+  NOT_REMOVED+=("monitor agent com.mac-ops.monitor (mac-ops monitor unsetup failed)")
+fi
+
+if [[ ${#NOT_REMOVED[@]} -gt 0 ]]; then
+  for item in "${NOT_REMOVED[@]}"; do
+    echo "[ERROR] NOT removed: ${item}" >&2
+  done
+  exit 1
 fi
 
 echo ""

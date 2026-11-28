@@ -449,7 +449,7 @@ mac-ops monitor unsetup     # monitor agent (com.mac-ops.monitor), if you set it
 brew uninstall mac-ops
 ```
 
-Remove any crontab lines you added yourself (`crontab -e`). `~/.mac-ops` (trash, logs, run manifests, config) is kept; delete it by hand only when nothing in the trash is needed.
+From a source checkout, `./uninstall.sh` does both agent steps (through `mac-ops uninstall` and `mac-ops monitor unsetup`) and removes crontab lines containing `mac-ops`; it exits non-zero and names what was not removed if `bin/mac-ops` is missing or a step fails. Otherwise remove any crontab lines you added yourself (`crontab -e`). `~/.mac-ops` (trash, logs, run manifests, config) is kept; delete it by hand only when nothing in the trash is needed.
 
 ### Method 2: crontab
 
