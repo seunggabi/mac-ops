@@ -5,7 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.5.3] - 2026-11-29
+
+The backlog from the 1.5.0 to 1.5.2 reviews (#60). Every change makes a run
+move or signal the same or less than 1.5.2, report more accurately, or fail
+more clearly. Read the entries marked "Behaviour change".
 
 ### Changed
 - Behaviour change: browser caches have an age limit. Only items with nothing
