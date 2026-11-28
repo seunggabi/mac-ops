@@ -104,7 +104,7 @@ This matches `mac-ops help`. The last column says what each command changes on d
 | `restore --run <run-id>` (or `--run=<run-id>`) | Put back every item of one run that is still in the trash | Same, item by item |
 | `runs [N]` | List the last N runs (default 20) | Read-only |
 | `list-trash` | List the trash with expiry times | Read-only |
-| `purge` | Delete expired trash items now | **Permanently deletes** expired items |
+| `purge` | Delete expired trash items now (only items past their expiry; no command empties the whole trash) | **Permanently deletes** expired items |
 | `install` / `uninstall` | Enable or disable the hourly job | Writes or removes `~/Library/LaunchAgents/com.mac-ops.cleanup.plist` and loads or unloads it |
 | `config` | Every setting with its effective value and source | Read-only |
 | `help` (`-h`, `--help`), `version` (`-v`, `--version`) | Help text, version. Help given anywhere on the command line (`restore -h`, `status --help`) prints the help and runs nothing; two command words (`status runs`) are an error | Read-only |
@@ -139,6 +139,7 @@ mac-ops list-trash
 mac-ops restore ~/Library/Caches/com.example.OldApp   # one item back
 mac-ops purge                                          # delete expired items now
 ```
+No command empties the whole trash: `purge` deletes only items whose expiry has passed; the others are deleted by the first run or `purge` after their expiry. To free that space sooner, restore what you need and delete the rest by hand (see [Destructive Commands](#destructive-commands)).
 
 **Turn the hourly job on or off:**
 ```bash

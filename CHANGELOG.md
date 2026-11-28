@@ -133,6 +133,8 @@ agent install and uninstall.
   nothing (also `-h monitor` and `monitor --help`; `monitor -h` stays the
   hourly view). Two command words (`status purge`) are refused with exit 1
   instead of the last one running (#60)
+- `help`, README: `purge` deletes only expired trash items; no command
+  empties the whole trash (documented, no new command) (#60)
 
 ## [1.5.1] - 2026-11-29
 

@@ -488,6 +488,21 @@ test_cli_parsing() {
 }
 test_cli_parsing
 
+# =============================================================================
+# Item 8: help and README say that purge deletes only expired items and that
+# no command empties the whole trash (documentation only, no new command)
+# =============================================================================
+test_purge_documented() {
+    print "[TEST] test_purge_documented"
+    local out
+    out=$(HOME="${TEST_TMPDIR}/home" zsh "${MAC_OPS_ROOT}/bin/mac-ops" help </dev/null 2>&1)
+    assert_output_contains "${out}" "purge            Delete expired trash items now (only items past
+                   their expiry; no command empties the whole trash)" "help: purge removes only expired items"
+    out=$(cat "${MAC_OPS_ROOT}/README.md")
+    assert_output_contains "${out}" "No command empties the whole trash" "README: says no command empties the whole trash"
+}
+test_purge_documented
+
 # --- Teardown ---
 rm -rf -- "${TEST_TMPDIR}"
 

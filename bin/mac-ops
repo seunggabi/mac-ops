@@ -89,7 +89,8 @@ Commands:
   runs [N]         List the last N runs (default: 20; time, exit status,
                    items, data items)
   list-trash       List trash contents
-  purge            Purge expired trash items immediately
+  purge            Delete expired trash items now (only items past
+                   their expiry; no command empties the whole trash)
   install          Install launchd agent
   uninstall        Uninstall launchd agent
   config           Show current configuration
