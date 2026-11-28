@@ -58,6 +58,11 @@ typeset -ga _MAC_OPS_IDX_KEYS
 typeset -ga _MAC_OPS_IDX_QKEYS
 # Quarantined keys already warned about in this process (one WARN each)
 typeset -gA _MAC_OPS_IDX_QWARNED
+# Quarantined keys already warned about by an earlier process: one key per
+# line in ${MAC_OPS_HOME}/.trash-quarantine.state (outside the trash). Written
+# only by a locked, real index load, and only when the set of quarantined
+# keys changed; removed when nothing is quarantined. Missing or unreadable:
+# every process warns again (the behaviour before the file existed).
 
 # Upper bound of a trash retention period (one year). A record that expires
 # later than this from now is re-stamped (see mac_ops_trash_expire).
@@ -159,14 +164,39 @@ _mac_ops_trash_path_physical_ok() {
 }
 
 # -----------------------------------------------------------------------------
+# Path of the quarantine marker in REPLY; 1 when MAC_OPS_HOME is not absolute.
+# -----------------------------------------------------------------------------
+_mac_ops_index_quarantine_file() {
+  REPLY=""
+  [[ -n "${MAC_OPS_HOME}" && "${MAC_OPS_HOME}" == /* ]] || return 1
+  REPLY="${MAC_OPS_HOME}/.trash-quarantine.state"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
 # Move every loaded record whose trash path fails _mac_ops_trash_path_valid
-# from _MAC_OPS_IDX_KEYS to _MAC_OPS_IDX_QKEYS (WARN once per key and process).
+# from _MAC_OPS_IDX_KEYS to _MAC_OPS_IDX_QKEYS. WARN once per key: not again
+# in this process, and not when an earlier process already warned (the
+# quarantine marker lists the key). With "persist" (a locked, real index
+# load) the marker is brought up to date: rewritten when the set of
+# quarantined keys changed, removed when it is empty. A marker that cannot
+# be written only means the next process warns again.
 # Called after every index load (JSON file and legacy .plist metadata).
+# Usage: _mac_ops_index_quarantine_invalid [persist]
 # -----------------------------------------------------------------------------
 _mac_ops_index_quarantine_invalid() {
-  local key tp
+  local key tp qfile="" line
   local -a keep
+  local -A warned_before
   keep=()
+  if _mac_ops_index_quarantine_file; then
+    qfile="${REPLY}"
+    if [[ -f "${qfile}" && -r "${qfile}" ]]; then
+      while IFS= read -r line || [[ -n "${line}" ]]; do
+        [[ -n "${line}" ]] && warned_before[${line}]=1
+      done < "${qfile}" 2>/dev/null
+    fi
+  fi
   for key in "${_MAC_OPS_IDX_KEYS[@]}"; do
     tp="${_MAC_OPS_IDX_TRASH[${key}]}"
     if _mac_ops_trash_path_valid "${tp}"; then
@@ -174,12 +204,36 @@ _mac_ops_index_quarantine_invalid() {
       continue
     fi
     (( ${_MAC_OPS_IDX_QKEYS[(Ie)${key}]} )) || _MAC_OPS_IDX_QKEYS+=("${key}")
-    if [[ -z "${_MAC_OPS_IDX_QWARNED[${key}]+_}" ]]; then
-      _MAC_OPS_IDX_QWARNED[${key}]=1
-      mac_ops_log_warn "Trash index record ${key} ignored: its trash path is not inside ${MAC_OPS_TRASH_DIR} (${tp:-<empty>}); it is never purged or restored. Check or remove it by hand: ${MAC_OPS_INDEX_FILE}"
+    if [[ -z "${_MAC_OPS_IDX_QWARNED[${key}]+_}" && -z "${warned_before[${key}]+_}" ]]; then
+      mac_ops_log_warn "Trash index record ${key} ignored: its trash path is not inside ${MAC_OPS_TRASH_DIR} (${tp:-<empty>}); it is never purged or restored. Check or remove it by hand: ${MAC_OPS_INDEX_FILE} (warned once; 'mac-ops status' counts ignored records)"
     fi
+    _MAC_OPS_IDX_QWARNED[${key}]=1
   done
   _MAC_OPS_IDX_KEYS=("${keep[@]}")
+
+  [[ "${1:-}" == "persist" && -n "${qfile}" ]] || return 0
+  _mac_ops_is_dry_run && return 0
+  # Same set as recorded: nothing to write
+  local -i same=1
+  (( ${#warned_before} == ${#_MAC_OPS_IDX_QKEYS} )) || same=0
+  for key in "${_MAC_OPS_IDX_QKEYS[@]}"; do
+    [[ -n "${warned_before[${key}]+_}" ]] || same=0
+  done
+  (( same )) && return 0
+  if (( ${#_MAC_OPS_IDX_QKEYS} == 0 )); then
+    [[ -f "${qfile}" && ! -L "${qfile}" ]] && rm -f -- "${qfile}" 2>/dev/null
+    return 0
+  fi
+  # Only a regular file is replaced (mv onto a directory would nest it)
+  if [[ -L "${qfile}" ]] || [[ -e "${qfile}" && ! -f "${qfile}" ]]; then
+    return 0
+  fi
+  local tmp=""
+  tmp=$(mktemp "${qfile}.XXXXXX" 2>/dev/null) || return 0
+  if print -rl -- "${_MAC_OPS_IDX_QKEYS[@]}" > "${tmp}" 2>/dev/null && mv -f -- "${tmp}" "${qfile}" 2>/dev/null; then
+    return 0
+  fi
+  rm -f -- "${tmp}" 2>/dev/null
   return 0
 }
 
@@ -616,7 +670,7 @@ _mac_ops_index_load_locked() {
   _mac_ops_migrate_plist_to_index write || true
   _mac_ops_index_reset
   _mac_ops_index_parse_file "${MAC_OPS_INDEX_FILE}"
-  _mac_ops_index_quarantine_invalid
+  _mac_ops_index_quarantine_invalid persist
   return 0
 }
 
@@ -2923,6 +2977,12 @@ mac_ops_trash_status() {
   if [[ ${refused_count} -gt 0 ]]; then
     print "Restore refused: ${refused_count} items (restore refused, kept until ${refused_until} at the earliest;"
     print "             their original location exists again - compare by hand, see 'mac-ops list-trash')"
+  fi
+  if [[ ${#_MAC_OPS_IDX_QKEYS[@]} -gt 0 ]]; then
+    local rec="records"
+    [[ ${#_MAC_OPS_IDX_QKEYS[@]} -eq 1 ]] && rec="record"
+    print "Ignored:     ${#_MAC_OPS_IDX_QKEYS[@]} index ${rec} (trash path not inside the trash; never purged or"
+    print "             restored, not in the counts above) - check or remove by hand: ${MAC_OPS_INDEX_FILE}"
   fi
 
   return 0

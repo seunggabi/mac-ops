@@ -249,6 +249,80 @@ assert_contains "${out}" "1 restored, 0 refused, 0 failed, 0 no longer in the tr
 assert_eq "$(in_trash q3.txt)" "kept" "the file is still in the trash"
 assert_eq "${rc}" "0" "exit status unchanged (nothing refused or failed)"
 
+# =============================================================================
+# 4. Quarantined records: one WARN (persisted), counted by status
+# =============================================================================
+QSTATE="${MAC_OPS_HOME}/.trash-quarantine.state"
+new_process() { _MAC_OPS_IDX_QWARNED=(); }    # a later process warns afresh on main
+damage() {     # <name>: make the record's trash path non-canonical
+    sed -i '' "/\"trash_path\"/s|${HOME}/w/$1\",|${HOME}/w/./$1\",|" "${MAC_OPS_INDEX_FILE}"
+}
+print "[TEST] a quarantined record is warned about once across processes"
+reset_trash
+rm -f -- "${QSTATE}"
+trash_item q4.txt; trash_item fine4.txt
+damage q4.txt
+: > "${TEST_TMPDIR}/q4.log"
+for i in 1 2 3; do
+    new_process
+    mac_ops_trash_expire >> "${TEST_TMPDIR}/q4.log" 2>&1
+done
+assert_eq "$(grep -c 'ignored: its trash path is not inside' "${TEST_TMPDIR}/q4.log")" "1" "one WARN over three purge passes"
+assert_eq "$([[ -f "${QSTATE}" ]] && print exists)" "exists" "marker persisted"
+new_process
+out=$(mac_ops_trash_status 2>&1)
+assert_contains "${out}" "Ignored:     1 index record" "status counts the ignored record"
+assert_not_contains "${out}" "ignored: its trash path is not inside" "status does not repeat the WARN once persisted"
+assert_eq "$(in_trash q4.txt)" "kept" "the file is still in the trash"
+
+print "[TEST] status and list-trash write no marker"
+rm -f -- "${QSTATE}"
+new_process
+out=$(mac_ops_trash_status 2>&1; mac_ops_trash_list 2>&1)
+assert_contains "${out}" "ignored: its trash path is not inside" "read-only commands still warn without a marker"
+assert_eq "$([[ -e "${QSTATE}" ]] && print exists || print absent)" "absent" "read-only commands wrote nothing"
+
+print "[TEST] dry-run writes no marker"
+new_process
+out=$(MAC_OPS_DRY_RUN=true mac_ops_trash_expire 2>&1)
+assert_eq "$([[ -e "${QSTATE}" ]] && print exists || print absent)" "absent" "dry-run wrote nothing"
+
+print "[TEST] the marker follows the index: fixed, then damaged again, warns again"
+new_process
+mac_ops_trash_expire >/dev/null 2>&1
+sed -i '' "/\"trash_path\"/s|${HOME}/w/./q4.txt\",|${HOME}/w/q4.txt\",|" "${MAC_OPS_INDEX_FILE}"
+new_process
+mac_ops_trash_expire >/dev/null 2>&1
+assert_eq "$([[ -e "${QSTATE}" ]] && print exists || print absent)" "absent" "marker removed once nothing is quarantined"
+damage q4.txt
+new_process
+out=$(mac_ops_trash_expire 2>&1)
+assert_contains "${out}" "ignored: its trash path is not inside" "damaged again: warned again"
+
+print "[TEST] an unwritable marker: warns every process, as before"
+reset_trash
+rm -f -- "${QSTATE}"
+trash_item u4.txt
+damage u4.txt
+mkdir -p "${QSTATE}"
+: > "${TEST_TMPDIR}/q4.log"
+for i in 1 2; do
+    new_process
+    mac_ops_trash_expire >> "${TEST_TMPDIR}/q4.log" 2>&1
+done
+rmdir "${QSTATE}"
+assert_eq "$(grep -c 'ignored: its trash path is not inside' "${TEST_TMPDIR}/q4.log")" "2" "warned in each process"
+
+print "[TEST] nothing quarantined: no marker, no status line"
+reset_trash
+rm -f -- "${QSTATE}"
+trash_item n4.txt
+new_process
+mac_ops_trash_expire >/dev/null 2>&1
+out=$(mac_ops_trash_status 2>&1)
+assert_eq "$([[ -e "${QSTATE}" ]] && print exists || print absent)" "absent" "no marker file"
+assert_not_contains "${out}" "Ignored:" "no status line"
+
 # --- Teardown ---
 chmod -R u+rwx "${TEST_TMPDIR}" 2>/dev/null
 rm -rf -- "${TEST_TMPDIR}"
