@@ -135,6 +135,12 @@ agent install and uninstall.
   notice (#75)
 
 ### Fixed
+- A parallel module that runs past `ParallelTimeoutSeconds` is now ended
+  with its child processes (a `find`, a copy): SIGTERM to the module and
+  every process below it, then SIGKILL after 1 s to the same processes
+  still running (same PID and start time). Before, only the module subshell
+  was signalled and its children kept running after the run released the
+  lock (#60)
 - zombie, orphan-killer: when the ignore rules were not loaded, or the
   ignore file exists but cannot be read, no process is signalled (reason
   "user ignore rules not loaded"); an unreadable ignore file is logged as

@@ -249,6 +249,82 @@ assert_contains "${out}" "protected: rc=1 reason=protected process" "item 9: a p
 assert_contains "${out}" "without: rc=1 reason=protected process check unavailable" "item 9: without the protected-process helper every PID is refused"
 print ""
 
+# =============================================================================
+# Item 1: a timed-out parallel module is ended with its child processes. A
+# child zsh (no stubs) starts a "module" subshell with two sleep children, an
+# unrelated sleep, and a module whose child ignores SIGTERM. The signal
+# function records every PID it is given before sending.
+# =============================================================================
+print "[TEST] item1_parallel_timeout_ends_the_tree"
+REC1="${TEST_TMPDIR}/item1.signals"
+: > "${REC1}"
+out=$(zsh -f -c '
+    source "$1/lib/utils/parallel.zsh"
+    rec="$2"
+    typeset -a mine
+    # Records every PID it is given; sends only to PIDs this test started
+    _mac_ops_parallel_signal() {
+        local sig="$1" p; shift
+        print -r -- "${sig} $*" >> "${rec}"
+        for p in "$@"; do
+            if (( ${mine[(Ie)${p}]} )); then
+                builtin kill "-${sig}" "${p}" 2>/dev/null
+            else
+                print -r -- "FOREIGN_PID ${p}"
+            fi
+        done
+        return 0
+    }
+    ( command sleep 20 & command sleep 21 & wait ) &
+    mod=$!
+    command sleep 22 &
+    other=$!
+    # Wait (up to 5 s) until the module subshell has started its children
+    kids_of() { local want=$2 n=0; reply=(); while (( n++ < 50 )); do reply=($(pgrep -P $1)); (( ${#reply} >= want )) && return 0; command sleep 0.1; done; return 1 }
+    kids_of ${mod} 2; kids=(${reply})
+    mine=(${mod} ${kids})
+    print -r -- "MOD=${mod}"
+    print -r -- "KIDS=${(j: :)${(on)kids}}"
+    mac_ops_parallel_wait_with_timeout 1 ${mod} 2>/dev/null; print -r -- "rc=$?"
+    alive=""
+    for k in ${kids}; do kill -0 ${k} 2>/dev/null && alive+="${k} "; done
+    print -r -- "ALIVE=${alive}"
+    kill -0 ${other} 2>/dev/null && print -r -- "OTHER_ALIVE"
+    builtin kill -TERM ${other} 2>/dev/null
+    for k in ${kids}; do builtin kill -TERM ${k} 2>/dev/null; done
+
+    # A child that ignores SIGTERM: only SIGKILL ends it
+    : > "${rec}.2"; rec="${rec}.2"
+    ( zsh -f -c "zmodload zsh/zselect; trap \"\" TERM; zselect -t 2000" & wait ) &
+    mod=$!
+    kids_of ${mod} 1; kids=(${reply})
+    command sleep 0.2
+    grand=()
+    for k in ${kids}; do grand+=($(pgrep -P ${k})); done
+    mine=(${mod} ${kids} ${grand})
+    mac_ops_parallel_wait_with_timeout 1 ${mod} 2>/dev/null
+    alive=""
+    for k in ${kids} ${grand}; do kill -0 ${k} 2>/dev/null && alive+="${k} "; done
+    print -r -- "ALIVE2=${alive}"
+    print -r -- "TREE2=${(j: :)${(on)mine}}"
+' _ "${MAC_OPS_ROOT}" "${REC1}" 2>&1)
+mod=$(print -r -- "${out}" | sed -n 's/^MOD=//p')
+kids=$(print -r -- "${out}" | sed -n 's/^KIDS=//p')
+sent=$(sed -n 's/^TERM //p' "${REC1}" | tr ' ' '\n' | sort -n | tr '\n' ' ')
+want=$(print -r -- "${mod} ${kids}" | tr ' ' '\n' | sort -n | tr '\n' ' ')
+assert_eq "$(print -r -- "${kids}" | wc -w | tr -d ' ')" "2" "item 1: the module subshell had two children"
+assert_eq "${sent}" "${want}" "item 1: SIGTERM went to exactly the module subshell and its children"
+assert_contains "${out}" "rc=1" "item 1: the timeout is still reported"
+assert_contains "${out}" "ALIVE="$'\n' "item 1: no child of the module survives the timeout"
+assert_contains "${out}" "OTHER_ALIVE" "item 1: an unrelated process is not signalled"
+assert_not_contains "${out}" "FOREIGN_PID" "item 1: no PID outside the module tree was signalled"
+assert_contains "${out}" "ALIVE2="$'\n' "item 1: a child that ignores SIGTERM is ended by SIGKILL"
+tree2=$(print -r -- "${out}" | sed -n 's/^TREE2=//p')
+killed2=$(sed -n 's/^KILL //p' "${REC1}.2" | tr ' ' '\n' | grep . | sort -n)
+extra2=$(comm -23 <(print -r -- "${killed2}") <(print -r -- "${tree2}" | tr ' ' '\n' | sort -n))
+assert_eq "$([[ -n "${killed2}" ]] && print sent)|${extra2}" "sent|" "item 1: SIGKILL went only to processes of the module tree"
+print ""
+
 # --- Teardown ---
 mkdir -p "/tmp${TEST_TMPDIR:h}"
 command mv "${TEST_TMPDIR}" "/tmp${TEST_TMPDIR}" 2>/dev/null
