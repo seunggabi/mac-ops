@@ -581,6 +581,7 @@ mac-ops/
 │   │   ├── config.zsh             # Settings registry and config.plist loader
 │   │   ├── dispatch.zsh           # Module selection (Enabled flags) and dispatch
 │   │   ├── run.zsh                # Run ID, run manifests, runs/status health, restore --run
+│   │   ├── schedule.zsh           # launchd agents: install, remove, state
 │   │   ├── trash.zsh              # Trash management
 │   │   ├── logger.zsh             # Logging
 │   │   ├── lock.zsh               # Prevent duplicate execution
@@ -602,6 +603,7 @@ mac-ops/
 │   │   └── monitor.zsh
 │   └── utils/                     # Shared utilities
 │       ├── format.zsh             # Size formatting, colors, run report
+│       ├── json.zsh               # JSON line helpers (trash index, run manifests), ISO 8601 times
 │       ├── notify.zsh             # macOS notifications
 │       ├── parallel.zsh           # Wait for parallel modules with a timeout
 │       ├── running.zsh            # Running process / running app detection
@@ -623,7 +625,9 @@ mac-ops/
     ├── test-file-cleanup.zsh      # tmp, log, cache, browser, dev protection
     ├── test-orphan-killer.zsh     # Orphan process candidate rules
     ├── test-timeout.zsh           # Parallel module timeout
-    └── test-e2e.zsh               # End-to-end CLI runs
+    ├── test-e2e.zsh               # End-to-end CLI runs
+    ├── test-characterization-*.zsh # What each module selects, refuses and counts (#61)
+    └── test-fixes-*.zsh           # Regression tests of follow-up fixes (#68, #60)
 ```
 
 ## Related

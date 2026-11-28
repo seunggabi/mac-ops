@@ -12,11 +12,14 @@ Thank you for your interest in contributing to mac-ops! This guide will help you
 
 2. **Run tests** to ensure everything works
    ```bash
-   for t in safety module-safety file-cleanup orphan-killer timeout core-safety; do
-     HOME=$(mktemp -d) zsh "tests/test-${t}.zsh" || break
+   for f in tests/test-*.zsh; do
+     case "${f:t}" in
+       test-trash.zsh|test-modules.zsh|test-e2e.zsh|test-characterization-helpers.zsh) continue ;;
+     esac
+     HOME=$(mktemp -d) zsh "${f}" || break
    done
    ```
-   `test-trash.zsh`, `test-modules.zsh` and `test-e2e.zsh` run in CI.
+   Each file runs with a temporary `HOME`. `test-trash.zsh`, `test-modules.zsh` and `test-e2e.zsh` are CI-only: never run them on a machine where mac-ops is installed (see [Running Tests](#running-tests)).
 
 3. **Try a dry run** to see the tool in action
    ```bash
@@ -64,7 +67,7 @@ mac-ops/
 - **lib/core/**: Configuration, logging, locking, the trash and its index, safety checks, run lifecycle and module dispatch
 - **lib/modules/**: Individual cleanup modules (each handles one cleanup task)
 - **lib/utils/**: Shared helpers: size formatting and colors, notifications, running-app detection, security keywords
-- **Scheduling**: installing, removing and checking the launchd agents (`install`, `uninstall`, `monitor setup` / `unsetup`, the agent lines of `status`). The agent templates are in `launchd/`; follow the code these commands call rather than a file name, because this code is being reorganised (#61)
+- **Scheduling**: installing, removing and checking the launchd agents (`install`, `uninstall`, `monitor setup` / `unsetup`, the agent lines of `status`). This lives in `lib/core/schedule.zsh`; the agent templates are in `launchd/`
 - **config/**: `default.plist` lists every setting with its default, as a template to copy to `~/.mac-ops/config.plist` (the defaults themselves live in the settings registry in `lib/core/config.zsh`); `ignore.example` is a template for `~/.mac-ops/ignore`
 - **tests/**: Comprehensive test suites using custom assertions
 
@@ -139,13 +142,18 @@ There is no shared framework: each test file defines the small `assert_*` helper
 
 ### Running Tests
 
-Run the unit test files (each with a throwaway HOME):
+Run every test file that is safe locally, each with a temporary `HOME` (in zsh):
 ```bash
-for t in safety module-safety file-cleanup orphan-killer timeout core-safety; do
-  HOME=$(mktemp -d) zsh "tests/test-${t}.zsh" || break
+for f in tests/test-*.zsh; do
+  case "${f:t}" in
+    test-trash.zsh|test-modules.zsh|test-e2e.zsh|test-characterization-helpers.zsh) continue ;;
+  esac
+  HOME=$(mktemp -d) zsh "${f}" || break
 done
 ```
-`test-trash.zsh`, `test-modules.zsh` and `test-e2e.zsh` run in CI (see `.github/workflows/ci.yml`).
+This covers the unit suites (`test-safety`, `test-module-safety`, `test-file-cleanup`, `test-orphan-killer`, `test-timeout`, `test-core-safety`), the characterization suites (`test-characterization-*.zsh`; `test-characterization-helpers.zsh` is sourced by them, not run) and the fix suites (`test-fixes-*.zsh`).
+
+`test-trash.zsh`, `test-modules.zsh` and `test-e2e.zsh` are CI-only (see `.github/workflows/ci.yml`). Never run them on a machine where mac-ops is installed.
 
 Run a specific unit test file:
 ```bash
