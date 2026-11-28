@@ -29,6 +29,7 @@ jobs:
           zsh tests/test-characterization-dev.zsh
           zsh tests/test-characterization-dispatch.zsh
           zsh tests/test-fixes-68.zsh
+          zsh tests/test-fixes-trash.zsh
 
   lint:
     runs-on: ubuntu-latest

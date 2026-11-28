@@ -19,6 +19,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and every parent process of it. Both checks fail closed: when the keyword
   helper is not loaded or the parent chain cannot be read, nothing is
   signalled. Before, only the protected-name list was checked (#68)
+- Behaviour change: a restore refused because the original location exists
+  again keeps the trashed copy for a full retention period from the refusal
+  (never shortened), says until when and where it is, and `status` /
+  `list-trash` count such items. Before: the copy expired on its old schedule
+  with no notice (#75)
+- Behaviour change: the first real purge pass of a different mac-ops version
+  keeps anything due in that pass 24 more hours, at most once per item (the
+  item is marked `version_postponed`; a failed version record or two
+  alternating versions cannot postpone it again), and when it postponed
+  something it warns and notifies once (old/new version, item count, items
+  expiring within 24 hours, earliest expiry); a version that cannot be
+  recorded is logged as ERROR and then nothing is notified. When the postponement cannot be saved, only
+  items due less than 24 hours ago are kept, for that pass, with an ERROR
+  and no notice; the rest are purged as before. `status` shows the recorded
+  version. Before:
+  an upgrade could purge at once with no notice (#75)
 
 ### Fixed
 - cache, browser: every item now passes the protected-path check
