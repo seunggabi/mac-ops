@@ -545,10 +545,40 @@ hourly_passes 1 23 1.6.0
 assert_eq "$(in_trash d1.txt)" "kept" "kept until the postponed time (23 hourly passes later)"
 hourly_passes 24 60 1.6.0
 assert_eq "${GONE_AT}" "24" "purged at the first due pass after the single 24h postponement"
-assert_eq "$(notify_count)" "1" "61 passes: exactly one notification"
+assert_eq "$(notify_count)" "0" "61 passes: no notification (version never recorded)"
 assert_eq "$(grep -c 'mac-ops changed' "${TEST_TMPDIR}/passes.log")" "1" "61 passes: exactly one WARN"
 assert_eq "$(grep -c 'Cannot record the mac-ops version' "${TEST_TMPDIR}/passes.log")" "61" "the ERROR is logged once per pass"
 assert_eq "$(ls -A "${STATE_FILE}" | wc -l | tr -d ' ')" "0" "nothing written into the directory"
+rm -rf -- "${STATE_FILE}"
+
+print "[TEST] state path is a directory, a new record due on each of 48 hourly passes"
+reset_trash
+mkdir -p "${STATE_FILE}"
+export MAC_OPS_VERSION=1.6.0
+: > "${TEST_TMPDIR}/passes.log"
+h=0
+while (( h < 48 )); do
+    FAKE_NOW=$((T0 + h * 3600))
+    trash_item "n${h}.txt"
+    set_expire "${HOME}/w/n${h}.txt" "$(iso $((FAKE_NOW - 60)))"
+    _MAC_OPS_TRASH_VERSION_CHECKED=0
+    mac_ops_trash_expire >> "${TEST_TMPDIR}/passes.log" 2>&1
+    h=$((h + 1))
+done
+assert_eq "$(notify_count)" "0" "48 passes with the version unrecorded: no notification"
+bad=""
+h=0
+while (( h < 48 )); do
+    if (( h <= 23 )); then
+        # due + 24h = pass h+24 <= 47: purged after its single postponement
+        [[ "$(in_trash n${h}.txt)" == "purged" ]] || bad+=" n${h}:kept"
+    else
+        [[ "$(expire_of "${HOME}/w/n${h}.txt")/$(postponed_of "${HOME}/w/n${h}.txt")" == "$(iso $((T0 + h * 3600 + 86400)))/$(iso $((T0 + h * 3600)))" ]] || bad+=" n${h}:$(expire_of "${HOME}/w/n${h}.txt")"
+    fi
+    h=$((h + 1))
+done
+assert_eq "${bad}" "" "each record postponed exactly once (24h from its own pass), then purged"
+assert_eq "$(grep -c 'due now are kept until' "${TEST_TMPDIR}/passes.log")" "48" "one WARN per pass that postponed a new record"
 rm -rf -- "${STATE_FILE}"
 
 print "[TEST] two versions alternating every pass: same bound"

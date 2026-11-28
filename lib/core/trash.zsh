@@ -2135,7 +2135,7 @@ _mac_ops_trash_version_check_locked() {
     return 0
   fi
 
-  local count=${#_MAC_OPS_IDX_KEYS[@]}
+  local count=${#_MAC_OPS_IDX_KEYS[@]} notice=""
   if (( count > 0 )); then
     _mac_ops_trash_retention_hours
     local retention_s=$(( REPLY * 3600 ))
@@ -2215,9 +2215,7 @@ _mac_ops_trash_version_check_locked() {
         summary+="; ${again} due now were already postponed once and are purged"
       fi
       mac_ops_log_warn "${prefix}${summary}. See 'mac-ops list-trash'; 'mac-ops restore <path>' puts an item back"
-      if [[ "${dry}" != true ]] && (( ${+functions[mac_ops_notify]} )); then
-        mac_ops_notify "Mac-Ops Trash Retention" "${summary}. See mac-ops list-trash."
-      fi
+      notice="${summary}"
     fi
   fi
 
@@ -2227,8 +2225,15 @@ _mac_ops_trash_version_check_locked() {
   if ! _mac_ops_trash_version_record "${cur}"; then
     # Logged once per pass that tries; records postponed above stay
     # postponed (on disk) and carry the marker, so the next pass cannot
-    # postpone them again
+    # postpone them again. No notification: with the version unrecorded
+    # every pass is a "new version" pass, and records that become due later
+    # would notify hour after hour (the WARN stays in the log)
     mac_ops_log_error "Cannot record the mac-ops version in ${MAC_OPS_HOME}/.trash-version.state; the next purge pass checks it again (records are postponed at most once)"
+    return 0
+  fi
+  # Notified only once the postponement is saved and the version recorded
+  if [[ -n "${notice}" ]] && (( ${+functions[mac_ops_notify]} )); then
+    mac_ops_notify "Mac-Ops Trash Retention" "${notice}. See mac-ops list-trash."
   fi
   return 0
 }
