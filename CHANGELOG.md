@@ -159,6 +159,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mac_ops_is_process_protected` in the process modules and `monitor
   kill`; the old name is kept for compatibility. `monitor kill` now refuses
   every PID when the protected-process helper is not loaded (#60)
+- README: the mac-optimize paragraph lists the skill's invocation words, its
+  record directory and which mac-ops commands it runs only on your pick (#60)
 
 ## [1.5.2] - 2026-11-29
 
