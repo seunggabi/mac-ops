@@ -50,6 +50,11 @@ typeset -gA _MAC_OPS_IDX_REFUSED
 # expiry; losing the field only allows one more postponement, never an
 # earlier purge.
 typeset -gA _MAC_OPS_IDX_VPOSTPONED
+# Time a long-gap purge pass postponed this record (optional field
+# "gap_postponed", see _mac_ops_trash_gap_check_locked). Same rules as
+# "version_postponed": at most one such postponement per record, written into
+# expire_after, so losing the field never makes a record purge earlier.
+typeset -gA _MAC_OPS_IDX_GPOSTPONED
 typeset -ga _MAC_OPS_IDX_KEYS
 # Quarantined records: their trash path is not a canonical path strictly
 # inside the trash (a damaged or forged index). Kept in the field arrays and
@@ -594,6 +599,10 @@ _mac_ops_index_parse_file() {
           _mac_ops_json_extract_string "${trimmed}"
           _MAC_OPS_IDX_VPOSTPONED[${current_key}]="${REPLY}"
           ;;
+        '"gap_postponed":'*)
+          _mac_ops_json_extract_string "${trimmed}"
+          _MAC_OPS_IDX_GPOSTPONED[${current_key}]="${REPLY}"
+          ;;
         '}'*) # matches both '}' and '},'
           current_key=""
           ;;
@@ -622,6 +631,7 @@ _mac_ops_index_reset() {
   _MAC_OPS_IDX_RUNID=()
   _MAC_OPS_IDX_REFUSED=()
   _MAC_OPS_IDX_VPOSTPONED=()
+  _MAC_OPS_IDX_GPOSTPONED=()
   return 0
 }
 
@@ -746,6 +756,10 @@ mac_ops_index_write() {
         _mac_ops_json_escape_line "${_MAC_OPS_IDX_VPOSTPONED[${key}]}"
         printf '      "version_postponed": "%s",\n' "${REPLY}"
       fi
+      if [[ -n "${_MAC_OPS_IDX_GPOSTPONED[${key}]}" ]]; then
+        _mac_ops_json_escape_line "${_MAC_OPS_IDX_GPOSTPONED[${key}]}"
+        printf '      "gap_postponed": "%s",\n' "${REPLY}"
+      fi
       printf '      "expire_after": "%s"\n' "${_MAC_OPS_IDX_EXPIRE[${key}]}"
       printf '    }'
     done
@@ -797,6 +811,7 @@ _mac_ops_index_add_locked() {
   _MAC_OPS_IDX_RUNID[${key}]="${_MAC_OPS_TRASH_RUN_ID:-}"
   _MAC_OPS_IDX_REFUSED[${key}]=""
   _MAC_OPS_IDX_VPOSTPONED[${key}]=""
+  _MAC_OPS_IDX_GPOSTPONED[${key}]=""
 
   if ! mac_ops_index_write; then
     return 1
@@ -847,6 +862,7 @@ _mac_ops_index_forget() {
     unset "_MAC_OPS_IDX_RUNID[${key}]"
     unset "_MAC_OPS_IDX_REFUSED[${key}]"
     unset "_MAC_OPS_IDX_VPOSTPONED[${key}]"
+    unset "_MAC_OPS_IDX_GPOSTPONED[${key}]"
   done
 
   local -a new_keys
@@ -2377,6 +2393,141 @@ _mac_ops_trash_version_check_locked() {
   return 0
 }
 
+# =============================================================================
+# Long-gap guard: the time of the previous real purge pass
+# =============================================================================
+
+# Expiry is wall-clock time. When the previous real purge pass ran more than
+# this many hours ago (the Mac was off or asleep for days, or the clock jumped
+# forward) and that pass would purge more than half of all records at once,
+# the due records are kept 24 more hours, once per record.
+typeset -gi MAC_OPS_TRASH_GAP_GUARD_HOURS=48
+
+# -----------------------------------------------------------------------------
+# Path of the pass-time state file in REPLY (${MAC_OPS_HOME}/.trash-purge.state,
+# one line: the epoch of the last real purge pass); 1 when MAC_OPS_HOME is not
+# an absolute path.
+# -----------------------------------------------------------------------------
+_mac_ops_trash_pass_file() {
+  REPLY=""
+  [[ -n "${MAC_OPS_HOME}" && "${MAC_OPS_HOME}" == /* ]] || return 1
+  REPLY="${MAC_OPS_HOME}/.trash-purge.state"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Epoch of the previous real purge pass in REPLY ("" when missing, unreadable
+# or not a number). Read-only.
+# -----------------------------------------------------------------------------
+_mac_ops_trash_pass_read() {
+  local file line=""
+  _mac_ops_trash_pass_file || return 0
+  file="${REPLY}"
+  REPLY=""
+  [[ -f "${file}" && -r "${file}" ]] || return 0
+  if { IFS= read -r line || [[ -n "${line}" ]]; } < "${file}" 2>/dev/null; then
+    [[ "${line}" =~ ^[0-9]{1,12}$ ]] && REPLY="${line}"
+  fi
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Record <epoch> as the time of the last real purge pass (atomic, only a
+# regular file is replaced). Returns 1 when it cannot be written.
+# -----------------------------------------------------------------------------
+_mac_ops_trash_pass_record() {
+  local epoch="${1}" file tmp
+  [[ "${epoch}" =~ ^[0-9]{1,12}$ ]] || return 1
+  _mac_ops_trash_pass_file || return 1
+  file="${REPLY}"
+  [[ -d "${MAC_OPS_HOME}" ]] || return 1
+  if [[ -L "${file}" ]] || [[ -e "${file}" && ! -f "${file}" ]]; then
+    return 1
+  fi
+  tmp=$(mktemp "${file}.XXXXXX" 2>/dev/null) || return 1
+  if print -r -- "${epoch}" > "${tmp}" 2>/dev/null && mv -f -- "${tmp}" "${file}" 2>/dev/null; then
+    return 0
+  fi
+  rm -f -- "${tmp}" 2>/dev/null
+  return 1
+}
+
+# -----------------------------------------------------------------------------
+# Long-gap guard. When the previous real purge pass (its recorded time) was
+# more than MAC_OPS_TRASH_GAP_GUARD_HOURS ago and more than half of all
+# records are due in this pass, every due record that carries no
+# "gap_postponed" mark is kept until 24 hours from now and marked, with one
+# WARN. It only ever moves expire_after of a record that is due now to a
+# later time, at most once per record, so nothing is purged earlier than
+# without it. Off (nothing changes) when the recorded time is missing,
+# invalid or in the future, when the trash is empty, or when the postponed
+# records cannot be written (then they are purged as before). Records indexed
+# by this pass's reconcile are never due in it and are not counted as due.
+# Dry-run: applied in memory only (the preview then matches the real pass),
+# the WARN says so. Called by mac_ops_trash_expire under the index lock,
+# after the version check and before anything is purged.
+# Usage: _mac_ops_trash_gap_check_locked <now_epoch>
+# -----------------------------------------------------------------------------
+_mac_ops_trash_gap_check_locked() {
+  local now_epoch="${1}"
+  [[ "${now_epoch}" =~ ^[0-9]+$ ]] || return 0
+  _mac_ops_trash_pass_read
+  local prev="${REPLY}"
+  [[ -n "${prev}" ]] || return 0
+  (( prev <= now_epoch )) || return 0
+  local -i gap=$(( now_epoch - prev ))
+  (( gap > MAC_OPS_TRASH_GAP_GUARD_HOURS * 3600 )) || return 0
+  local -i total=${#_MAC_OPS_IDX_KEYS[@]}
+  (( total > 0 )) || return 0
+
+  local max_epoch=$(( now_epoch + MAC_OPS_TRASH_MAX_RETENTION_HOURS * 3600 ))
+  local key e
+  local -i due=0
+  local -a cand
+  cand=()
+  for key in "${_MAC_OPS_IDX_KEYS[@]}"; do
+    [[ -n "${_MAC_OPS_RECONCILED_KEYS[${key}]+_}" ]] && continue
+    _mac_ops_iso_to_epoch "${_MAC_OPS_IDX_EXPIRE[${key}]}"
+    e="${REPLY}"
+    # No valid expiry or too far away: re-stamped by the pass, not due
+    [[ -n "${e}" ]] || continue
+    (( e > max_epoch )) && continue
+    (( e <= now_epoch )) || continue
+    due=$((due + 1))
+    [[ -n "${_MAC_OPS_IDX_GPOSTPONED[${key}]}" ]] || cand+=("${key}")
+  done
+  (( due * 2 > total && ${#cand[@]} > 0 )) || return 0
+
+  local floor_iso now_iso prev_iso
+  _mac_ops_epoch_to_iso "$(( now_epoch + 86400 ))"; floor_iso="${REPLY}"
+  _mac_ops_epoch_to_iso "${now_epoch}"; now_iso="${REPLY}"
+  _mac_ops_epoch_to_iso "${prev}"; prev_iso="${REPLY}"
+  [[ -n "${floor_iso}" && -n "${now_iso}" ]] || return 0
+
+  local -A old_expire
+  for key in "${cand[@]}"; do
+    old_expire[${key}]="${_MAC_OPS_IDX_EXPIRE[${key}]}"
+    _MAC_OPS_IDX_EXPIRE[${key}]="${floor_iso}"
+    _MAC_OPS_IDX_GPOSTPONED[${key}]="${now_iso}"
+  done
+
+  local summary="The previous purge pass ran $(( gap / 3600 )) hours ago (${prev_iso:-unknown}) and ${due} of ${total} trash records are due at once (the Mac was off or asleep, or the clock jumped forward)"
+  if _mac_ops_is_dry_run; then
+    mac_ops_log_warn "[DRY_RUN] ${summary}: ${#cand[@]} would be kept until ${floor_iso} (once per record). See 'mac-ops list-trash'"
+    return 0
+  fi
+  if ! mac_ops_index_write; then
+    for key in "${cand[@]}"; do
+      _MAC_OPS_IDX_EXPIRE[${key}]="${old_expire[${key}]}"
+      _MAC_OPS_IDX_GPOSTPONED[${key}]=""
+    done
+    mac_ops_log_error "${summary}: their postponement could not be saved, they are purged as due"
+    return 0
+  fi
+  mac_ops_log_warn "${summary}: ${#cand[@]} are kept until ${floor_iso} (once per record). See 'mac-ops list-trash'; 'mac-ops restore <path>' puts an item back"
+  return 0
+}
+
 # -----------------------------------------------------------------------------
 # Retention period in hours: MAC_OPS_TRASH_RETENTION_HOURS, or 72 when it is
 # not a number or longer than MAC_OPS_TRASH_MAX_RETENTION_HOURS. REPLY.
@@ -2427,6 +2578,8 @@ mac_ops_trash_expire() {
     _mac_ops_index_unlock
     return 1
   fi
+  # Days since the previous pass and most records due at once: postpone once
+  _mac_ops_trash_gap_check_locked "${now_epoch}"
 
   _mac_ops_trash_volume_free_kb
   local free_before_kb="${REPLY}"
@@ -2569,6 +2722,11 @@ mac_ops_trash_expire() {
   fi
   if [[ ${#remove_keys[@]} -gt 0 || ${restamped} -gt 0 ]]; then
     mac_ops_index_write || true
+  fi
+  # Time of this real pass, for the next pass's long-gap guard (a failure
+  # only leaves the guard on its older time: still at most once per record)
+  if [[ "${dry}" != true ]]; then
+    _mac_ops_trash_pass_record "${now_epoch}" || true
   fi
 
   # Clean up empty directories

@@ -136,6 +136,8 @@ reset_trash() {
     unset MAC_OPS_VERSION
     _MAC_OPS_TRASH_VERSION_CHECKED=0
     FAKE_NOW=""
+    # Read-only copies made by the copy-without-delete tests
+    chmod -R u+rwx "${MAC_OPS_TRASH_DIR}" "${HOME}/w" 2>/dev/null
     rm -rf -- "${MAC_OPS_TRASH_DIR}" "${HOME}/w"
     rm -f -- "${STATE_FILE}"
     mkdir -p "${MAC_OPS_TRASH_DIR}" "${HOME}/w"
@@ -432,6 +434,151 @@ assert_eq "${rc}" "0" "moved"
 assert_contains "${out}" "Moved to trash: ${HOME}/w/slow.txt" "reported as moved"
 assert_eq "$([[ -e "${HOME}/w/slow.txt" ]] && print left || print gone)" "gone" "source removed"
 assert_eq "$(cat "${MAC_OPS_TRASH_DIR}${HOME}/w/slow.txt")" "slow" "copy in the trash"
+
+# =============================================================================
+# 6. Long gap since the previous purge pass
+# =============================================================================
+PASS_STATE="${MAC_OPS_HOME}/.trash-purge.state"
+gap_of() { key_for "$1"; [[ -n "${REPLY}" ]] && print -r -- "${_MAC_OPS_IDX_GPOSTPONED[${REPLY}]}"; }
+# <n_due> <n_live>: due records d1..dn (due 1h before T0), live l1..ln
+gap_fixture() {
+    reset_trash
+    rm -f -- "${PASS_STATE}"
+    local i
+    for (( i = 1; i <= $1; i++ )); do
+        trash_item "d${i}.txt"; set_expire "${HOME}/w/d${i}.txt" "$(iso $((T0 - 3600)))"
+    done
+    for (( i = 1; i <= $2; i++ )); do
+        trash_item "l${i}.txt"; set_expire "${HOME}/w/l${i}.txt" "$(iso $((T0 + 10 * 86400)))"
+    done
+}
+
+print "[TEST] a pass days after the previous one, most records due: kept 24h, once"
+gap_fixture 3 1
+print -r -- "$((T0 - 5 * 86400))" > "${PASS_STATE}"
+FAKE_NOW=${T0}
+out=$(mac_ops_trash_expire 2>&1)
+assert_eq "$(in_trash d1.txt)/$(in_trash d2.txt)/$(in_trash d3.txt)/$(in_trash l1.txt)" "kept/kept/kept/kept" "nothing purged in that pass"
+assert_eq "$(expire_of "${HOME}/w/d1.txt")/$(gap_of "${HOME}/w/d1.txt")" "$(iso $((T0 + 86400)))/$(iso ${T0})" "due record kept 24h and marked"
+assert_eq "$(expire_of "${HOME}/w/l1.txt")" "$(iso $((T0 + 10 * 86400)))" "live record unchanged"
+assert_contains "${out}" "[WARN] The previous purge pass ran 120 hours ago" "one WARN says why"
+assert_contains "${out}" "3 of 4 trash records are due at once" "WARN gives the counts"
+assert_contains "$(cat "${MAC_OPS_INDEX_FILE}")" "\"gap_postponed\": \"$(iso ${T0})\"" "mark persisted"
+assert_eq "$(cat "${PASS_STATE}")" "${T0}" "pass time recorded"
+FAKE_NOW=$((T0 + 86400 - 1))
+mac_ops_trash_expire >/dev/null 2>&1
+assert_eq "$(in_trash d1.txt)" "kept" "kept one second before the postponement ends"
+FAKE_NOW=$((T0 + 86400))
+mac_ops_trash_expire >/dev/null 2>&1
+assert_eq "$(in_trash d1.txt)/$(in_trash d2.txt)/$(in_trash d3.txt)/$(in_trash l1.txt)" "purged/purged/purged/kept" "purged when the postponement ends"
+
+print "[TEST] a marked record is not postponed again by a second gap"
+gap_fixture 1 0
+key_for "${HOME}/w/d1.txt"
+_MAC_OPS_IDX_GPOSTPONED[${REPLY}]="$(iso $((T0 - 86400)))"
+mac_ops_index_write
+print -r -- "$((T0 - 5 * 86400))" > "${PASS_STATE}"
+FAKE_NOW=${T0}
+out=$(mac_ops_trash_expire 2>&1)
+assert_eq "$(in_trash d1.txt)" "purged" "marked due record purged"
+assert_not_contains "${out}" "previous purge pass ran" "no WARN when nothing is postponed"
+
+print "[TEST] guard off: short gap, half or fewer due, no or future pass time"
+gap_fixture 2 2
+print -r -- "$((T0 - 5 * 86400))" > "${PASS_STATE}"
+FAKE_NOW=${T0}
+mac_ops_trash_expire >/dev/null 2>&1
+assert_eq "$(in_trash d1.txt)/$(in_trash d2.txt)" "purged/purged" "exactly half due: purged as before"
+gap_fixture 3 1
+print -r -- "$((T0 - 47 * 3600))" > "${PASS_STATE}"
+FAKE_NOW=${T0}
+mac_ops_trash_expire >/dev/null 2>&1
+assert_eq "$(in_trash d1.txt)" "purged" "gap under 48h: purged as before"
+gap_fixture 3 1
+FAKE_NOW=${T0}
+mac_ops_trash_expire >/dev/null 2>&1
+assert_eq "$(in_trash d1.txt)" "purged" "no recorded pass time: purged as before"
+gap_fixture 3 1
+print -r -- "$((T0 + 86400))" > "${PASS_STATE}"
+FAKE_NOW=${T0}
+mac_ops_trash_expire >/dev/null 2>&1
+assert_eq "$(in_trash d1.txt)" "purged" "pass time in the future: purged as before"
+gap_fixture 3 1
+print -r -- "garbage" > "${PASS_STATE}"
+FAKE_NOW=${T0}
+mac_ops_trash_expire >/dev/null 2>&1
+assert_eq "$(in_trash d1.txt)" "purged" "invalid pass time: purged as before"
+
+print "[TEST] dry-run: previews the postponement, writes nothing"
+gap_fixture 3 1
+print -r -- "$((T0 - 5 * 86400))" > "${PASS_STATE}"
+before=$(cat "${MAC_OPS_INDEX_FILE}")
+FAKE_NOW=${T0}
+out=$(MAC_OPS_DRY_RUN=true mac_ops_trash_expire 2>&1)
+assert_contains "${out}" "[DRY_RUN] The previous purge pass ran 120 hours ago" "dry-run WARN"
+assert_contains "${out}" "0 items would be deleted" "preview matches the real pass"
+assert_eq "$(cat "${MAC_OPS_INDEX_FILE}")" "${before}" "index unchanged"
+assert_eq "$(cat "${PASS_STATE}")" "$((T0 - 5 * 86400))" "pass time unchanged"
+
+print "[TEST] the postponement cannot be saved: purged as before"
+gap_fixture 3 1
+print -r -- "$((T0 - 5 * 86400))" > "${PASS_STATE}"
+functions[_real_index_write]="${functions[mac_ops_index_write]}"
+_gap_fail=1
+mac_ops_index_write() { (( _gap_fail )) && [[ -n "${_MAC_OPS_IDX_GPOSTPONED[(R)?*]}" ]] && return 1; _real_index_write "$@"; }
+FAKE_NOW=${T0}
+out=$(mac_ops_trash_expire 2>&1)
+functions[mac_ops_index_write]="${functions[_real_index_write]}"
+assert_eq "$(in_trash d1.txt)/$(in_trash l1.txt)" "purged/kept" "due records purged as before"
+assert_contains "${out}" "could not be saved, they are purged as due" "ERROR says so"
+
+print "[TEST] pass time never recorded (unwritable): each record postponed at most once"
+gap_fixture 3 1
+print -r -- "$((T0 - 5 * 86400))" > "${PASS_STATE}"
+chmod 444 "${PASS_STATE}"
+chmod 555 "${MAC_OPS_HOME}"
+: > "${TEST_TMPDIR}/gap.log"
+GONE_AT=""
+for (( h = 0; h <= 30; h++ )); do
+    FAKE_NOW=$((T0 + h * 3600))
+    mac_ops_trash_expire >> "${TEST_TMPDIR}/gap.log" 2>&1
+    [[ -z "${GONE_AT}" && "$(in_trash d1.txt)" == "purged" ]] && GONE_AT=${h}
+done
+chmod 755 "${MAC_OPS_HOME}"
+chmod 644 "${PASS_STATE}"
+assert_eq "$(cat "${PASS_STATE}")" "$((T0 - 5 * 86400))" "fixture: pass time never written"
+assert_eq "${GONE_AT}" "24" "purged at the end of the single 24h postponement"
+assert_eq "$(grep -c 'previous purge pass ran' "${TEST_TMPDIR}/gap.log")" "1" "one WARN over 31 passes"
+
+print "[TEST] never earlier than without the guard: purged set is a subset, pass by pass"
+# Same fixture and clock, guard on vs. guard off (no pass time): at every pass
+# the guarded trash holds everything the unguarded one holds.
+gap_world() {   # <guard on|off>: prints, per hourly pass, the purged names
+    gap_fixture 4 2
+    trash_item m1.txt; set_expire "${HOME}/w/m1.txt" "$(iso $((T0 + 5 * 3600)))"
+    local h n line
+    for (( h = 0; h <= 40; h++ )); do
+        [[ "$1" == on ]] && print -r -- "$((T0 + h * 3600 - 5 * 86400))" > "${PASS_STATE}" || rm -f -- "${PASS_STATE}"
+        FAKE_NOW=$((T0 + h * 3600))
+        mac_ops_trash_expire >/dev/null 2>&1
+        line="${h}:"
+        for n in d1 d2 d3 d4 l1 l2 m1; do
+            [[ "$(in_trash ${n}.txt)" == "purged" ]] && line+=" ${n}"
+        done
+        print -r -- "${line}"
+    done
+}
+on_lines=("${(@f)$(gap_world on)}")
+off_lines=("${(@f)$(gap_world off)}")
+bad=""
+for (( i = 1; i <= ${#off_lines}; i++ )); do
+    for n in ${=on_lines[i]#*:}; do
+        [[ " ${off_lines[i]#*:} " == *" ${n} "* ]] || bad+=" pass$((i - 1)):${n}"
+    done
+done
+assert_eq "${bad}" "" "the guard never purges a record the unguarded pass keeps"
+assert_eq "${on_lines[1]}" "0:" "guarded: nothing purged on the gap pass"
+assert_eq "${off_lines[1]}" "0: d1 d2 d3 d4" "unguarded: due records purged on the first pass"
 
 # --- Teardown ---
 chmod -R u+rwx "${TEST_TMPDIR}" 2>/dev/null
