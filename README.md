@@ -59,8 +59,8 @@ Agent com.mac-ops.monitor: not installed
 
 === mac-ops Trash Status ===
 Total items: 12
-Total size:  1.4GB (indexed; moved to trash, pending purge - not reclaimed yet)
-On disk:     1.4GB (du of /Users/you/.mac-ops/.trash)
+Total size:  1.4 GB (indexed; moved to trash, pending purge - not reclaimed yet)
+On disk:     1.4 GB (du of /Users/you/.mac-ops/.trash)
 ```
 
 When the last scheduled run failed, the agent is not loaded, or the job is overdue, the first line is an `[ALERT] ...` line instead.

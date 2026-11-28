@@ -9,6 +9,8 @@
 # Not prompt expansion (%x): in the C locale launchd gives the hourly job it
 # rewrites non-ASCII bytes of the path and the source fails.
 source "${0:A:h:h}/utils/json.zsh"
+# mac_ops_format_bytes: trash sizes use the same text as every other size
+source "${0:A:h:h}/utils/format.zsh"
 
 # Index file location (centralized JSON metadata)
 MAC_OPS_INDEX_FILE="${MAC_OPS_TRASH_DIR}/.index.json"
@@ -2903,17 +2905,7 @@ mac_ops_trash_status() {
 # Internal helper functions
 # =============================================================================
 
-# Convert bytes to human readable units
+# Bytes as text for list-trash and status ("1.5 GB"): the shared formatter
 _mac_ops_human_size() {
-  local bytes="${1:-0}"
-
-  if [[ ${bytes} -ge 1073741824 ]]; then
-    printf "%.1fGB" "$((bytes * 10 / 1073741824))e-1"
-  elif [[ ${bytes} -ge 1048576 ]]; then
-    printf "%.1fMB" "$((bytes * 10 / 1048576))e-1"
-  elif [[ ${bytes} -ge 1024 ]]; then
-    printf "%.1fKB" "$((bytes * 10 / 1024))e-1"
-  else
-    printf "%dB" "${bytes}"
-  fi
+  mac_ops_format_bytes "${1:-0}"
 }

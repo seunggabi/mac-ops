@@ -211,6 +211,23 @@ assert_contains "${out}" "(lsof missing or failed)" "lsof failure wording unchan
 unfunction _mac_ops_lsof_names
 source "${MAC_OPS_ROOT}/lib/core/trash.zsh"
 
+# =============================================================================
+# 7. Trash sizes use the shared formatter
+# =============================================================================
+print "[TEST] trash sizes are formatted by mac_ops_format_bytes"
+assert_eq "$(_mac_ops_human_size 1610612736)" "1.5 GB" "1.5 GB, as everywhere else"
+assert_eq "$(_mac_ops_human_size 512)" "512 B" "bytes"
+assert_eq "$(_mac_ops_human_size 2048)" "$(mac_ops_format_bytes 2048)" "same text as the shared formatter"
+reset_trash
+trash_item s7.txt "$(printf '%02000d' 0)"
+out=$(mac_ops_trash_status 2>&1)
+key_for "${HOME}/w/s7.txt"
+assert_contains "${out}" "Total size:  $(mac_ops_format_bytes ${_MAC_OPS_IDX_SIZE[${REPLY}]}) (indexed" "status total uses the shared format"
+out=$(mac_ops_trash_list 2>&1)
+assert_contains "${out}" "$(mac_ops_format_bytes ${_MAC_OPS_IDX_SIZE[${REPLY}]})" "list-trash uses the shared format"
+out=$(zsh -c "source '${MAC_OPS_ROOT}/lib/core/logger.zsh' 2>/dev/null; source '${MAC_OPS_ROOT}/lib/core/trash.zsh' && _mac_ops_human_size 1610612736" 2>&1)
+assert_eq "${out}" "1.5 GB" "trash.zsh sourced on its own still formats sizes"
+
 # --- Teardown ---
 chmod -R u+rwx "${TEST_TMPDIR}" 2>/dev/null
 rm -rf -- "${TEST_TMPDIR}"
