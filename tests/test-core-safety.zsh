@@ -1714,6 +1714,28 @@ test_run_manifest
 test_run_manifest_dry_run
 test_run_manifest_retention
 
+# A run ID or move list path inherited from the environment never tags a
+# move made outside a run, and nothing is appended to that file
+test_run_tag_not_inherited() {
+    print "[TEST] test_run_tag_not_inherited"
+    _t5_reset_trash
+    local base="${HOME}/b8env" forged="${TEST_TMPDIR}/forged.moves"
+    rm -rf -- "${base}" "${forged}"
+    mkdir -p "${base}"; print x > "${base}/x.txt"; : > "${forged}"
+    env _MAC_OPS_TRASH_RUN_ID=20260101T000000-9 MAC_OPS_RUN_MOVES_FILE="${forged}" \
+        zsh -f -c "
+        MAC_OPS_ROOT='${MAC_OPS_ROOT}'
+        for f in core/config core/logger core/lock core/disk core/trash core/safety core/run; do
+            source \"\${MAC_OPS_ROOT}/lib/\${f}.zsh\"
+        done
+        mac_ops_trash_move '${base}/x.txt' test mod-env" >/dev/null 2>&1
+    assert_eq "$([[ -e "${base}/x.txt" ]] && print kept || print moved)" "moved" "inherited tag: the move itself happens"
+    assert_eq "$(grep -c '"run_id"' "${MAC_OPS_INDEX_FILE}")" "0" "inherited run ID does not tag a move made outside a run"
+    assert_eq "$(wc -c < "${forged}" | tr -d ' ')" "0" "inherited move list path is not appended to"
+    rm -rf -- "${base}" "${forged}"
+}
+test_run_tag_not_inherited
+
 # The libraries find lib/utils/json.zsh from an install path with non-ASCII
 # bytes (0x80-0x9F after UTF-8 encoding) in the C locale: launchd gives the
 # hourly job no LANG

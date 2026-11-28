@@ -333,11 +333,13 @@ _mac_ops_index_unlock() {
 # =============================================================================
 
 # Run ID written into every index record added from mac_ops_trash_run_begin
-# on (also after mac_ops_trash_run_end, until the next begin)
-typeset -g _MAC_OPS_TRASH_RUN_ID="${_MAC_OPS_TRASH_RUN_ID:-}"
+# on (also after mac_ops_trash_run_end, until the next begin). Both are reset
+# when this file is sourced: a value inherited from the environment never
+# tags a move or names the move list.
+typeset -g _MAC_OPS_TRASH_RUN_ID=""
 # Per-run move list (one line per move, see _mac_ops_trash_note_run_move);
 # "" outside a run and in dry-run
-typeset -g MAC_OPS_RUN_MOVES_FILE="${MAC_OPS_RUN_MOVES_FILE:-}"
+typeset -g MAC_OPS_RUN_MOVES_FILE=""
 
 # -----------------------------------------------------------------------------
 # Public: start tagging a run. Index records added from now on carry the run
