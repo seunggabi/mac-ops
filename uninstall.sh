@@ -6,7 +6,9 @@
 # Both commands run with MAC_OPS_DRY_RUN=false: running this script is the
 # request to remove the agents, so a DryRun setting (config.plist or the
 # environment) does not turn it into a preview that removes nothing.
-# Afterwards each agent's plist must be gone.
+# Afterwards each agent's plist must be gone. A label that is still loaded
+# after "launchctl unload" makes the command itself fail (it keeps the plist
+# and logs an ERROR), so it is reported here as NOT removed as well.
 # The data directory (~/.mac-ops) is never deleted.
 # Exits non-zero, naming what was not removed, when the mac-ops binary is
 # missing, either command fails or a plist is still there.
@@ -49,7 +51,7 @@ if MAC_OPS_DRY_RUN=false "${MAC_OPS_BIN}" uninstall; then
     echo "[OK] Cleanup agent removed (mac-ops uninstall)"
   fi
 else
-  NOT_REMOVED+=("cleanup agent com.mac-ops.cleanup (mac-ops uninstall failed)")
+  NOT_REMOVED+=("cleanup agent com.mac-ops.cleanup (mac-ops uninstall failed; see its ERROR above)")
 fi
 if MAC_OPS_DRY_RUN=false "${MAC_OPS_BIN}" monitor unsetup; then
   if [[ -e "${LAUNCH_AGENTS}/com.mac-ops.monitor.plist" ]]; then
@@ -58,7 +60,7 @@ if MAC_OPS_DRY_RUN=false "${MAC_OPS_BIN}" monitor unsetup; then
     echo "[OK] Monitor agent removed (mac-ops monitor unsetup)"
   fi
 else
-  NOT_REMOVED+=("monitor agent com.mac-ops.monitor (mac-ops monitor unsetup failed)")
+  NOT_REMOVED+=("monitor agent com.mac-ops.monitor (mac-ops monitor unsetup failed; see its ERROR above)")
 fi
 
 if [[ ${#NOT_REMOVED[@]} -gt 0 ]]; then

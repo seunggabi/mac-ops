@@ -63,6 +63,8 @@ mac-ops - macOS optimization CLI tool
 
 Usage:
   mac-ops [command] [options]
+  One command per call (two command words are an error). help, -h or
+  --help anywhere prints this help and runs nothing.
 
 Commands:
   run              Run cleanup (default command)
@@ -80,14 +82,16 @@ Commands:
   monitor unsetup  Uninstall launchd agent
   status           Show health (last run, its exit status, errors, warnings,
                    data items moved, agents loaded/overdue), trash and disk
-  restore <path>   Restore from trash to original location
+  restore <path>   Restore from trash to original location (write a path
+                   that starts with - as ./-name)
   restore --run <run-id>, restore --run=<run-id>
                    Restore every item of one run that is still in the trash
                    (refuses items whose original location exists again)
   runs [N]         List the last N runs (default: 20; time, exit status,
                    items, data items)
   list-trash       List trash contents
-  purge            Purge expired trash items immediately
+  purge            Delete expired trash items now (only items past
+                   their expiry; no command empties the whole trash)
   install          Install launchd agent
   uninstall        Uninstall launchd agent
   config           Show current configuration
@@ -137,8 +141,11 @@ _mac_ops_cmd_run() {
     return 1
   fi
 
-  # 4. Log rotation
+  # 4. Log rotation (a scheduled run also rotates the agent's launchd logs)
   mac_ops_log_rotate
+  if [[ "${MAC_OPS_SCHEDULED}" == "true" ]]; then
+    mac_ops_schedule_rotate_logs cleanup || true
+  fi
   mac_ops_log_line_count; MAC_OPS_RUN_LOG_START="${REPLY}"
 
   # 5. Acquire lock (held until mac_ops_run_finish). Colliding with another
@@ -312,7 +319,8 @@ _mac_ops_cmd_purge() {
 
 # -----------------------------------------------------------------------------
 # Report installed agent plists and whether their executable is usable:
-# BROKEN when the program path is unreadable or does not exist, STALE when it
+# BROKEN when the program path is unreadable, does not exist, is a directory
+# or is not executable, STALE when it
 # is a versioned Homebrew Cellar path (deleted by the next "brew upgrade").
 # Read-only. Usage: _mac_ops_report_agents [launch_agents_dir]
 # -----------------------------------------------------------------------------
@@ -340,6 +348,10 @@ _mac_ops_report_agents() {
         if [[ -z "${target}" ]]; then
           print "${label}: BROKEN - cannot read the program path from ${plist}"
           print "  Fix: ${fix_cmd}"
+        elif [[ "${MAC_OPS_SCHEDULE[program_problem]}" == "directory" ]]; then
+          print "${label}: BROKEN - plist points at a directory, not an executable file:"
+          print "  ${target}"
+          print "  The agent fails silently on every run. Fix: ${fix_cmd}"
         elif [[ "${MAC_OPS_SCHEDULE[program_problem]}" == "not-executable" ]]; then
           print "${label}: BROKEN - plist points at a file that is not executable:"
           print "  ${target}"
@@ -381,16 +393,33 @@ _mac_ops_cmd_install() {
 
   mac_ops_log_info "launchd agent installed: ${plist_dst} (runs ${bin_path})"
 
-  # FDA permission guide
+  # FDA permission guide. The plist runs bin_path; when that is a script,
+  # the program the kernel starts is its #! interpreter, and macOS may
+  # attribute the file access to that interpreter. Both are named.
+  local first_line="" interpreter=""
+  if IFS= read -r first_line < "${bin_path}" 2>/dev/null && [[ "${first_line}" == '#!'* ]]; then
+    interpreter="${first_line#\#!}"
+    interpreter="${interpreter## #}"
+    interpreter="${interpreter%% *}"
+  fi
   print ""
   print "========================================================"
   print " FDA (Full Disk Access) permission is required."
   print ""
   print " System Settings > Privacy & Security > Full Disk Access"
-  print " Please add the following item:"
+  print " Please add the program the agent runs:"
   print ""
   print "   ${bin_path}"
   print ""
+  if [[ -n "${interpreter}" ]]; then
+    print " It is a script; the program macOS starts for it is its interpreter."
+    print " macOS may attribute its file access to the interpreter, so if the"
+    print " item above is not enough, also add (this gives every script run by"
+    print " it Full Disk Access):"
+    print ""
+    print "   ${interpreter}"
+    print ""
+  fi
   print " Without FDA permission, some cache/log paths cannot be accessed."
   print "========================================================"
 }
@@ -399,7 +428,11 @@ _mac_ops_cmd_install() {
 # uninstall command
 # =============================================================================
 _mac_ops_cmd_uninstall() {
-  mac_ops_schedule_remove cleanup
+  # A failed removal (label still loaded, plist not deleted) has logged an
+  # ERROR; exit 1
+  local rc=0
+  mac_ops_schedule_remove cleanup || rc=$?
+  (( rc == 0 )) || return 1
   case "${MAC_OPS_SCHEDULE[result]}" in
     absent)
       mac_ops_log_warn "launchd agent is not installed."
@@ -443,6 +476,7 @@ _mac_ops_cmd_monitor() {
       mac_ops_monitor_kill "${1:-${MAC_OPS_MONITOR_KILL_THRESHOLD_MB:-500}}"
       ;;
     collect)
+      mac_ops_schedule_rotate_logs monitor || true
       mac_ops_monitor_collect
       mac_ops_log_info "Monitor snapshot collected"
       ;;
@@ -454,7 +488,9 @@ _mac_ops_cmd_monitor() {
       mac_ops_log_info "Monitor launchd agent installed (every 5 min): ${MAC_OPS_SCHEDULE[plist]} (runs ${MAC_OPS_SCHEDULE[program]})"
       ;;
     unsetup)
-      mac_ops_schedule_remove monitor
+      local remove_rc=0
+      mac_ops_schedule_remove monitor || remove_rc=$?
+      (( remove_rc == 0 )) || return 1
       case "${MAC_OPS_SCHEDULE[result]}" in
         absent)
           mac_ops_log_warn "Monitor launchd agent is not installed."
@@ -495,8 +531,28 @@ _mac_ops_cmd_config() {
 # =============================================================================
 # CLI parsing and main
 # =============================================================================
+
+# -----------------------------------------------------------------------------
+# Record the command word <word> in _mac_ops_main's command / command_given.
+# A second command word is recorded in command_conflict; _mac_ops_main
+# refuses it after parsing unless help was asked for (before, the last
+# command word silently won).
+# Usage: _mac_ops_claim_command <word>
+# -----------------------------------------------------------------------------
+_mac_ops_claim_command() {
+  if [[ -n "${command_given}" ]]; then
+    [[ -n "${command_conflict}" ]] || command_conflict="'${command_given}' and '${1}'"
+    return 0
+  fi
+  command="${1}"
+  command_given="${1}"
+  return 0
+}
+
+# Help (help, -h, --help) wins wherever it is given and runs nothing else;
+# after "monitor", -h means --hours, but --help is still help.
 _mac_ops_main() {
-  local command="run"
+  local command="run" command_given="" command_conflict="" show_help=false
   local module_name=""
   local restore_path=""
   local restore_run=""
@@ -506,12 +562,16 @@ _mac_ops_main() {
   # Parse arguments
   while [[ $# -gt 0 ]]; do
     case "${1}" in
-      run|analyze|status|list-trash|purge|install|uninstall|config|help|version)
-        command="${1}"
+      help)
+        show_help=true
+        shift
+        ;;
+      run|analyze|status|list-trash|purge|install|uninstall|config|version)
+        _mac_ops_claim_command "${1}"
         shift
         ;;
       monitor)
-        command="monitor"
+        _mac_ops_claim_command monitor
         shift
         # Capture remaining args as monitor subcommand (top/kill/collect/--hours)
         # --dry-run is a global option: honour it here too, so
@@ -522,6 +582,8 @@ _mac_ops_main() {
           if [[ "${monitor_arg}" == "--dry-run" ]]; then
             MAC_OPS_DRY_RUN=true
             MAC_OPS_CLI_OVERRIDES[MAC_OPS_DRY_RUN]=true
+          elif [[ "${monitor_arg}" == "--help" ]]; then
+            show_help=true
           else
             monitor_subcmd+=("${monitor_arg}")
           fi
@@ -530,16 +592,17 @@ _mac_ops_main() {
         ;;
       __agent-bin-path)
         # Internal (tests): print the path install would write for <script>
-        command="__agent-bin-path"
+        _mac_ops_claim_command "__agent-bin-path"
         shift
         restore_path="${1:-}"
         set --
         ;;
       restore)
-        command="restore"
+        _mac_ops_claim_command restore
         shift
-        # Capture path argument after restore (or --run <run-id>, below)
-        if [[ $# -gt 0 && "${1}" != --* ]]; then
+        # Capture path argument after restore (or --run <run-id>, below).
+        # An argument starting with - is an option (-h is help), not a path
+        if [[ $# -gt 0 && "${1}" != -* ]]; then
           restore_path="${1}"
           shift
         fi
@@ -558,7 +621,7 @@ _mac_ops_main() {
         shift
         ;;
       runs)
-        command="runs"
+        _mac_ops_claim_command runs
         shift
         if [[ $# -gt 0 && "${1}" =~ ^[0-9]+$ ]]; then
           runs_count="${1}"
@@ -589,11 +652,11 @@ _mac_ops_main() {
         shift
         ;;
       --help|-h)
-        command="help"
+        show_help=true
         shift
         ;;
       --version|-v)
-        command="version"
+        _mac_ops_claim_command version
         shift
         ;;
       *)
@@ -603,6 +666,15 @@ _mac_ops_main() {
         ;;
     esac
   done
+
+  if [[ "${show_help}" == "true" ]]; then
+    _mac_ops_show_help
+    return 0
+  fi
+  if [[ -n "${command_conflict}" ]]; then
+    print -r -- "[ERROR] More than one command: ${command_conflict}. Give one command (see: mac-ops help)" >&2
+    return 1
+  fi
 
   if [[ -n "${restore_run}" && "${command}" != "restore" ]]; then
     print -- "[ERROR] --run is only valid with restore: mac-ops restore --run <run-id>" >&2
@@ -646,9 +718,6 @@ _mac_ops_main() {
       ;;
     config)
       _mac_ops_cmd_config
-      ;;
-    help)
-      _mac_ops_show_help
       ;;
     version)
       _mac_ops_show_version

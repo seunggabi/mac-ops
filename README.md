@@ -100,14 +100,14 @@ This matches `mac-ops help`. The last column says what each command changes on d
 | `monitor collect` | Record one memory/CPU snapshot | Appends to `~/.mac-ops/monitor/<date>.csv`, deletes its own CSVs older than 7 days |
 | `monitor setup` / `unsetup` | Install or remove the snapshot agent (every 5 minutes) | Writes or removes `~/Library/LaunchAgents/com.mac-ops.monitor.plist` and loads or unloads it |
 | `status` | Health, trash and disk status, agent paths | Read-only |
-| `restore <path>` | Put one item back from the trash | Moves it back, refuses if the original location exists |
+| `restore <path>` | Put one item back from the trash (write a path that starts with `-` as `./-name`) | Moves it back, refuses if the original location exists |
 | `restore --run <run-id>` (or `--run=<run-id>`) | Put back every item of one run that is still in the trash | Same, item by item |
 | `runs [N]` | List the last N runs (default 20) | Read-only |
 | `list-trash` | List the trash with expiry times | Read-only |
-| `purge` | Delete expired trash items now | **Permanently deletes** expired items |
+| `purge` | Delete expired trash items now (only items past their expiry; no command empties the whole trash) | **Permanently deletes** expired items |
 | `install` / `uninstall` | Enable or disable the hourly job | Writes or removes `~/Library/LaunchAgents/com.mac-ops.cleanup.plist` and loads or unloads it |
 | `config` | Every setting with its effective value and source | Read-only |
-| `help` (`-h`, `--help`), `version` (`-v`, `--version`) | Help text, version | Read-only |
+| `help` (`-h`, `--help`), `version` (`-v`, `--version`) | Help text, version. Help given anywhere on the command line (`restore -h`, `status --help`) prints the help and runs nothing; two command words (`status runs`) are an error | Read-only |
 
 Options: `--dry-run` (preview; also honoured by `restore`, `purge`, `install`, `uninstall` and `monitor setup` / `unsetup`), `--module=NAME` (run only that module, even when it is disabled), `--verbose`, `--force` (ignore the size guard), and `--scheduled` (set by launchd).
 
@@ -139,6 +139,7 @@ mac-ops list-trash
 mac-ops restore ~/Library/Caches/com.example.OldApp   # one item back
 mac-ops purge                                          # delete expired items now
 ```
+No command empties the whole trash: `purge` deletes only items whose expiry has passed; the others are deleted by the first run or `purge` after their expiry. To free that space sooner, restore what you need and delete the rest by hand (see [Destructive Commands](#destructive-commands)).
 
 **Turn the hourly job on or off:**
 ```bash
@@ -438,9 +439,11 @@ mac-ops install
 mac-ops uninstall
 ```
 
-With a Homebrew install the agent is registered with the version-independent `$(brew --prefix)/opt/mac-ops/libexec/bin/mac-ops` path, so it keeps working after `brew upgrade mac-ops`. `mac-ops status` reports an installed plist whose program path does not exist or is not executable (BROKEN, with which of the two in the message) or is a versioned `Cellar/mac-ops/<version>` path that the next upgrade deletes (STALE), together with the exact command that fixes it: `mac-ops monitor unsetup && mac-ops monitor setup` for the monitor agent, `mac-ops uninstall && mac-ops install` for the cleanup agent.
+`install` and `monitor setup` write the new plist beside the installed one and rename it into place. If launchctl does not load the new plist, it is not left in `~/Library/LaunchAgents`: the previous plist is put back and loaded again, or on a first install the new plist is removed, and the command exits non-zero.
 
-The agents' launchd logs go to `$MAC_OPS_HOME/.logs` (default `~/.mac-ops/.logs`). When `MAC_OPS_HOME` is set to another absolute path at install time, it is also written into the plist's `EnvironmentVariables`, so the scheduled runs use that home too.
+With a Homebrew install the agent is registered with the version-independent `$(brew --prefix)/opt/mac-ops/libexec/bin/mac-ops` path, so it keeps working after `brew upgrade mac-ops`. `mac-ops status` reports an installed plist whose program path does not exist, is a directory or is not executable (BROKEN, with which of the three in the message) or is a versioned `Cellar/mac-ops/<version>` path that the next upgrade deletes (STALE), together with the exact command that fixes it: `mac-ops monitor unsetup && mac-ops monitor setup` for the monitor agent, `mac-ops uninstall && mac-ops install` for the cleanup agent.
+
+The agents' launchd logs go to `$MAC_OPS_HOME/.logs` (default `~/.mac-ops/.logs`): `launchd-stdout.log` / `launchd-stderr.log` (cleanup) and `monitor-stdout.log` / `monitor-stderr.log` (monitor). A scheduled run and `monitor collect` rename their agent's log to `<name>.1` once it is larger than 5 MB (one previous file is kept); launchd starts a new file at the next run. When `MAC_OPS_HOME` is set to another absolute path at install time, it is also written into the plist's `EnvironmentVariables`, so the scheduled runs use that home too.
 
 ### Removing mac-ops
 
@@ -453,7 +456,7 @@ mac-ops monitor unsetup     # monitor agent (com.mac-ops.monitor), if you set it
 brew uninstall mac-ops
 ```
 
-From a source checkout, `./uninstall.sh` does both agent steps (through `mac-ops uninstall` and `mac-ops monitor unsetup`) and removes crontab lines containing `mac-ops`; both steps run with dry run off, whatever `DryRun` or `MAC_OPS_DRY_RUN` say, and it exits non-zero and names what was not removed if `bin/mac-ops` is missing, a step fails or an agent's plist is still there afterwards. Otherwise remove any crontab lines you added yourself (`crontab -e`). `~/.mac-ops` (trash, logs, run manifests, config) is kept; delete it by hand only when nothing in the trash is needed.
+From a source checkout, `./uninstall.sh` does both agent steps (through `mac-ops uninstall` and `mac-ops monitor unsetup`) and removes crontab lines containing `mac-ops`; both steps run with dry run off, whatever `DryRun` or `MAC_OPS_DRY_RUN` say, and it exits non-zero and names what was not removed if `bin/mac-ops` is missing, a step fails or an agent's plist is still there afterwards. `mac-ops uninstall` and `mac-ops monitor unsetup` themselves fail, keep the plist and say so when the agent is still loaded after `launchctl unload`, so that the removal can be retried. Otherwise remove any crontab lines you added yourself (`crontab -e`). `~/.mac-ops` (trash, logs, run manifests, config) is kept; delete it by hand only when nothing in the trash is needed.
 
 ### Method 2: crontab
 
@@ -518,7 +521,7 @@ Due to macOS TCC policy, **Full Disk Access** permission is required to access c
 System Settings > Privacy & Security > Full Disk Access
 ```
 
-Add Terminal.app (or iTerm, Warp, etc. depending on your terminal). For launchd automatic execution, add the `mac-ops` binary itself to the FDA list.
+Add Terminal.app (or iTerm, Warp, etc. depending on your terminal). For launchd automatic execution, add the program the agent runs (the path `mac-ops install` prints, also shown by `mac-ops status`). `mac-ops` is a zsh script, so the program macOS starts for it is `/bin/zsh`, and macOS may attribute its file access to that interpreter: if adding the script is not enough, add `/bin/zsh` as well. Granting `/bin/zsh` gives Full Disk Access to every zsh script, so add it only if the script alone is not enough.
 
 ### Run dry-run First
 
