@@ -1,0 +1,168 @@
+#!/bin/zsh
+# =============================================================================
+# mac-ops characterization (#61): dev-cleanup package-manager caches
+# _mac_ops_dev_npm, _yarn, _pnpm, _pip and _gradle, each with its package
+# manager idle, running, and with the open-file list unavailable, in dry-run
+# and real mode. mac_ops_trash_move is a recorder; the tool commands are stubs
+# that only make "command -v" succeed (calling one is an unexpected call).
+# This records what the code does today, right or wrong; lines marked
+#   # characterization: current behaviour, see #60
+# pin behaviour that looks like a defect and is not a requirement.
+# =============================================================================
+setopt NO_ERR_EXIT NO_PIPE_FAIL
+
+# --- Isolation: drop inherited settings, point everything into a fixture ---
+for _v in ${(k)parameters[(I)MAC_OPS_*]} ${(k)parameters[(I)_MAC_OPS_*]}; do unset "${_v}"; done
+unset _v
+MAC_OPS_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TEST_TMPDIR=$(mktemp -d)
+TEST_TMPDIR="${TEST_TMPDIR:A}"
+if [[ -z "${TEST_TMPDIR}" || ! -d "${TEST_TMPDIR}" ]]; then
+    print "[ABORT] cannot create fixture directory"
+    exit 1
+fi
+export HOME="${TEST_TMPDIR}/home"
+export MAC_OPS_HOME="${TEST_TMPDIR}/mac-ops-home"
+export MAC_OPS_TRASH_DIR="${MAC_OPS_HOME}/.trash"
+export MAC_OPS_META_DIR="${MAC_OPS_HOME}/.metadata"
+export MAC_OPS_LOG_DIR="${MAC_OPS_HOME}/.logs"
+export MAC_OPS_LOCK_FILE="${MAC_OPS_HOME}/mac-ops.lock"
+export MAC_OPS_CONFIG_FILE="${MAC_OPS_HOME}/config.plist"
+export MAC_OPS_TMP_DIR="${TEST_TMPDIR}/tmp-root"
+export MAC_OPS_VAR_FOLDERS_DIR="${TEST_TMPDIR}/vf"
+export MAC_OPS_DRY_RUN=true
+export MAC_OPS_VERBOSE=true
+export MAC_OPS_FORCE=false
+export MAC_OPS_SCHEDULED=false
+export MAC_OPS_TRASH_RETENTION_HOURS=72
+
+_iso_user=$(id -un 2>/dev/null)
+_iso_real_home=""
+if [[ "${_iso_user}" =~ '^[A-Za-z0-9._-]+$' ]]; then
+    eval "_iso_real_home=~${_iso_user}"
+fi
+if [[ -z "${_iso_real_home}" || "${_iso_real_home}" != /* ]]; then
+    print "[ABORT] cannot determine the real home directory of '${_iso_user}'"
+    exit 1
+fi
+if [[ "${HOME}" == "${_iso_real_home}" || "${HOME:A}" == "${_iso_real_home:A}" ]]; then
+    print "[ABORT] HOME is the real home directory (${HOME})"
+    exit 1
+fi
+for _iso_var in HOME MAC_OPS_HOME MAC_OPS_TRASH_DIR MAC_OPS_META_DIR MAC_OPS_LOG_DIR \
+    MAC_OPS_LOCK_FILE MAC_OPS_CONFIG_FILE MAC_OPS_TMP_DIR MAC_OPS_VAR_FOLDERS_DIR; do
+    if [[ "${(P)_iso_var}" != "${TEST_TMPDIR}/"?* || "${(P)_iso_var}" == *"/../"* ]]; then
+        print "[ABORT] ${_iso_var} is not inside the fixture directory: ${(P)_iso_var}"
+        exit 1
+    fi
+done
+unset _iso_user _iso_real_home _iso_var
+mkdir -p "${HOME}" "${MAC_OPS_TMP_DIR}" "${MAC_OPS_VAR_FOLDERS_DIR}"
+CHAR_GUARD_OK=1
+
+source "${MAC_OPS_ROOT}/tests/test-characterization-helpers.zsh"
+for _lib in core/config core/logger core/lock core/trash core/safety core/ignore core/disk \
+    utils/format utils/security-keywords utils/running modules/tmp-cleanup modules/dev-cleanup; do
+    source "${MAC_OPS_ROOT}/lib/${_lib}.zsh" || exit 1
+done
+char_after_source
+char_install_stubs
+
+print "=== mac-ops characterization: dev-cleanup package managers ==="
+print ""
+
+# tool -> cache dir, trash reason, dry-run wording, an executable that reads as "running"
+typeset -A DEV_DIR DEV_REASON DEV_DRY DEV_RUNNING
+DEV_DIR=(npm "${HOME}/.npm/_cacache" yarn "${HOME}/.yarn/cache" pnpm "${HOME}/.pnpm-store"
+    pip "${HOME}/.cache/pip" gradle "${HOME}/.gradle/caches")
+DEV_REASON=(npm "npm cache cleanup" yarn "yarn cache cleanup" pnpm "pnpm store cleanup"
+    pip "pip cache cleanup" gradle "gradle cache cleanup")
+DEV_DRY=(npm "npm cache" yarn "yarn cache" pnpm "pnpm store" pip "pip cache" gradle "gradle cache")
+# pip counts any python as running, gradle any java (manager_running in running.zsh)
+DEV_RUNNING=(npm /opt/cx/bin/npm yarn /opt/cx/bin/yarn pnpm /opt/cx/bin/pnpm
+    pip /opt/cx/bin/python3 gradle /opt/cx/bin/java)
+
+# Items: cx_old (old: the only candidate), cx_new (used within 30 days),
+# cx_open (held open); gradle also has modules-2 (old, dependency artifacts)
+build_dev() {
+    local dir="${DEV_DIR[$1]}"
+    char_discard "${dir:h}"
+    make_file "${dir}/cx_old/a" 8
+    make_file "${dir}/cx_new/a"
+    make_file "${dir}/cx_open/a"
+    [[ "$1" == gradle ]] && make_file "${dir}/modules-2/files/a"
+    make_old "${dir}"
+    touch "${dir}/cx_new/a"
+    OLD_BYTES=$(char_du_bytes "${dir}/cx_old")
+}
+
+DEV_TOOL=""
+DEV_STATE=""
+case_dev() {
+    char_record_trash
+    CHAR_LSOF_OPEN="${DEV_DIR[${DEV_TOOL}]}/cx_open/a"
+    case "${DEV_STATE}" in
+        running) CHAR_EXECS="${CHAR_IDLE_EXECS}
+${DEV_RUNNING[${DEV_TOOL}]}" ;;
+        nolsof) CHAR_LSOF_FAIL=1 ;;
+    esac
+    "_mac_ops_dev_${DEV_TOOL}"
+}
+
+for DEV_TOOL in npm yarn pnpm pip gradle; do
+    dir="${DEV_DIR[${DEV_TOOL}]}"
+    print "[TEST] dev_${DEV_TOOL}"
+
+    # --- idle ---
+    DEV_STATE=idle
+    build_dev "${DEV_TOOL}"
+    MAC_OPS_DRY_RUN=true char_case case_dev
+    assert_no_unexpected "${DEV_TOOL} idle dry-run"
+    # characterization: current behaviour, see #60 (dry-run lists no item and counts nothing)
+    assert_eq "${CASE_MOVES}" "" "${DEV_TOOL} idle dry-run: no item is handed to the trash"
+    assert_like "$(print -r -- "${CASE_OUT}" | grep -F "[DRY_RUN] Will clean")" "[INFO] [DRY_RUN] Will clean ${DEV_DRY[${DEV_TOOL}]}: ${dir} (*)" "${DEV_TOOL} idle dry-run: announces the whole directory"
+    assert_eq "${CASE_COUNTERS}" "0 0 0 0" "${DEV_TOOL} idle dry-run: counters"
+
+    build_dev "${DEV_TOOL}"
+    MAC_OPS_DRY_RUN=false char_case case_dev
+    assert_no_unexpected "${DEV_TOOL} idle real"
+    assert_set "${CASE_MOVES}" "${dir}/cx_old|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup" "${DEV_TOOL} idle real: exact candidate set"
+    assert_eq "${CASE_COUNTERS}" "1 ${OLD_BYTES} 0 0" "${DEV_TOOL} idle real: counters (+1 per tool, bytes of the moved items)"
+    assert_first_line cx_new "[DEBUG] Protected, skipped (dev-cleanup): ${dir}/cx_new (reason: used after *: ${dir}/cx_new/a)" "${DEV_TOOL} idle real: recently used item, first line"
+    assert_first_line cx_open "[DEBUG] Protected, skipped (dev-cleanup): ${dir}/cx_open (reason: open by a running process)" "${DEV_TOOL} idle real: open item, first line"
+    if [[ "${DEV_TOOL}" == gradle ]]; then
+        assert_first_line modules-2 "[DEBUG] Skipping gradle dependency artifacts: modules-2" "gradle idle real: modules-* is kept"
+    fi
+
+    # --- package manager running ---
+    DEV_STATE=running
+    for mode in true false; do
+        build_dev "${DEV_TOOL}"
+        MAC_OPS_DRY_RUN=${mode} char_case case_dev
+        assert_no_unexpected "${DEV_TOOL} running (dry-run=${mode})"
+        assert_eq "${CASE_MOVES}|${CASE_COUNTERS}" "|0 0 0 0" "${DEV_TOOL} running (dry-run=${mode}): nothing handed to the trash, nothing counted"
+        assert_contains "${CASE_OUT}" "[DEBUG] Protected, skipped (dev-cleanup): ${dir} (reason: ${DEV_TOOL} is running)" "${DEV_TOOL} running (dry-run=${mode}): reason line"
+    done
+
+    # --- open-file list unavailable ---
+    DEV_STATE=nolsof
+    build_dev "${DEV_TOOL}"
+    MAC_OPS_DRY_RUN=true char_case case_dev
+    assert_no_unexpected "${DEV_TOOL} no lsof dry-run"
+    # characterization: current behaviour, see #60 (dry-run announces a clean a real run would refuse)
+    assert_contains "${CASE_OUT}" "[DRY_RUN] Will clean ${DEV_DRY[${DEV_TOOL}]}: ${dir} (" "${DEV_TOOL} no lsof dry-run: still announces the clean"
+    assert_eq "${CASE_MOVES}|${CASE_COUNTERS}" "|0 0 0 0" "${DEV_TOOL} no lsof dry-run: nothing handed to the trash"
+
+    build_dev "${DEV_TOOL}"
+    MAC_OPS_DRY_RUN=false char_case case_dev
+    assert_no_unexpected "${DEV_TOOL} no lsof real"
+    assert_eq "${CASE_MOVES}|${CASE_COUNTERS}" "|0 0 0 0" "${DEV_TOOL} no lsof real: nothing handed to the trash, nothing counted"
+    assert_first_line cx_old "[DEBUG] Protected, skipped (dev-cleanup): ${dir}/cx_old (reason: open-file list unavailable)" "${DEV_TOOL} no lsof real: reason line"
+    print ""
+done
+
+# --- Teardown ---
+mkdir -p "/tmp${TEST_TMPDIR:h}"
+command mv "${TEST_TMPDIR}" "/tmp${TEST_TMPDIR}" 2>/dev/null
+char_summary
+[[ ${TESTS_FAILED} -eq 0 ]]
