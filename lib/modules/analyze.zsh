@@ -15,6 +15,77 @@ _mac_ops_analyze_in_caches() {
 }
 
 # -----------------------------------------------------------------------------
+# Internal: Report JetBrains rollback copies under ~/Library/Caches/JetBrains:
+# Toolbox/backup (previous builds kept by Toolbox) and each <Product><YYYY.N>
+# cache folder for which the same product has a higher version next to it.
+# Report only: mac-ops keeps them, since removing them ends rollback to that
+# version. They are inside ~/Library/Caches, so already in "System Cache" and
+# never added to the total. Prints nothing when there is nothing to report.
+# -----------------------------------------------------------------------------
+_mac_ops_analyze_jetbrains() {
+  local jb_root="${HOME}/Library/Caches/JetBrains"
+  local backup_dir="${jb_root}/Toolbox/backup"
+  local -A latest_major=() latest_minor=()
+  local -a old_dirs=()
+  local builds=""
+  local dir="" name="" product="" major=0 minor=0 size_bytes=0 newer=""
+  local entry=""
+  # <Product><major>.<minor>, e.g. IntelliJIdea2025.3 (Toolbox has no version)
+  local ver_re='^(.*[^0-9.])([0-9]+)[.]([0-9]+)$'
+
+  [[ -d "${jb_root}" ]] || return 0
+
+  # Highest version per product, compared numerically (2025.10 > 2025.9)
+  for dir in "${jb_root}"/*(/N); do
+    name="${dir:t}"
+    [[ "${name}" =~ ${ver_re} ]] || continue
+    product="${match[1]}"; major=$(( 10#${match[2]} )); minor=$(( 10#${match[3]} ))
+    if [[ -z "${latest_major[${product}]}" ]] \
+        || (( major > latest_major[${product}] )) \
+        || (( major == latest_major[${product}] && minor > latest_minor[${product}] )); then
+      latest_major[${product}]=${major}
+      latest_minor[${product}]=${minor}
+    fi
+  done
+  for dir in "${jb_root}"/*(/N); do
+    name="${dir:t}"
+    [[ "${name}" =~ ${ver_re} ]] || continue
+    product="${match[1]}"; major=$(( 10#${match[2]} )); minor=$(( 10#${match[3]} ))
+    if (( major < latest_major[${product}] )) \
+        || (( major == latest_major[${product}] && minor < latest_minor[${product}] )); then
+      old_dirs+=("${dir}")
+    fi
+  done
+
+  if [[ -d "${backup_dir}" ]]; then
+    for entry in "${backup_dir}"/*(N); do
+      builds="${builds:+${builds}, }${entry:t}"
+    done
+  fi
+
+  # An empty or missing backup folder holds no rollback copy
+  (( ${#old_dirs} == 0 )) && [[ -z "${builds}" ]] && return 0
+
+  print -- "$(mac_ops_color_blue '●') JetBrains Rollback Copies (not reclaimable by mac-ops):"
+  if [[ -n "${builds}" ]]; then
+    size_bytes=$(mac_ops_get_dir_size "${backup_dir}")
+    print -- "  $(mac_ops_color_green '└─') Toolbox/backup: $(mac_ops_format_bytes "${size_bytes}") (builds: ${builds}) (included in System Cache)"
+    mac_ops_log_debug "JetBrains Toolbox/backup: ${size_bytes} bytes (included in System Cache)"
+  fi
+  for dir in "${old_dirs[@]}"; do
+    name="${dir:t}"
+    [[ "${name}" =~ ${ver_re} ]]
+    product="${match[1]}"
+    newer="${product}${latest_major[${product}]}.${latest_minor[${product}]}"
+    size_bytes=$(mac_ops_get_dir_size "${dir}")
+    print -- "  $(mac_ops_color_green '└─') ${name}: $(mac_ops_format_bytes "${size_bytes}") (older than ${newer}) (included in System Cache)"
+    mac_ops_log_debug "JetBrains old IDE cache: ${name} ${size_bytes} bytes (included in System Cache)"
+  done
+  print -- "  $(mac_ops_color_green '└─') Removing them ends rollback to that version (a perpetual licence may cover only the older one); mac-ops keeps them"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
 # Disk space analysis report
 # Check current size of each cleanup target path and show reclaimable space
 # -----------------------------------------------------------------------------
@@ -301,6 +372,9 @@ mac_ops_analyze() {
   else
     print -- "  $(mac_ops_color_green '└─') Firefox: Not installed"
   fi
+
+  # 12b. JetBrains rollback copies (report only, #115)
+  _mac_ops_analyze_jetbrains
 
   # 13. Docker
   category_name="Docker"
