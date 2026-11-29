@@ -113,6 +113,7 @@ This matches `mac-ops help`. The last column says what each command changes on d
 | `purge` | Delete expired trash items now (only items past their expiry; no command empties the whole trash) | **Permanently deletes** expired items |
 | `install` / `uninstall` | Enable or disable the hourly job | Writes or removes `~/Library/LaunchAgents/com.mac-ops.cleanup.plist` and loads or unloads it |
 | `config` | Every setting with its effective value and source | Read-only |
+| `mcp` | Read-only MCP server on stdin/stdout for MCP clients (see [MCP server](#mcp-server-claude-desktop-and-other-mcp-clients)) | What its tools run: `run-dry-run` appends to the log and holds the run lock while it runs |
 | `help` (`-h`, `--help`), `version` (`-v`, `--version`) | Help text, version. Help given anywhere on the command line (`restore -h`, `status --help`) prints the help and runs nothing; two command words (`status runs`) are an error | Read-only |
 
 Options: `--dry-run` (preview; also honoured by `restore`, `purge`, `install`, `uninstall` and `monitor setup` / `unsetup`), `--module=NAME` (run only that module, even when it is disabled), `--verbose`, `--force` (ignore the size guard), and `--scheduled` (set by launchd).
@@ -189,6 +190,37 @@ mac-ops monitor           # 7-day dashboard
 mac-ops monitor --hours   # hourly sparklines
 mac-ops monitor top 20
 ```
+
+## MCP server (Claude Desktop and other MCP clients)
+
+`mac-ops mcp` is a read-only [MCP](https://modelcontextprotocol.io) server on stdin/stdout, so an MCP client without a shell can read mac-ops state. The client starts it on demand; there is no extra LaunchAgent. Add it to the client's configuration, for Claude Desktop `~/Library/Application Support/Claude/claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "mac-ops": {
+      "command": "/opt/homebrew/bin/mac-ops",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Use the path `command -v mac-ops` prints, or `<path to the clone>/bin/mac-ops`. An `"env"` object (for example `MAC_OPS_HOME`) is passed on to every command.
+
+| Tool | Runs | Arguments |
+|---|---|---|
+| `status` | `mac-ops status` | none |
+| `config` | `mac-ops config` | none |
+| `runs` | `mac-ops runs N` | `count`: integer 1 to 1000 (default 20) |
+| `list-trash` | `mac-ops list-trash` | none |
+| `run-dry-run` | `mac-ops run --dry-run` | none |
+
+- Each tool returns the command's text output (colour codes removed) as one text item; a non-zero exit status sets `isError`.
+- `run`, `purge`, `restore`, `install`, `uninstall`, `monitor` and `analyze` are not tools, and a call to them is refused as an unknown tool. Tool arguments are checked against an allowlist; nothing a client sends reaches a shell (the server starts `bin/mac-ops` with a fixed argument list).
+- `run-dry-run` moves, deletes and signals nothing and writes no run manifest. Like any `run --dry-run` it creates `~/.mac-ops` and its `.trash`, `.metadata`, `.logs` and `.tmp` directories if missing, appends to `~/.mac-ops/.logs/mac-ops.log` (and rotates it past 5 MB), creates the empty lock guard file `~/.mac-ops/mac-ops.lock.guard`, and holds the run lock while it runs, so a scheduled run that starts at that moment is skipped. A preview that logs an ERROR shows the failure notification and records it in `~/.mac-ops/.notify-failure.state`, as a manual run does. `config` also creates `~/.mac-ops` if missing.
+- Requirements: `/usr/bin/osascript` (JavaScript for Automation, part of macOS) runs the JSON-RPC loop (`lib/mcp/server.js`). Without it `mac-ops mcp` exits 1 with a message on stderr.
+- Protocol: the `initialize` handshake of MCP 2025-11-25 (2025-06-18, 2025-03-26 and 2024-11-05 are also accepted), `tools/list`, `tools/call` and `ping`; requests are answered one at a time.
 
 ## Why mac-ops
 
