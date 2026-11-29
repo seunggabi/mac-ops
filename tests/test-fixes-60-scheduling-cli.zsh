@@ -515,10 +515,11 @@ test_purge_documented() {
     print "[TEST] test_purge_documented"
     local out
     out=$(HOME="${TEST_TMPDIR}/home" zsh "${MAC_OPS_ROOT}/bin/mac-ops" help </dev/null 2>&1)
+    # #89 added purge --all; plain purge is still documented as expired-only
     assert_output_contains "${out}" "purge            Delete expired trash items now (only items past
-                   their expiry; no command empties the whole trash)" "help: purge removes only expired items"
+                   their expiry)" "help: purge removes only expired items"
     out=$(cat "${MAC_OPS_ROOT}/README.md")
-    assert_output_contains "${out}" "No command empties the whole trash" "README: says no command empties the whole trash"
+    assert_output_contains "${out}" '`purge` deletes only items whose expiry has passed' "README: says purge deletes only expired items"
 }
 test_purge_documented
 

@@ -93,7 +93,11 @@ Commands:
                    items, data items)
   list-trash       List trash contents
   purge            Delete expired trash items now (only items past
-                   their expiry; no command empties the whole trash)
+                   their expiry)
+  purge --all      Delete EVERY item in the trash, expired or not (refused
+                   restores too): shows count, size, oldest and newest item
+                   and asks you to type yes. Terminal only; --dry-run only
+                   shows the summary
   install          Install launchd agent
   uninstall        Uninstall launchd agent
   config           Show current configuration
@@ -317,6 +321,71 @@ _mac_ops_cmd_purge() {
     mac_ops_init_dirs
   fi
   mac_ops_trash_expire
+}
+
+# =============================================================================
+# purge --all command: delete every item in the trash after a typed "yes".
+# Interactive only (stdin and stdout a terminal). The run lock is held from
+# before the summary to the end, so no run adds or purges items between the
+# summary and the deletion. The deletion is the trash store's own purge pass
+# (mac_ops_trash_expire --all: index lock, reconcile, path checks, index
+# write). --dry-run prints the summary only and takes no lock.
+# =============================================================================
+_mac_ops_cmd_purge_all() {
+  setopt LOCAL_OPTIONS LOCAL_TRAPS
+  local answer="" holder="of unknown PID"
+  local lock_rc=0 rc=0
+  local -a confirmed=()
+
+  if [[ ! -t 0 || ! -t 1 ]]; then
+    print -r -- "[ERROR] purge --all asks for confirmation and needs a terminal (stdin and stdout); nothing was deleted" >&2
+    return 1
+  fi
+  mac_ops_load_config || return 1
+
+  if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
+    mac_ops_trash_purge_all_summary
+    print "[DRY_RUN] Nothing was deleted."
+    return 0
+  fi
+
+  mac_ops_init_dirs || return 1
+  mac_ops_acquire_lock || lock_rc=$?
+  if [[ "${lock_rc}" == "1" ]]; then
+    if mac_ops_run_lock_holder && [[ -n "${_MAC_OPS_LOCK_HOLDER_PID}" ]]; then
+      holder="PID ${_MAC_OPS_LOCK_HOLDER_PID}"
+    fi
+    print -r -- "[ERROR] Nothing was deleted: run ${holder} holds the run lock. Try again when it has finished." >&2
+    return 1
+  elif [[ "${lock_rc}" != "0" ]]; then
+    print -r -- "[ERROR] Cannot acquire the run lock; nothing was deleted" >&2
+    return 1
+  fi
+  trap 'mac_ops_release_lock; exit 130' INT
+  trap 'mac_ops_release_lock; exit 143' TERM
+  trap 'mac_ops_release_lock; exit 129' HUP
+
+  mac_ops_trash_purge_all_summary
+  if [[ "${REPLY}" == "0" ]]; then
+    mac_ops_release_lock
+    return 0
+  fi
+  confirmed=("${MAC_OPS_TRASH_SUMMARY_KEYS[@]}")
+
+  print -n -- "Type yes to delete all ${#confirmed[@]} items permanently: "
+  # IFS= keeps the line as typed: only exactly "yes" confirms
+  IFS= read -r answer || answer=""
+  if [[ "${answer}" != "yes" ]]; then
+    print ""
+    print "Aborted: nothing was deleted."
+    mac_ops_release_lock
+    return 1
+  fi
+
+  mac_ops_trash_expire --all || rc=1
+  mac_ops_trash_purge_all_left "${confirmed[@]}" || rc=1
+  mac_ops_release_lock
+  return "${rc}"
 }
 
 # =============================================================================
@@ -563,6 +632,7 @@ _mac_ops_main() {
   local restore_path=""
   local restore_run=""
   local runs_count=""
+  local purge_all=false
   local -a monitor_subcmd=()
 
   # Parse arguments
@@ -643,6 +713,11 @@ _mac_ops_main() {
         module_name="${1#--module=}"
         shift
         ;;
+      --all)
+        # purge --all (any position after purge)
+        purge_all=true
+        shift
+        ;;
       --verbose)
         MAC_OPS_VERBOSE=true
         MAC_OPS_CLI_OVERRIDES[MAC_OPS_VERBOSE]=true
@@ -686,6 +761,10 @@ _mac_ops_main() {
     print -- "[ERROR] --run is only valid with restore: mac-ops restore --run <run-id>" >&2
     return 1
   fi
+  if [[ "${purge_all}" == "true" && "${command}" != "purge" ]]; then
+    print -- "[ERROR] --all is only valid with purge: mac-ops purge --all" >&2
+    return 1
+  fi
 
   # Execute command
   case "${command}" in
@@ -711,7 +790,11 @@ _mac_ops_main() {
       _mac_ops_cmd_list_trash
       ;;
     purge)
-      _mac_ops_cmd_purge
+      if [[ "${purge_all}" == "true" ]]; then
+        _mac_ops_cmd_purge_all
+      else
+        _mac_ops_cmd_purge
+      fi
       ;;
     __agent-bin-path)
       _mac_ops_agent_bin_path "${restore_path}"

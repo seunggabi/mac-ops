@@ -110,7 +110,8 @@ This matches `mac-ops help`. The last column says what each command changes on d
 | `restore --run <run-id>` (or `--run=<run-id>`) | Put back every item of one run that is still in the trash | Same, item by item |
 | `runs [N]` | List the last N runs (default 20) | Read-only |
 | `list-trash` | List the trash with expiry times | Read-only |
-| `purge` | Delete expired trash items now (only items past their expiry; no command empties the whole trash) | **Permanently deletes** expired items |
+| `purge` | Delete expired trash items now (only items past their expiry) | **Permanently deletes** expired items |
+| `purge --all` | Delete every item in the trash, expired or not. Terminal only (stdin and stdout); it prints the count, total size, oldest and newest item and deletes only after you type `yes` (anything else, or end of input, aborts with exit 1). Refused while a run holds the run lock. `--dry-run` prints the summary only. Not available through `mcp` | **Permanently deletes** every item, including refused restores and items kept past their expiry |
 | `install` / `uninstall` | Enable or disable the hourly job | Writes or removes `~/Library/LaunchAgents/com.mac-ops.cleanup.plist` and loads or unloads it |
 | `config` | Every setting with its effective value and source | Read-only |
 | `mcp` | Read-only MCP server on stdin/stdout for MCP clients (see [MCP server](#mcp-server-claude-desktop-and-other-mcp-clients)) | What its tools run: `run-dry-run` appends to the log and holds the run lock while it runs |
@@ -145,8 +146,10 @@ mac-ops restore --run 20261128T101500-12345
 mac-ops list-trash
 mac-ops restore ~/Library/Caches/com.example.OldApp   # one item back
 mac-ops purge                                          # delete expired items now
+mac-ops purge --all --dry-run                          # what purge --all would delete
+mac-ops purge --all                                    # delete EVERYTHING in the trash (asks for yes)
 ```
-No command empties the whole trash: `purge` deletes only items whose expiry has passed; the others are deleted by the first run or `purge` after their expiry. To free that space sooner, restore what you need and delete the rest by hand (see [Destructive Commands](#destructive-commands)).
+`purge` deletes only items whose expiry has passed; the others are deleted by the first run or `purge` after their expiry. To free that space sooner, restore what you need first, then run `purge --all`. It shows how many items it will delete, their total size and the oldest and newest item, and deletes them only when you type `yes`. That includes items that have not expired, items whose restore was refused and items kept past their expiry. It runs only in a terminal and holds the run lock while it works, so it is refused while a run is in progress. A file in the trash that the index does not list is indexed by that pass and kept, as with `purge`; running `purge --all` again deletes it. `purge --all` is not available through `mac-ops mcp`.
 
 **Turn the hourly job on or off:**
 ```bash
@@ -551,14 +554,14 @@ Or via crontab:
 # 1. Force cleanup - bypasses the size guard (2GB limit)
 mac-ops run --force
 
-# 2. Permanently delete all trash - bypasses 72-hour grace period
-sudo rm -rf ~/.mac-ops/.trash
+# 2. Permanently delete all trash - bypasses 72-hour grace period (asks for yes)
+mac-ops purge --all
 ```
 
 | Command | Risk | What It Does |
 |---------|------|--------------|
 | `run --force` | **HIGH** | Skips the size guard, so files over 2GB are cleaned too |
-| `sudo rm -rf ~/.mac-ops/.trash` | **CRITICAL** | Permanently deletes all recoverable files, bypassing the 72-hour safety net |
+| `purge --all` | **CRITICAL** | Permanently deletes every recoverable file in the trash, bypassing the 72-hour safety net (after a summary and a typed `yes`) |
 
 **Before running these commands:**
 1. Run `mac-ops list-trash` to check what is in the trash
@@ -587,7 +590,7 @@ mac-ops run --dry-run
 
 - Items the default modules clean are moved to `~/.mac-ops/.trash/` and purged **after 72 hours** (`TrashRetentionHours`) by the next run or `mac-ops purge`
 - You can restore with `mac-ops restore <path>`, or a whole run with `mac-ops restore --run <run-id>`, until then
-- Running `mac-ops purge` immediately purges expired items
+- Running `mac-ops purge` immediately purges expired items; `mac-ops purge --all` deletes every item after you type `yes`
 
 ### Paths Never Touched
 
