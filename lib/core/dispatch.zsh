@@ -11,6 +11,11 @@ typeset -ga MAC_OPS_FILE_MODULES MAC_OPS_PROCESS_MODULES
 MAC_OPS_FILE_MODULES=(cache tmp log orphan-app brew dev docker browser)
 MAC_OPS_PROCESS_MODULES=(zombie orphan)
 
+# Configuration names of the file modules that timed out in this run (run
+# manifest "timed_out_modules"); cleared by mac_ops_run_start
+typeset -ga MAC_OPS_TIMED_OUT_MODULES
+MAC_OPS_TIMED_OUT_MODULES=()
+
 typeset -gA MAC_OPS_MODULE_MAP MAC_OPS_MODULE_CONFIG_NAME
 MAC_OPS_MODULE_MAP=(
   cache       mac_ops_cache_cleanup
@@ -84,6 +89,8 @@ mac_ops_run_modules() {
   fi
 
   local -a pids=()
+  local -A pid_cfg=()
+  local p=""
   mac_ops_log_info "Starting parallel execution of file cleanup modules (timeout: ${MAC_OPS_PARALLEL_TIMEOUT_SECONDS:-300}s per module)"
   for mod in "${MAC_OPS_FILE_MODULES[@]}"; do
     mac_ops_module_selected "${mod}" || continue
@@ -97,11 +104,20 @@ mac_ops_run_modules() {
       print "${MAC_OPS_CLEANED_COUNT} ${MAC_OPS_CLEANED_BYTES} ${MAC_OPS_DATA_MOVED_COUNT}" > "${stats_dir}/${func}.stats"
     ) &
     pids+=($!)
+    pid_cfg[$!]="${MAC_OPS_MODULE_CONFIG_NAME[${mod}]}"
   done
 
   if [[ ${#pids[@]} -gt 0 ]]; then
-    mac_ops_parallel_wait_with_timeout "${MAC_OPS_PARALLEL_TIMEOUT_SECONDS:-300}" "${pids[@]}" || \
-      mac_ops_log_warn "Some modules timed out or failed during parallel execution"
+    if ! mac_ops_parallel_wait_with_timeout "${MAC_OPS_PARALLEL_TIMEOUT_SECONDS:-300}" "${pids[@]}"; then
+      for p in "${MAC_OPS_PARALLEL_TIMED_OUT_PIDS[@]}"; do
+        MAC_OPS_TIMED_OUT_MODULES+=("${pid_cfg[${p}]:-unknown}")
+      done
+      if (( ${#MAC_OPS_TIMED_OUT_MODULES[@]} )); then
+        mac_ops_log_warn "Some modules timed out or failed during parallel execution (timed out and stopped: ${(j:, :)MAC_OPS_TIMED_OUT_MODULES})"
+      else
+        mac_ops_log_warn "Some modules timed out or failed during parallel execution"
+      fi
+    fi
   fi
 
   # Sum up from statistics files
