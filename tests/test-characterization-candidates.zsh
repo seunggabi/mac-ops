@@ -640,7 +640,10 @@ for mode in true false; do
     build_orphan_app_fixture
     MAC_OPS_DRY_RUN=${mode} char_case case_orphan_app_report
     assert_no_unexpected "orphan-app report (dry-run=${mode})"
-    # characterization: current behaviour, see #60 (no open-file check before the move: com.cxv.openitem)
+    # com.cxv.openitem is in the set: the module leaves the open-file check to
+    # mac_ops_trash_move, which this suite replaces with a recorder. The real
+    # move refuses it, and refuses everything when lsof fails
+    # (test-characterization-counters.zsh, orphan_app_counters) (#89)
     assert_set "${CASE_MOVES}" "${OA_CACHE_SET}" "orphan-app DataAction=report (dry-run=${mode}): exact candidate set"
     oa_scope_output
     assert_reason com.cxv.dataplain "reported, not moved" "orphan-app report (dry-run=${mode}): data orphan is reported"
