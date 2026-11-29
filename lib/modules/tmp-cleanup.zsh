@@ -8,7 +8,9 @@
 # purpose: scanning it would widen what mac-ops touches, /private/tmp also
 # holds other users' and system files, and macOS cleans /tmp itself (on
 # macOS 27 the com.apple.tmp_cleaner LaunchDaemon runs /usr/libexec/tmp_cleaner
-# once a day, StartCalendarInterval Hour 0; it deletes files under /tmp whose
+# with StartCalendarInterval Hour 0, in the hour after midnight or at the
+# next wake (launchd treats the missing Minute as a wildcard and coalesces
+# missed intervals); it deletes files under /tmp whose
 # access, modification and change times are all more than 3 days old, and
 # empty directories not modified for more than 3 days).
 # Modules.tmp-cleanup.MaxAgeDays (MAC_OPS_TMP_MAX_AGE_DAYS) is the threshold
