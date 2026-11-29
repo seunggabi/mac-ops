@@ -10,7 +10,15 @@ commands, the output (trimmed) and the result.
 None of these runs touched the installed setup. Before and after the runs,
 `launchctl list | grep mac-ops` listed `com.mac-ops.cleanup` and
 `com.mac-ops.monitor`, both idle with exit status 0, and `stat ~/.mac-ops` gave
-the same inode, mode and timestamps. Each run used a `mktemp -d` `HOME` and
+the same inode, mode and timestamps.
+
+The "after" listing has one extra entry, `com.mac-ops.fdaprobe`. It runs
+`~/Library/Application Support/mac-ops-fdaprobe/fda-probe`, and its plist
+`~/Library/LaunchAgents/com.mac-ops.fdaprobe.plist` has an mtime of 23:04,
+during these runs. These runs did not create it: every label they loaded was
+`com.mac-ops.selftest.*`. They also left it alone.
+
+Each run used a `mktemp -d` `HOME` and
 `MAC_OPS_HOME`, and launchd checks used a throwaway
 `com.mac-ops.selftest.<random>` label. No cleanup ran without dry run.
 
@@ -75,10 +83,13 @@ loop in the same function.
 | Malformed XML | 0 | same | fails |
 | Valid plist, no `ProgramArguments` | 0 | same | fails |
 | File does not exist | 0 | same | fails |
-| `ProgramArguments` names a missing executable | 0 | (empty), label listed | succeeds |
+| `ProgramArguments` names a missing executable | 0 | (empty), label listed | succeeds (rc 0, run on its own under a fresh label) |
 
 Each `Load failed` line is followed by
 ``Try running `launchctl bootstrap` as root for richer errors.``
+
+For the missing executable, the failure shows only at spawn: after
+`launchctl kickstart`, `LastExitStatus` changed from 0 to 19968 (exit status 78).
 
 Findings:
 
@@ -195,7 +206,9 @@ $I $E "$REPO/bin/mac-ops" mcp --method tools/call --tool-name runs --tool-arg co
 
 ```text
 tools/list: status, config, runs, list-trash, run-dry-run
-            (each readOnlyHint: true, destructiveHint: false)
+            every tool: {"readOnlyHint":true,"destructiveHint":false,
+                         "idempotentHint":true,"openWorldHint":false}
+            runs: count integer, minimum 1, maximum 1000; the rest take no arguments
 status:   "isError": false
           [INFO] no runs recorded yet (<T>/mo/runs)
           === Health ===  Last run: none recorded (<T>/mo/runs) ...
@@ -219,6 +232,11 @@ Not tested here: it means changing TCC settings. Owner steps are below.
 
 ## Owner checklist
 
+First, upgrade the installed copy: `brew upgrade mac-ops`. On this Mac it was
+1.5.3 (`/opt/homebrew/Cellar/mac-ops/1.5.3`). The `monitor kill` session
+refusal and `mac-ops mcp` were added in 1.5.4. On 1.5.3, the `monitor kill`
+steps below would send a real SIGTERM without the session guard.
+
 ### Full Disk Access (script or `/bin/zsh`)
 
 The installed agent runs `/opt/homebrew/opt/mac-ops/libexec/bin/mac-ops` (a
@@ -237,9 +255,12 @@ zsh script, `#!/bin/zsh`), with logs in `~/.mac-ops/.logs/`.
    tail -n 40 ~/.mac-ops/.logs/mac-ops.log
    mac-ops status
    ```
-   A denial is a line containing `Operation not permitted` for a protected
-   path under `~/Library` (for example `Mail`, `Safari`, `Containers/…`). mac-ops
-   has no dedicated FDA message; record the exact line you see.
+   This log line is **not verified**. mac-ops has no dedicated FDA message, and
+   its modules send `find` / `du` stderr to `/dev/null` (for example
+   `lib/modules/log-cleanup.zsh`, `lib/modules/cache-cleanup.zsh`), so a denial
+   may leave no line at all. An empty grep is therefore not a pass. Compare the
+   items found in `mac-ops runs 1` with and without the grant instead, and
+   record any `Operation not permitted` line that does show up.
 4. Grant the script first: `+` → Cmd-Shift-G →
    `/opt/homebrew/opt/mac-ops/libexec/bin/mac-ops`. Repeat steps 2 and 3. If the
    denials are gone, the script entry is enough.
