@@ -446,6 +446,36 @@ _mac_ops_dev_cocoapods() {
 }
 
 # -----------------------------------------------------------------------------
+# Virtualenvs whose interpreter is gone (#116)
+# A venv whose bin/python symlink points at a removed interpreter (for example
+# after a Homebrew python@3.x was uninstalled) cannot run. Scanned roots are
+# bounded: the pre-commit environments ~/.cache/pre-commit/repo*/py_env-*
+# only, never the whole HOME. Reported, never moved: a venv without its
+# requirements cannot be rebuilt, and pre-commit rebuilds its own
+# environments on the next "pre-commit run" anyway.
+# -----------------------------------------------------------------------------
+_mac_ops_dev_dangling_venvs() {
+  local venv="" py="" target="" _dev_sz=0 _dev_total=0 _dev_found=0
+
+  # (N/): real directories only; a symlinked env dir is not followed
+  for venv in "${HOME}"/.cache/pre-commit/repo*/py_env-*(N/); do
+    py="${venv}/bin/python"
+    [[ -f "${venv}/pyvenv.cfg" && -L "${py}" && ! -e "${py}" ]] || continue
+    target=$(readlink "${py}" 2>/dev/null) || target="unknown"
+    _dev_sz=$(mac_ops_get_dir_size "${venv}")
+    _dev_found=$((_dev_found + 1))
+    _dev_total=$((_dev_total + _dev_sz))
+    mac_ops_log_info "Dangling virtualenv: ${venv}, $(mac_ops_format_bytes ${_dev_sz}) (interpreter missing: ${target}; pre-commit rebuilds it on the next 'pre-commit run'; reported only, never moved)"
+  done
+
+  if [[ ${_dev_found} -gt 0 ]]; then
+    mac_ops_log_info "Dangling virtualenvs: ${_dev_found}, $(mac_ops_format_bytes ${_dev_total}) (reported only, never moved)"
+  fi
+
+  return 0
+}
+
+# -----------------------------------------------------------------------------
 # Developer tools integrated cleanup main function
 # Call all sub-functions sequentially
 # -----------------------------------------------------------------------------
@@ -460,6 +490,8 @@ mac_ops_dev_cleanup() {
   _mac_ops_dev_pip
   _mac_ops_dev_gradle
   _mac_ops_dev_cocoapods
+  # Report only, after every tool that moves anything
+  _mac_ops_dev_dangling_venvs
 
   mac_ops_log_info "Developer tools cache cleanup completed"
   return 0
