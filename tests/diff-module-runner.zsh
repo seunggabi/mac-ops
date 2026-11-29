@@ -22,7 +22,7 @@
 #               size, path), stub calls.
 #   fn:<name>   mac_ops_run_modules in a child zsh that sources only the
 #               libraries the dispatch suites source, with recording module
-#               functions, under ERR_EXIT on and off (a canary `false` after
+#               functions, under ERR_EXIT on (called as a plain command) and off (a canary `false` after
 #               the call shows which). Compared: output, exit code, counters,
 #               MAC_OPS_TIMED_OUT_MODULES, the modules run and the
 #               statistics files.
@@ -48,7 +48,9 @@ FX="${WORK}/fx"            # the fixture world; the same path for both trees
 OUT="${WORK}/out"
 DISCARD="${WORK}/discard"  # fixtures are moved here, never deleted
 STUBS="${WORK}/stubs"
-PIN_EPOCH=1767225600       # 2026-01-01T00:00:00Z
+# The clock both trees see: the harness start, so the fixture ages (2020
+# mtimes, one fresh file) are judged the same way as by a run today
+PIN_EPOCH=$(/bin/date +%s)
 mkdir -p "${OUT}" "${DISCARD}" "${STUBS}"
 
 real_home=""
@@ -58,7 +60,9 @@ eval "real_home=~$(id -un)"
 # --- Stubs: shell functions loaded from ZDOTDIR/.zshenv by every zsh that
 # bin/mac-ops starts (bin/mac-ops resets PATH, so PATH stubs would not be
 # reached; a function wins over any PATH entry). They record and change
-# nothing. lsof answers with a fixed one-file list; ps stays real (read only).
+# nothing. lsof answers with a fixed one-file list. ps stays real (read only)
+# except the two process tables of the zombie and orphan modules, which get
+# one fixed launchd row, so the live process table does not leak in.
 print -r -- '
 [[ -n "${DIFF_CALLS:-}" ]] || return 0
 for _c in osascript launchctl terminal-notifier docker npm yarn pnpm pip pip3 gradle pod xcodebuild xcrun; do
@@ -70,7 +74,17 @@ brew() {
   [[ "$1" == "--cache" ]] && print -r -- "${HOME}/Library/Caches/Homebrew"
   return 0
 }
-lsof() { print -r -- "p1"; print -r -- "n/dev/null"; return 0; }
+# One open file outside the fixture and outside the system prefixes the file
+# modules drop: an empty list would make them skip everything as "open-file
+# list unavailable"
+lsof() { print -r -- "p1"; print -r -- "n/private/diff-harness-open-file"; return 0; }
+ps() {
+  case "$*" in
+    "-axo pid=,ppid=,stat=,etime=,comm=") print -r -- "    1     0 Ss   10-00:00:00 /sbin/launchd" ;;
+    "-axo pid=,ppid=,uid=,tty=,etime=,rss=,comm=") print -r -- "    1     0     0 ??   10-00:00:00   1000 /sbin/launchd" ;;
+    *) command ps "$@" ;;
+  esac
+}
 # Fixed disk and memory figures (the report and the manifest print them)
 df() {
   print -r -- "Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on"
@@ -90,8 +104,8 @@ date() {
 }' > "${STUBS}/.zshenv"
 # Refuse to run unless a zsh started the way bin/mac-ops is started sees the stubs
 stub_check=$(env -i HOME="${FX}/home" PATH="/usr/bin:/bin" ZDOTDIR="${STUBS}" DIFF_CALLS=/dev/null \
-  zsh -c 'export PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"; whence -w brew docker npm osascript launchctl lsof date df vm_stat' 2>&1)
-if [[ "$(print -r -- "${stub_check}" | grep -c ': function$')" != 9 ]]; then
+  zsh -c 'export PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"; whence -w brew docker npm osascript launchctl lsof date df vm_stat ps' 2>&1)
+if [[ "$(print -r -- "${stub_check}" | grep -c ': function$')" != 10 ]]; then
   print -r -- "[ABORT] stubs not active: ${stub_check}"
   exit 1
 fi
@@ -144,9 +158,7 @@ ALL_ON=(MAC_OPS_MODULE_CACHE_CLEANUP_ENABLED=true MAC_OPS_MODULE_TMP_CLEANUP_ENA
   MAC_OPS_MODULE_LOG_CLEANUP_ENABLED=true MAC_OPS_MODULE_ORPHAN_APP_CLEANUP_ENABLED=true
   MAC_OPS_MODULE_BREW_CLEANUP_ENABLED=true MAC_OPS_MODULE_DEV_CLEANUP_ENABLED=true
   MAC_OPS_MODULE_DOCKER_CLEANUP_ENABLED=true MAC_OPS_MODULE_BROWSER_CLEANUP_ENABLED=true
-  MAC_OPS_MODULE_ZOMBIE_KILLER_ENABLED=true)
-# orphan-killer is left off here: its summary counts the live parent-1
-# processes, which change between two runs. fn:all and fn:plist cover it.
+  MAC_OPS_MODULE_ZOMBIE_KILLER_ENABLED=true MAC_OPS_MODULE_ORPHAN_KILLER_ENABLED=true)
 typeset -A CLI_ARGS CLI_ENV
 CLI_ARGS=(
   dry-default   "run --dry-run"
@@ -247,7 +259,13 @@ run_fn() {   # <tree> <scenario> <errexit on|off> <out dir>
     MAC_OPS_CLEANED_COUNT=0 MAC_OPS_CLEANED_BYTES=0 MAC_OPS_KILLED_COUNT=0 MAC_OPS_DATA_MOVED_COUNT=0
     MAC_OPS_TIMED_OUT_MODULES=()
     rc=0
-    mac_ops_run_modules "${target}" "${fx}/stats" || rc=$?
+    # ERR_EXIT on: a plain call, so the runner itself runs under ERR_EXIT
+    # (a non-zero return then ends this shell); off: the return is kept
+    if [[ "$3" == on ]]; then
+      mac_ops_run_modules "${target}" "${fx}/stats"
+    else
+      mac_ops_run_modules "${target}" "${fx}/stats" || rc=$?
+    fi
     print -r -- "RC=${rc} COUNTERS=${MAC_OPS_CLEANED_COUNT} ${MAC_OPS_CLEANED_BYTES} ${MAC_OPS_KILLED_COUNT} ${MAC_OPS_DATA_MOVED_COUNT} TIMED_OUT=<${MAC_OPS_TIMED_OUT_MODULES[*]}>"
     false
     print -r -- "CANARY_REACHED"
