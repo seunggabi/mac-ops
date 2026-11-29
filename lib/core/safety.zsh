@@ -378,7 +378,8 @@ mac_ops_process_may_signal() {
 # May this item be moved to the trash? The per-item checks the file modules
 # run just before mac_ops_trash_move, in one place.
 # Return 0 = MAY move (REPLY is empty)
-# Return 1 = must NOT be moved (REPLY is the check that refused it)
+# Return 1 = must NOT be moved (REPLY is the check that refused it, or
+#            "user ignore check unavailable", see below)
 # Return 2 = unknown profile, also a refusal (REPLY says so)
 # Checks run in the profile's order and stop at the first refusal. Each check
 # is the existing helper, called exactly as the modules called it, and it logs
@@ -397,8 +398,10 @@ mac_ops_process_may_signal() {
 #   ignore         mac_ops_ignore_check_path <path>             returns 0, and
 #                  logs "User ignore (path): <path>" at debug
 #   ignore-quiet   the same, without the log line
-# A helper that is not loaded behaves as it did at the call site (no new
-# fail-closed rule here).
+# When mac_ops_ignore_check_path is not loaded (lib/core/ignore.zsh not
+# sourced), the ignore checks refuse: REPLY is "user ignore check
+# unavailable" and a WARN line names the item, like the process side (#77,
+# #84) (#131). The other helpers behave as they did at the call site.
 #
 # Profiles (module label for _mac_ops_fc_guard, then the checks in order):
 #   log      log-cleanup: in-use protected-path size ignore
@@ -445,6 +448,12 @@ mac_ops_item_may_move() {
 
   for check in "${checks[@]}"; do
     refused=0
+    # Fail closed: without the user ignore check nothing may be moved (#131)
+    if [[ "${check}" == ignore* ]] && (( ! ${+functions[mac_ops_ignore_check_path]} )); then
+      mac_ops_log_warn "User ignore check unavailable (lib/core/ignore.zsh not loaded), skipped: ${item}"
+      REPLY="user ignore check unavailable"
+      return 1
+    fi
     case "${check}" in
       in-use)         _mac_ops_fc_guard "${item}" "${module}" || refused=1 ;;
       in-use-since)   _mac_ops_fc_guard "${item}" "${module}" "${cutoff}" || refused=1 ;;

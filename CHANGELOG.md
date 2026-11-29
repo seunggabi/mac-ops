@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `demo/demo.gif` is re-recorded with 1.5.4 in a synthetic HOME built by the new `demo/demo-env.zsh`, so it shows no real username, paths or apps (#89)
 
 ### Fixed
+- file modules (log, tmp, cache, browser, dev, orphan-app): when the user ignore check is not loaded (`lib/core/ignore.zsh` not sourced), an item is no longer moved. The missing helper returned 127, which read as "not ignored", so the item moved; now the item is refused with the reason "user ignore check unavailable" and one WARN line naming it, as the process killers do (#77, #84). Nothing changes when the helper is loaded (#131)
 - `run`: a file module stopped by `ParallelTimeoutSeconds` is now counted. It writes no statistics file, so what it moved to the trash before it was stopped was missing from `cleaned_items` in the run manifest, from the report and from the notification; the runner now counts it from the run's move list (items, bytes, data items) and logs one INFO line per such module. Moves are unchanged, and a module that ends normally is counted as before. Not in dry-run, which has no move list (#121)
 - `run` no longer prints `find_result='<mtime> <count>'` lines for the second and later cache bundles, and `monitor kill` no longer prints `gb=<n>` for the second and later processes of 1 GB or more: a value-less `local` inside a loop is now declared once, before the loop (#89)
 ### Added

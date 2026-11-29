@@ -128,6 +128,8 @@ source "${MAC_OPS_ROOT}/lib/core/logger.zsh" 2>/dev/null || load_error=1
 source "${MAC_OPS_ROOT}/lib/core/lock.zsh" 2>/dev/null || load_error=1
 source "${MAC_OPS_ROOT}/lib/core/trash.zsh" 2>/dev/null || load_error=1
 source "${MAC_OPS_ROOT}/lib/core/safety.zsh" 2>/dev/null || load_error=1
+# bin/mac-ops loads the ignore rules too; without them the file modules move nothing (#131)
+source "${MAC_OPS_ROOT}/lib/core/ignore.zsh" 2>/dev/null || load_error=1
 source "${MAC_OPS_ROOT}/lib/core/disk.zsh" 2>/dev/null || load_error=1
 source "${MAC_OPS_ROOT}/lib/utils/format.zsh" 2>/dev/null || load_error=1
 source "${MAC_OPS_ROOT}/lib/utils/security-keywords.zsh" 2>/dev/null || load_error=1
