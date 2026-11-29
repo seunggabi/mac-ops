@@ -200,7 +200,8 @@ mac_ops_cache_cleanup() {
     fi
 
     # Security software, or still open in a running process
-    if ! _mac_ops_fc_guard "${bundle_dir}" "cache-cleanup"; then
+    # (mac_ops_item_may_move, first stage: profile cache-dir-in-use)
+    if ! mac_ops_item_may_move cache-dir-in-use "${bundle_dir}"; then
       continue
     fi
 
@@ -234,19 +235,10 @@ mac_ops_cache_cleanup() {
     fi
 
     if [[ ${age_seconds} -ge ${threshold_seconds} ]]; then
-      # Same order as log/tmp: protected path, size guard, user ignore rules,
-      # and only then announce the clean
-      if ! mac_ops_is_path_safe "${bundle_dir}"; then
-        continue
-      fi
-
-      # (the guard logs the WARN with the limit, or DEBUG if it vanished)
-      if ! mac_ops_check_size_guard "${bundle_dir}"; then
-        continue
-      fi
-
-      if mac_ops_ignore_check_path "${bundle_dir}"; then
-        mac_ops_log_debug "User ignore (path): ${bundle_dir}"
+      # Same order as log/tmp: protected path, size guard (WARN with the
+      # limit, or DEBUG if it vanished), user ignore rules, and only then
+      # announce the clean (mac_ops_item_may_move, second stage: cache-dir)
+      if ! mac_ops_item_may_move cache-dir "${bundle_dir}"; then
         continue
       fi
 
@@ -287,7 +279,7 @@ mac_ops_cache_cleanup() {
     age_seconds=$((now_epoch - mtime))
 
     if [[ ${age_seconds} -ge ${threshold_seconds} ]]; then
-      if _mac_ops_fc_guard "${cache_file}" "cache-cleanup" && mac_ops_is_path_safe "${cache_file}" && mac_ops_check_size_guard "${cache_file}" && ! mac_ops_ignore_check_path "${cache_file}"; then
+      if mac_ops_item_may_move cache-file "${cache_file}"; then
         file_size=$(mac_ops_get_dir_size "${cache_file}")
         if mac_ops_trash_move "${cache_file}" "cache-expired" "cache-cleanup"; then
           MAC_OPS_CLEANED_COUNT=$((${MAC_OPS_CLEANED_COUNT:-0} + 1))
