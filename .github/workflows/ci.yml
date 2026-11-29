@@ -38,6 +38,7 @@ jobs:
           zsh tests/test-fixes-89-parallel-timeout.zsh
           zsh tests/test-fixes-89-module-failure.zsh
           zsh tests/test-fixes-89-monitor-kill-session.zsh
+          zsh tests/test-fixes-89-local-print.zsh
           zsh tests/test-mcp.zsh
 
   lint:

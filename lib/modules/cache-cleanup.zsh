@@ -130,7 +130,7 @@ mac_ops_cache_cleanup() {
   local recent_threshold_seconds=$((recent_days * 86400))
   local bundle_name="" newest_mtime="" age_seconds=0 dir_size=0 file_count=0
   local old_count=0 file_basename="" mtime="" file_size=0
-  local protected_name="" manager="" find_out="" find_rc=0 cutoff="" running_rc=0
+  local protected_name="" manager="" find_out="" find_rc=0 find_result="" cutoff="" running_rc=0
 
   mac_ops_log_info "Cache cleanup started: ${cache_dir} (delete: >${max_age_days}d, protect recent: <${recent_days}d)"
 
@@ -206,7 +206,6 @@ mac_ops_cache_cleanup() {
 
     # Check latest modification time and file count for entire bundle directory (with find at once)
     # A failed scan must not read as "nothing recent", so its exit status is checked
-    local find_result
     find_out=$(find "${bundle_dir}" -type f -exec stat -f%m {} + 2>/dev/null)
     find_rc=$?
     if [[ ${find_rc} -ne 0 ]]; then

@@ -466,10 +466,9 @@ mac_ops_monitor_kill() {
   printf "  %s\n" "──────────────────────────────────────────────────────────────────────"
 
   local -a candidate_pids
-  local pid mem_mb cpu cmd
+  local pid mem_mb cpu cmd gb=""
   while IFS=' ' read -r pid mem_mb cpu cmd; do
     if awk "BEGIN{exit ($mem_mb >= 1024)?0:1}"; then
-      local gb
       gb=$(awk "BEGIN{printf \"%.1f\", $mem_mb/1024}")
       printf "  %-8s \033[33m%-36s\033[0m %7s GB %7.1f%%\n" "$pid" "$cmd" "$gb" "$cpu"
     else
