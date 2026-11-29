@@ -12,6 +12,8 @@ setopt NO_ERR_EXIT NO_PIPE_FAIL
 # --- Isolation: drop inherited settings, point everything into a fixture ---
 for _v in ${(k)parameters[(I)MAC_OPS_*]} ${(k)parameters[(I)_MAC_OPS_*]}; do unset "${_v}"; done
 unset _v
+# pre-commit's own location settings would point the scan outside the fixture
+unset PRE_COMMIT_HOME XDG_CACHE_HOME
 MAC_OPS_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TEST_TMPDIR=$(mktemp -d)
 TEST_TMPDIR="${TEST_TMPDIR:A}"
@@ -69,20 +71,34 @@ char_install_stubs
 print "=== mac-ops #116: dangling virtualenv report ==="
 print ""
 
-PC="${HOME}/.cache/pre-commit"
-DANGLING="${PC}/repoabc/py_env-python3.11"
-HEALTHY="${PC}/repodef/py_env-python3.12"
-NOCFG="${PC}/repoghi/py_env-python3.10"
 MISSING_PY="/opt/homebrew/opt/python@3.11/bin/python3.11"
 REAL_PY="${TEST_TMPDIR}/interp/python3.12"
 
+# Fixture venvs under the pre-commit home <root>
+set_root() {
+    PC="$1"
+    DANGLING="${PC}/repoabc/py_env-python3.11"
+    CHAIN="${PC}/repojkl/py_env-python3"
+    HEALTHY="${PC}/repodef/py_env-python3.12"
+    NOCFG="${PC}/repoghi/py_env-python3.10"
+}
+
+discard_roots() {
+    char_discard "${HOME}/.cache"; char_discard "${TEST_TMPDIR}/pc-home"; char_discard "${TEST_TMPDIR}/xdg"
+}
+
 build_venvs() {
-    char_discard "${HOME}/.cache"
+    discard_roots
     # Dangling: pyvenv.cfg and a bin/python symlink to a removed interpreter
     make_file "${DANGLING}/pyvenv.cfg"
     make_file "${DANGLING}/lib/site-packages/pkg/a" 16
     mkdir -p "${DANGLING}/bin"
     command ln -s "${MISSING_PY}" "${DANGLING}/bin/python"
+    # Link chain: python -> python3.11 (relative) -> removed interpreter
+    make_file "${CHAIN}/pyvenv.cfg"
+    mkdir -p "${CHAIN}/bin"
+    command ln -s python3.11 "${CHAIN}/bin/python"
+    command ln -s "${MISSING_PY}" "${CHAIN}/bin/python3.11"
     # Healthy: the symlink resolves
     make_file "${REAL_PY}"
     make_file "${HEALTHY}/pyvenv.cfg"
@@ -92,6 +108,7 @@ build_venvs() {
     mkdir -p "${NOCFG}/bin"
     command ln -s "${MISSING_PY}" "${NOCFG}/bin/python"
     DANGLING_BYTES=$(char_du_bytes "${DANGLING}")
+    CHAIN_BYTES=$(char_du_bytes "${CHAIN}")
 }
 
 case_venvs() {
@@ -106,40 +123,71 @@ case_entry_real_trash() {
 
 venvs_untouched() {
     [[ -f "${DANGLING}/pyvenv.cfg" && -L "${DANGLING}/bin/python" && -f "${DANGLING}/lib/site-packages/pkg/a" \
+        && -L "${CHAIN}/bin/python" && -L "${CHAIN}/bin/python3.11" \
         && -L "${HEALTHY}/bin/python" && -L "${NOCFG}/bin/python" ]] && print ok
 }
 
-build_venvs
-WANT_LINE="[INFO] Dangling virtualenv: ${DANGLING}, $(mac_ops_format_bytes ${DANGLING_BYTES}) (interpreter missing: ${MISSING_PY}; pre-commit rebuilds it on the next 'pre-commit run'; reported only, never moved)"
+# Per-venv line: INFO in dry-run, DEBUG in a real run
+venv_line() {
+    local level=DEBUG
+    [[ "$1" == true ]] && level=INFO
+    print -r -- "[${level}] Dangling virtualenv: $2, $(mac_ops_format_bytes $3) (interpreter missing: ${MISSING_PY}; pre-commit rebuilds it on the next 'pre-commit run'; reported only, never moved)"
+}
 
-for mode in true false; do
-    print "[TEST] dangling venv report (dry-run=${mode})"
+# Usage: check_report <label> <dry-run> <case function>
+check_report() {
+    local label="$1" mode="$2"
     build_venvs
-    MAC_OPS_DRY_RUN=${mode} char_case case_venvs
-    assert_no_unexpected "dry-run=${mode}"
-    assert_contains "${CASE_OUT}" "${WANT_LINE}" "dry-run=${mode}: dangling pre-commit env reported with size and missing interpreter"
-    assert_contains "${CASE_OUT}" "[INFO] Dangling virtualenvs: 1, $(mac_ops_format_bytes ${DANGLING_BYTES}) (reported only, never moved)" "dry-run=${mode}: summary line"
-    assert_not_contains "${CASE_OUT}" "${HEALTHY}" "dry-run=${mode}: healthy venv not reported"
-    assert_not_contains "${CASE_OUT}" "${NOCFG}" "dry-run=${mode}: directory without pyvenv.cfg not reported"
-    assert_eq "${CASE_MOVES}|${CASE_COUNTERS}" "|0 0 0 0" "dry-run=${mode}: nothing handed to the trash, nothing counted"
-    assert_eq "$(venvs_untouched)" "ok" "dry-run=${mode}: fixture untouched"
+    MAC_OPS_DRY_RUN=${mode} char_case "$3"
+    assert_no_unexpected "${label}"
+    assert_contains "${CASE_OUT}" "$(venv_line ${mode} "${DANGLING}" ${DANGLING_BYTES})" "${label}: dangling env reported with size and missing interpreter"
+    assert_contains "${CASE_OUT}" "$(venv_line ${mode} "${CHAIN}" ${CHAIN_BYTES})" "${label}: link chain reported with the missing end of the chain"
+    assert_contains "${CASE_OUT}" "[INFO] Dangling virtualenvs (pre-commit): 2, $(mac_ops_format_bytes $((DANGLING_BYTES + CHAIN_BYTES))) in ${PC} (reported only, never moved; 'pre-commit run' rebuilds them)" "${label}: summary line at INFO"
+    assert_not_contains "${CASE_OUT}" "${HEALTHY}" "${label}: healthy venv not reported"
+    assert_not_contains "${CASE_OUT}" "${NOCFG}" "${label}: directory without pyvenv.cfg not reported"
+    assert_eq "${CASE_COUNTERS}" "0 0 0 0" "${label}: nothing counted"
+    assert_eq "$(venvs_untouched)" "ok" "${label}: fixture untouched"
+}
+
+set_root "${HOME}/.cache/pre-commit"
+for mode in true false; do
+    print "[TEST] dangling venv report, default root (dry-run=${mode})"
+    check_report "default dry-run=${mode}" ${mode} case_venvs
+    assert_eq "${CASE_MOVES}" "" "default dry-run=${mode}: nothing handed to the trash"
     print ""
 done
 
+print "[TEST] real run: per-venv lines are DEBUG only"
+build_venvs
+MAC_OPS_DRY_RUN=false char_case case_venvs
+assert_not_contains "${CASE_OUT}" "[INFO] Dangling virtualenv: " "real: no per-venv INFO line"
+print ""
+
+print "[TEST] PRE_COMMIT_HOME"
+set_root "${TEST_TMPDIR}/pc-home"
+PRE_COMMIT_HOME="${PC}"
+check_report "PRE_COMMIT_HOME" false case_venvs
+assert_eq "${CASE_MOVES}" "" "PRE_COMMIT_HOME: nothing handed to the trash"
+unset PRE_COMMIT_HOME
+print ""
+
+print "[TEST] XDG_CACHE_HOME"
+set_root "${TEST_TMPDIR}/xdg/pre-commit"
+XDG_CACHE_HOME="${TEST_TMPDIR}/xdg"
+check_report "XDG_CACHE_HOME" true case_venvs
+unset XDG_CACHE_HOME
+print ""
+
 print "[TEST] no pre-commit root"
-char_discard "${HOME}/.cache"
+discard_roots
 MAC_OPS_DRY_RUN=false char_case case_venvs
 assert_no_unexpected "no root"
 assert_not_contains "${CASE_OUT}" "Dangling virtualenv" "no root: nothing reported"
 print ""
 
 print "[TEST] mac_ops_dev_cleanup real mode, real trash"
-build_venvs
-MAC_OPS_DRY_RUN=false char_case case_entry_real_trash
-assert_no_unexpected "entry real"
-assert_contains "${CASE_OUT}" "${WANT_LINE}" "entry real: dangling env reported"
-assert_eq "${CASE_COUNTERS}" "0 0 0 0" "entry real: nothing counted"
-assert_eq "$(venvs_untouched)" "ok" "entry real: fixture untouched"
+set_root "${HOME}/.cache/pre-commit"
+check_report "entry real" false case_entry_real_trash
 assert_eq "$(command find "${MAC_OPS_TRASH_DIR}" -mindepth 1 2>/dev/null | head -1)" "" "entry real: trash is empty"
 print ""
 
