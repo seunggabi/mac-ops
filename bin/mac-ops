@@ -468,9 +468,10 @@ _mac_ops_cmd_install() {
 
   mac_ops_log_info "launchd agent installed: ${plist_dst} (runs ${bin_path})"
 
-  # FDA permission guide. The plist runs bin_path; when that is a script,
-  # the program the kernel starts is its #! interpreter, and macOS may
-  # attribute the file access to that interpreter. Both are named.
+  # Full Disk Access hint. The plist runs bin_path; when that is a script,
+  # the program the kernel starts is its #! interpreter, and for a launchd
+  # agent TCC checks that interpreter, not the script path (measured on
+  # macOS 27, #103). So the interpreter is the item to grant.
   local first_line="" interpreter=""
   if IFS= read -r first_line < "${bin_path}" 2>/dev/null && [[ "${first_line}" == '#!'* ]]; then
     interpreter="${first_line#\#!}"
@@ -479,23 +480,34 @@ _mac_ops_cmd_install() {
   fi
   print ""
   print "========================================================"
-  print " FDA (Full Disk Access) permission is required."
+  print " Full Disk Access (FDA) is optional."
   print ""
-  print " System Settings > Privacy & Security > Full Disk Access"
-  print " Please add the program the agent runs:"
+  print " mac-ops works without it. Folders macOS protects (for example"
+  print " ~/Library/Safari) are skipped; everything else is cleaned."
+  print ""
+  print " The agent runs:"
   print ""
   print "   ${bin_path}"
   print ""
   if [[ -n "${interpreter}" ]]; then
-    print " It is a script; the program macOS starts for it is its interpreter."
-    print " macOS may attribute its file access to the interpreter, so if the"
-    print " item above is not enough, also add (this gives every script run by"
-    print " it Full Disk Access):"
+    print " It is a script. For a script started by launchd, macOS checks its"
+    print " interpreter, not the script, so adding the script above to Full"
+    print " Disk Access has no effect (measured on macOS 27). To let the"
+    print " scheduled agent read protected folders, add the interpreter in"
+    print " System Settings > Privacy & Security > Full Disk Access:"
     print ""
     print "   ${interpreter}"
     print ""
+    print " This gives every script run by ${interpreter} Full Disk Access,"
+    print " so it is a trade-off."
+  else
+    print " To let the scheduled agent read protected folders, add it in"
+    print " System Settings > Privacy & Security > Full Disk Access."
   fi
-  print " Without FDA permission, some cache/log paths cannot be accessed."
+  print ""
+  print " Runs you start by hand use the access of the terminal app they"
+  print " run in (Terminal.app, iTerm2, Warp, ...). Adding that app covers"
+  print " those runs only, not the scheduled agent."
   print "========================================================"
 }
 

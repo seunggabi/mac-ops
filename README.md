@@ -23,7 +23,7 @@ mac-ops run --dry-run                # 2. preview: lists what a run would move, 
 mac-ops install                      # 3. enable the hourly job
 ```
 
-Read the preview before step 3. For the scheduled job, macOS may require Full Disk Access (see [Full Disk Access](#full-disk-access-permission-required)).
+Read the preview before step 3. Full Disk Access is optional: without it, folders macOS protects are skipped (see [Full Disk Access](#full-disk-access-optional)).
 
 From source instead of Homebrew:
 
@@ -327,15 +327,18 @@ mac-ops purge --all
 2. Run `mac-ops run --dry-run` to preview cleanup targets
 3. Restore any important files with `mac-ops restore <path>`
 
-### Full Disk Access Permission Required
+### Full Disk Access (optional)
 
-Due to macOS TCC policy, **Full Disk Access** permission is required to access certain paths like `~/Library/Caches`, `~/Library/Logs`.
+mac-ops works without **Full Disk Access** (FDA). macOS (TCC) protects some folders, for example `~/Library/Safari` and a few app caches under `~/Library/Caches` such as `com.apple.Safari` and `CloudKit`; without FDA, mac-ops cannot read them and skips them. `~/Library/Caches` and `~/Library/Logs` themselves are readable without FDA.
 
 ```
 System Settings > Privacy & Security > Full Disk Access
 ```
 
-Add Terminal.app (or iTerm, Warp, etc. depending on your terminal). For launchd automatic execution, add the program the agent runs (the path `mac-ops install` prints, also shown by `mac-ops status`). `mac-ops` is a zsh script, so the program macOS starts for it is `/bin/zsh`, and macOS may attribute its file access to that interpreter: if adding the script is not enough, add `/bin/zsh` as well. Granting `/bin/zsh` gives Full Disk Access to every zsh script, so add it only if the script alone is not enough.
+- **Scheduled agent (launchd):** the agent runs the `mac-ops` script (the path `mac-ops install` prints, also shown by `mac-ops status`), a `#!/bin/zsh` script. For a script started by launchd, macOS checks the interpreter, not the script: granting the `mac-ops` script has no effect (measured on macOS 27). To let the agent read protected folders, grant `/bin/zsh`. This gives **every zsh script on the Mac** Full Disk Access, so it is a trade-off; leaving FDA off is a valid choice.
+- **Runs you start by hand:** they use the access of the terminal app they run in. Granting Terminal.app (or iTerm2, Warp, etc.) covers those runs only, not the scheduled agent.
+
+The measurement is recorded in [docs/real-mac-checks.md](docs/real-mac-checks.md#4-full-disk-access).
 
 ### Run dry-run First
 

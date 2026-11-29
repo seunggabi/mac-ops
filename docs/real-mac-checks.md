@@ -31,7 +31,7 @@ Each run used a `mktemp -d` `HOME` and
 | `monitor kill` in Terminal.app and iTerm2 | Owner (see below) |
 | `mac-ops mcp` with the MCP Inspector CLI | Pass |
 | `mac-ops mcp` in Claude Desktop or Claude Code | Owner (see below) |
-| Full Disk Access: script or `/bin/zsh` | Owner (see below) |
+| Full Disk Access: script or `/bin/zsh` | Measured: `/bin/zsh` is checked, not the script |
 
 ## 1. launchd log rotation (#82)
 
@@ -228,7 +228,42 @@ Claude Desktop and Claude Code were not configured; that is the owner's choice
 
 ## 4. Full Disk Access
 
-Not tested here: it means changing TCC settings. Owner steps are below.
+Measured on 2026-11-29, macOS 27.2.1, mac-ops 1.5.4, by the owner.
+
+A launchd LaunchAgent ran a `#!/bin/zsh` script, the same structure as
+`com.mac-ops.cleanup`, which runs `/opt/homebrew/opt/mac-ops/libexec/bin/mac-ops`.
+The script tried to read `~/Library/Safari`, a TCC-protected folder.
+
+| Full Disk Access granted to | `~/Library/Safari` from the launchd script |
+|---|---|
+| Nothing | `DENIED (Operation not permitted)` |
+| The script path | `DENIED` (retried after a few seconds) |
+| `/bin/zsh` | `READABLE` |
+
+For a launchd-started zsh script, TCC checks the interpreter `/bin/zsh`, not
+the script path, so granting the `mac-ops` script does nothing. The owner then
+removed the `/bin/zsh` grant again, because it gives every zsh script Full Disk
+Access.
+
+### Which folders are protected
+
+With no grant (`/bin/zsh` removed), a throwaway LaunchAgent
+(`com.mac-ops.selftest.<random>`, `#!/bin/zsh`) listed these paths. The same
+paths were readable from the FDA-granted terminal, and the denied folders are
+owned by the user with normal modes, so the denials are TCC, not file
+permissions.
+
+| Path | Without FDA |
+|---|---|
+| `~/Library/Caches` | Readable |
+| `~/Library/Logs` (and every subfolder) | Readable |
+| `~/Library/Safari`, `~/Library/Mail`, `~/Library/Messages` | Denied |
+| `~/Library/Containers/com.apple.Safari` | Denied |
+| `~/Library/Caches/` `CloudKit`, `com.apple.Safari`, `com.apple.Safari.SafeBrowsing`, `com.apple.Music`, `com.apple.TV`, `com.apple.HomeKit`, `com.apple.homed`, `FamilyCircle`, `familycircled`, `com.apple.findmy.fmfcore`, `com.apple.findmy.fmipcore`, `com.apple.ap.adprivacyd`, `com.apple.containermanagerd` | Denied |
+
+So `~/Library/Caches` and `~/Library/Logs` do not need Full Disk Access; only
+some folders inside `~/Library/Caches` (and other folders such as
+`~/Library/Safari`) do. This matches the hourly agent running without FDA.
 
 ## Owner checklist
 
@@ -236,37 +271,6 @@ First, upgrade the installed copy: `brew upgrade mac-ops`. On this Mac it was
 1.5.3 (`/opt/homebrew/Cellar/mac-ops/1.5.3`). The `monitor kill` session
 refusal and `mac-ops mcp` were added in 1.5.4. On 1.5.3, the `monitor kill`
 steps below would send a real SIGTERM without the session guard.
-
-### Full Disk Access (script or `/bin/zsh`)
-
-The installed agent runs `/opt/homebrew/opt/mac-ops/libexec/bin/mac-ops` (a
-zsh script, `#!/bin/zsh`), with logs in `~/.mac-ops/.logs/`.
-
-1. Start without either item in System Settings → Privacy & Security → Full
-   Disk Access. Remove `mac-ops` and `zsh` from the list if they are there.
-2. Run the agent and wait for it to finish (`launchctl list com.mac-ops.cleanup`
-   shows `"PID"` while it runs):
-   ```zsh
-   launchctl kickstart -k gui/$(id -u)/com.mac-ops.cleanup
-   ```
-3. Look for TCC denials:
-   ```zsh
-   grep -i "operation not permitted" ~/.mac-ops/.logs/launchd-stderr.log ~/.mac-ops/.logs/mac-ops.log | tail
-   tail -n 40 ~/.mac-ops/.logs/mac-ops.log
-   mac-ops status
-   ```
-   This log line is **not verified**. mac-ops has no dedicated FDA message, and
-   its modules send `find` / `du` stderr to `/dev/null` (for example
-   `lib/modules/log-cleanup.zsh`, `lib/modules/cache-cleanup.zsh`), so a denial
-   may leave no line at all. An empty grep is therefore not a pass. Compare the
-   items found in `mac-ops runs 1` with and without the grant instead, and
-   record any `Operation not permitted` line that does show up.
-4. Grant the script first: `+` → Cmd-Shift-G →
-   `/opt/homebrew/opt/mac-ops/libexec/bin/mac-ops`. Repeat steps 2 and 3. If the
-   denials are gone, the script entry is enough.
-5. Only if they remain: remove the script entry, add `/bin/zsh`, and repeat
-   steps 2 and 3. Then decide which of the two `install` should name first.
-   Granting `/bin/zsh` gives every zsh script Full Disk Access.
 
 ### `monitor kill` in Terminal.app and iTerm2
 
