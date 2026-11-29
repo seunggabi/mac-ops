@@ -87,6 +87,8 @@ ${HOME}/Library/Developer/Xcode/DerivedData/cx_ign
 ${HOME}/Library/Developer/CoreSimulator/Caches/cx_simign
 ${HOME}/Library/Caches/com.cxv.ignpath
 ${MAC_OPS_TMP_DIR}/cx_ign.tmp
+${MAC_OPS_TMP_DIR}/cxdir_nign/cx_nign.tmp
+${HOME}/Library/Caches/cx_topign
 [bundle]
 com.cxv.ignbundle
 EOF
@@ -202,7 +204,12 @@ build_tmp_fixture() {
     make_file "${TMPR}/com.example.running/cx_runfile.tmp"    # folder named after a running app
     make_file "${TMPR}/cxdir_mixed/cx_mixold.tmp"             # old file next to a fresh one
     make_file "${TMPR}/cxdir_mixed/cx_mixnew.tmp"
-    make_file "${VFU}/T/cx_vfplain.tmp"                       # old var-folders file: moved
+    # A file below an unprotected top-level item meets the file-level checks
+    make_file "${TMPR}/cxdir_nsec/ahnlab_cx_nsec.tmp"         # nested: security keyword in its own name
+    make_file "${TMPR}/cxdir_nwl/cx_nwl.tmp"                  # nested: whitelisted path
+    make_file "${TMPR}/cxdir_nbig/cx_nbig.tmp" 200            # nested: over the size guard
+    make_file "${TMPR}/cxdir_nign/cx_nign.tmp"                # nested: user ignore rule
+    make_file "${VFU}/T/cx_vfplain.tmp"                     # old var-folders file: moved
     make_file "${VFU}/T/cx_vf6.tmp"                           # 6 days: kept
     make_file "${VFU}/T/cx_vf9.tmp"                           # 9 days: moved
     make_file "${VFU}/C/com.example.running/cx_vfrun.tmp"     # running app's per-app folder
@@ -220,7 +227,7 @@ case_tmp() {
     char_record_trash
     CHAR_LSOF_OPEN="${TMPR}/cx_open.tmp"
     CHAR_BUNDLES="com.example.running"
-    MAC_OPS_WHITELIST+=("${TMPR}/cx_wl.tmp")
+    MAC_OPS_WHITELIST+=("${TMPR}/cx_wl.tmp" "${TMPR}/cxdir_nwl/cx_nwl.tmp")
     mac_ops_tmp_cleanup
 }
 
@@ -238,6 +245,11 @@ check_tmp_reasons() {
     assert_reason cx_vfrun.tmp "owning app is running" "${m}: running app's var-folders file reason"
     assert_reason cx_mixold.tmp "reason: top-level item ${TMPR}/cxdir_mixed" "${m}: old file next to a fresh one reason"
     assert_reason cxdir_mixed "${TMPR}/cxdir_mixed/cx_mixnew.tmp" "${m}: its top-level item names the fresh file"
+    assert_reason ahnlab_cx_nsec.tmp "reason: security software path" "${m}: nested security file reason"
+    assert_not_contains "${CASE_OUT}" "top-level item ${TMPR}/cxdir_nsec" "${m}: its top-level item is not protected"
+    assert_reason cx_nwl.tmp "Protected path: ${TMPR}/cxdir_nwl/cx_nwl.tmp" "${m}: nested whitelisted file reason" WARN
+    assert_reason cx_nbig.tmp "Size guard: skipped ${TMPR}/cxdir_nbig/cx_nbig.tmp" "${m}: nested oversized file reason" WARN
+    assert_reason cx_nign.tmp "User ignore (path)" "${m}: nested user-ignored file reason"
     assert_no_line cx_toonew.tmp "${m}: fresh file, no line"
     assert_no_line cx_age2.tmp "${m}: 2-day /tmp file, no line"
     assert_no_line cx_vf6.tmp "${m}: 6-day var-folders file, no line"
@@ -306,6 +318,10 @@ build_cache_fixture() {
     make_file "${CACHES}/cx_topfile"                     # old top-level file: moved
     make_file "${CACHES}/cx_topwl"                       # old top-level file, whitelisted
     make_file "${CACHES}/cx_topnew"                      # fresh top-level file
+    make_file "${CACHES}/ahnlab_cxtop"                   # old top-level file, security keyword
+    make_file "${CACHES}/cx_topopen"                     # old top-level file, held open
+    make_file "${CACHES}/cx_topbig" 200                  # old top-level file, over the size guard
+    make_file "${CACHES}/cx_topign"                      # old top-level file, user ignore rule
     mkdir -p "${HOME}/Applications/CxInstalled.app/Contents"
     make_old "${CACHES}"
     local d
@@ -315,7 +331,8 @@ build_cache_fixture() {
 
 case_cache() {
     char_record_trash
-    CHAR_LSOF_OPEN="${CACHES}/cx_open/a"
+    CHAR_LSOF_OPEN="${CACHES}/cx_open/a
+${CACHES}/cx_topopen"
     CHAR_BUNDLES="com.example.running"
     CHAR_EXECS="${CHAR_IDLE_EXECS}
 /opt/homebrew/bin/uv"
@@ -346,6 +363,11 @@ check_cache_reasons() {
     assert_no_line cx_age8 "${m}: 8-day item, no line"
     assert_no_line cx_age29 "${m}: 29-day item, no line"
     assert_no_line cx_topnew "${m}: fresh top-level file, no line"
+    assert_reason ahnlab_cxtop "reason: security software path" "${m}: security top-level file reason"
+    assert_reason cx_topopen "reason: open by a running process" "${m}: open top-level file reason"
+    assert_reason cx_topbig "Size guard: skipped ${CACHES}/cx_topbig" "${m}: oversized top-level file reason" WARN
+    # characterization: current behaviour, see #60 (a user-ignored top-level file is skipped without a log line)
+    assert_no_line cx_topign "${m}: user-ignored top-level file, no line"
     assert_reason cx_plain "(2 files" "${m}: moved directory is announced with its file count"
 }
 
@@ -387,9 +409,11 @@ build_browser_fixture() {
     make_file "${SAFARI}/cx_safari"                      # Safari item (data area)
     make_file "${SAFARI}/cx_safwl"                       # Safari item, whitelisted path
     make_file "${SAFARI}/cx_safign"                      # Safari item, user ignore rule
+    make_file "${SAFARI}/cx_safbig" 200                  # Safari item, over the size guard
     make_file "${FIREFOX}/x.default-release/cache2/cx_ff" # Firefox item
     make_file "${FIREFOX}/x.default-release/cache2/cx_ffwl"  # Firefox item, whitelisted path
     make_file "${FIREFOX}/x.default-release/cache2/cx_ffign" # Firefox item, user ignore rule
+    make_file "${FIREFOX}/x.default-release/cache2/cx_ffbig" 200 # Firefox item, over the size guard
     make_old "${CACHES}"; make_old "${HOME}/Library/Containers"
     touch "${CHROME}/Cache/cx_toonew"
 }
@@ -423,6 +447,8 @@ check_browser_reasons() {
     assert_reason cx_safwl "Protected path: ${SAFARI}/cx_safwl" "${m}: whitelisted Safari item reason" WARN
     assert_reason cx_safign "User ignore (path)" "${m}: user-ignored Safari item reason"
     assert_not_contains "${CASE_OUT}" "Cleaning Safari cache item: cx_safign" "${m}: user-ignored Safari item is not announced as cleaned"
+    assert_reason cx_safbig "Size guard: skipped ${SAFARI}/cx_safbig" "${m}: oversized Safari item reason" WARN
+    assert_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Safari/cx_safbig" "${m}: oversized Safari item, second warning"
     assert_reason Profiles "reason: Firefox is running" "${m}: running browser reason"
     assert_no_line cx_ff "${m}: running browser's item, no line"
 }
@@ -450,6 +476,8 @@ for mode in true false; do
     assert_reason cx_ffwl "Protected path: ${FIREFOX}/x.default-release/cache2/cx_ffwl" "browser idle (dry-run=${mode}): whitelisted Firefox item reason" WARN
     assert_reason cx_ffign "User ignore (path)" "browser idle (dry-run=${mode}): user-ignored Firefox item reason"
     assert_not_contains "${CASE_OUT}" "Cleaning Firefox cache item: x.default-release/cx_ffign" "browser idle (dry-run=${mode}): user-ignored Firefox item is not announced as cleaned"
+    assert_reason cx_ffbig "Size guard: skipped ${FIREFOX}/x.default-release/cache2/cx_ffbig" "browser idle (dry-run=${mode}): oversized Firefox item reason" WARN
+    assert_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Firefox/x.default-release/cx_ffbig" "browser idle (dry-run=${mode}): oversized Firefox item, second warning"
 done
 
 print ""
