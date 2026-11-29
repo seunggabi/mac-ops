@@ -452,31 +452,37 @@ _mac_ops_dev_cocoapods() {
 # bounded: the pre-commit environments <pre-commit home>/repo*/py_env-* only,
 # never the whole HOME. The pre-commit home is where pre-commit itself keeps
 # them: $PRE_COMMIT_HOME, else $XDG_CACHE_HOME/pre-commit, else
-# ~/.cache/pre-commit. Tool venvs outside these roots are not covered.
+# ~/.cache/pre-commit. Tool venvs: _mac_ops_dev_dangling_tool_venvs (#136).
 # Reported, never moved: a venv without its requirements cannot be rebuilt,
 # and pre-commit rebuilds its own environments on the next "pre-commit run".
 # Logging: the count/total summary at INFO; each venv at DEBUG, except in
 # dry-run, where per-item lines are INFO as the [DRY_RUN] lines of the trash
 # are, so a dry-run lists every venv without --verbose.
 # -----------------------------------------------------------------------------
+# Prints the missing interpreter of a venv whose bin/python is dangling, and
+# returns 1 when <venv> has no pyvenv.cfg or its bin/python is not dangling.
+_mac_ops_dev_venv_missing_interpreter() {
+  local venv="$1" py="$1/bin/python" target="" link="" hops=0
+  [[ -f "${venv}/pyvenv.cfg" && -L "${py}" && ! -e "${py}" ]] || return 1
+  # Follow the link chain (python -> python3.11 -> ...) to the missing end
+  target="${py}"
+  while [[ -L "${target}" && ${hops} -lt 16 ]]; do
+    link=$(readlink "${target}" 2>/dev/null) || break
+    [[ "${link}" == /* ]] || link="${target:h}/${link}"
+    target="${link}"
+    hops=$((hops + 1))
+  done
+  [[ "${target}" == "${py}" ]] && target="unknown"
+  print -r -- "${target}"
+}
+
 _mac_ops_dev_dangling_venvs() {
   local pc_home="${PRE_COMMIT_HOME:-${XDG_CACHE_HOME:-${HOME}/.cache}/pre-commit}"
-  local venv="" py="" target="" link="" line="" _dev_sz=0 _dev_total=0 _dev_found=0 hops=0
+  local venv="" target="" line="" _dev_sz=0 _dev_total=0 _dev_found=0
 
   # (N/): real directories only; a symlinked env dir is not followed
   for venv in "${pc_home}"/repo*/py_env-*(N/); do
-    py="${venv}/bin/python"
-    [[ -f "${venv}/pyvenv.cfg" && -L "${py}" && ! -e "${py}" ]] || continue
-    # Follow the link chain (python -> python3.11 -> ...) to the missing end
-    target="${py}"
-    hops=0
-    while [[ -L "${target}" && ${hops} -lt 16 ]]; do
-      link=$(readlink "${target}" 2>/dev/null) || break
-      [[ "${link}" == /* ]] || link="${target:h}/${link}"
-      target="${link}"
-      hops=$((hops + 1))
-    done
-    [[ "${target}" == "${py}" ]] && target="unknown"
+    target=$(_mac_ops_dev_venv_missing_interpreter "${venv}") || continue
     _dev_sz=$(mac_ops_get_dir_size "${venv}")
     _dev_found=$((_dev_found + 1))
     _dev_total=$((_dev_total + _dev_sz))
@@ -490,6 +496,72 @@ _mac_ops_dev_dangling_venvs() {
 
   if [[ ${_dev_found} -gt 0 ]]; then
     mac_ops_log_info "Dangling virtualenvs (pre-commit): ${_dev_found}, $(mac_ops_format_bytes ${_dev_total}) in ${pc_home} (reported only, never moved; 'pre-commit run' rebuilds them)"
+  fi
+
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Tool virtualenvs whose interpreter is gone (#136)
+# Same test and logging as _mac_ops_dev_dangling_venvs, over the default venv
+# roots of Python tools, one level of venvs each (hatch: three), never HOME:
+#   pipx              $PIPX_HOME/venvs/*, else ~/.local/pipx/venvs/* and
+#                     ${XDG_DATA_HOME:-~/Library/Application Support}/pipx/venvs/*
+#   poetry            ${POETRY_VIRTUALENVS_PATH:-${POETRY_CACHE_DIR:-~/Library/Caches/pypoetry}/virtualenvs}/*
+#   pyenv-virtualenv  ${PYENV_ROOT:-~/.pyenv}/versions/*/envs/*
+#   virtualenvwrapper ${WORKON_HOME:-~/.virtualenvs}/*
+#   uv tool           ${UV_TOOL_DIR:-${XDG_DATA_HOME:-~/.local/share}/uv/tools}/*
+#   hatch             ${HATCH_DATA_DIR:-~/Library/Application Support/hatch}/env/virtual/*/*/*
+# Locations set only in a tool's config file are not read. A venv found under
+# two roots is reported once. Reported, never moved: these venvs have no
+# requirements file to rebuild them from.
+# -----------------------------------------------------------------------------
+_mac_ops_dev_dangling_tool_venvs() {
+  local data_home="${XDG_DATA_HOME:-${HOME}/Library/Application Support}"
+  local -a roots
+  local -A seen
+  local entry="" tool="" root="" pattern="" venv="" target="" line="" _dev_sz=0 _dev_total=0 _dev_found=0
+
+  # Entries are <tool>|<root>|<pattern>: the root is literal, only the
+  # pattern is globbed
+  if [[ -n "${PIPX_HOME}" ]]; then
+    roots+=("pipx|${PIPX_HOME}/venvs|*")
+  else
+    roots+=("pipx|${HOME}/.local/pipx/venvs|*" "pipx|${data_home}/pipx/venvs|*")
+  fi
+  roots+=(
+    "poetry|${POETRY_VIRTUALENVS_PATH:-${POETRY_CACHE_DIR:-${HOME}/Library/Caches/pypoetry}/virtualenvs}|*"
+    "pyenv-virtualenv|${PYENV_ROOT:-${HOME}/.pyenv}/versions|*/envs/*"
+    "virtualenvwrapper|${WORKON_HOME:-${HOME}/.virtualenvs}|*"
+    "uv tool|${UV_TOOL_DIR:-${XDG_DATA_HOME:-${HOME}/.local/share}/uv/tools}|*"
+    "hatch|${HATCH_DATA_DIR:-${HOME}/Library/Application Support/hatch}/env/virtual|*/*/*"
+  )
+
+  for entry in "${roots[@]}"; do
+    tool="${entry%%|*}"
+    root="${entry#*|}"
+    root="${root%|*}"
+    # (N/): real directories only; a symlinked env dir is not followed
+    pattern="${entry##*|}(N/)"
+    # shellcheck disable=SC2296
+    for venv in "${root}"/${~pattern}; do
+      [[ -n "${seen[${venv:A}]}" ]] && continue
+      target=$(_mac_ops_dev_venv_missing_interpreter "${venv}") || continue
+      seen[${venv:A}]=1
+      _dev_sz=$(mac_ops_get_dir_size "${venv}")
+      _dev_found=$((_dev_found + 1))
+      _dev_total=$((_dev_total + _dev_sz))
+      line="Dangling virtualenv: ${venv}, $(mac_ops_format_bytes ${_dev_sz}) (${tool}; interpreter missing: ${target}; reported only, never moved)"
+      if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
+        mac_ops_log_info "${line}"
+      else
+        mac_ops_log_debug "${line}"
+      fi
+    done
+  done
+
+  if [[ ${_dev_found} -gt 0 ]]; then
+    mac_ops_log_info "Dangling virtualenvs (tools): ${_dev_found}, $(mac_ops_format_bytes ${_dev_total}) (reported only, never moved; reinstall the tool or recreate the venv)"
   fi
 
   return 0
@@ -512,6 +584,7 @@ mac_ops_dev_cleanup() {
   _mac_ops_dev_cocoapods
   # Report only, after every tool that moves anything
   _mac_ops_dev_dangling_venvs
+  _mac_ops_dev_dangling_tool_venvs
 
   mac_ops_log_info "Developer tools cache cleanup completed"
   return 0
