@@ -404,8 +404,8 @@ test_rotate_launchd_logs
 
 # =============================================================================
 # Item 6: the Full Disk Access hint names the program the plist runs and the
-# interpreter from its #! line, since macOS may attribute a script's file
-# access to the interpreter. _mac_ops_cmd_install is extracted from
+# interpreter from its #! line, since for a launchd-started script TCC checks
+# the interpreter, not the script path (measured on macOS 27, #103). _mac_ops_cmd_install is extracted from
 # bin/mac-ops; mac_ops_schedule_install is a stub that sets the program.
 # =============================================================================
 test_install_fda_hint() {

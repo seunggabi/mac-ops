@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- docs, `install`: Full Disk Access is optional (protected folders are skipped); for the scheduled agent grant `/bin/zsh`, which gives every zsh script FDA, because granting the `mac-ops` script has no effect (measured on macOS 27); `~/Library/Caches` and `~/Library/Logs` need no FDA (#103)
 - docs, tmp: `/tmp` is not scanned, by decision: scanning it would widen what
   mac-ops touches, `/private/tmp` also holds other users' and system files,
   and macOS cleans `/tmp` itself (on macOS 27 the `com.apple.tmp_cleaner`
