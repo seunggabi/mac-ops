@@ -723,7 +723,7 @@ assert_output_contains "${RUN_OUTPUT}" "Orphan process action: term (SIGTERM onl
 assert_output_contains "${RUN_OUTPUT}" "[DRY_RUN] Will send SIGTERM to orphan process candidate PID 700 (/opt/homebrew/bin/node)" "term mode in dry-run announces PID 700"
 assert_output_contains "${RUN_OUTPUT}" "[DRY_RUN] Will send SIGTERM to orphan process candidate PID 790 (/opt/My Tools/popoutZoom helper)" "candidate entry keeps the executable with spaces"
 assert_output_contains "${RUN_OUTPUT}" "2 would be sent SIGTERM (dry-run, no signal sent)" "term mode dry-run summary says nothing was sent"
-assert_eq "${MAC_OPS_KILLED_COUNT}" "2" "dry-run counts the candidates it would signal"
+assert_eq "${MAC_OPS_KILLED_COUNT}" "0" "dry-run counts no process: nothing was signalled (#89)"
 assert_eq "${#SIGNAL_CALLS[@]}" "0" "term mode in dry-run sent no signal"
 
 MAC_OPS_ORPHAN_ACTION=report
