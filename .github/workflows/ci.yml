@@ -40,6 +40,7 @@ jobs:
           zsh tests/test-fixes-89-monitor-kill-session.zsh
           zsh tests/test-fixes-89-local-print.zsh
           zsh tests/test-fixes-89-purge-all.zsh
+          zsh tests/test-fixes-121-timeout-stats.zsh
           zsh tests/test-mcp.zsh
 
   lint:

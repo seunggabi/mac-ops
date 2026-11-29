@@ -16,6 +16,14 @@ MAC_OPS_PROCESS_MODULES=(zombie orphan)
 typeset -ga MAC_OPS_TIMED_OUT_MODULES
 MAC_OPS_TIMED_OUT_MODULES=()
 
+# Module names the trash store records for a file module's moves (the third
+# argument of mac_ops_trash_move), where they are not the configuration name.
+# Used to count the moves of a module that timed out (#121).
+typeset -gA MAC_OPS_MODULE_MOVE_TAGS
+MAC_OPS_MODULE_MOVE_TAGS=(
+  browser-cleanup "safari chrome firefox"
+)
+
 typeset -gA MAC_OPS_MODULE_MAP MAC_OPS_MODULE_CONFIG_NAME
 MAC_OPS_MODULE_MAP=(
   cache       mac_ops_cache_cleanup
@@ -106,7 +114,10 @@ mac_ops_modules_begin() {
 # return value, so it does not stop the other modules or the trash expiry
 # that follows.
 # Parallel modules run in subshells; each writes "<count> <bytes> <data moved>"
-# to <stats_dir>/<function>.stats, summed here afterwards.
+# to <stats_dir>/<function>.stats, summed here afterwards. A module that timed
+# out writes no statistics file: it is counted here from the moves the trash
+# store listed for it in this run (mac_ops_trash_run_moves), so what it moved
+# before it was stopped is counted. Not in dry-run (no move list).
 # -----------------------------------------------------------------------------
 mac_ops_run_modules() {
   local target_module="$1"
@@ -131,8 +142,8 @@ mac_ops_run_modules() {
   fi
 
   local -a pids=()
-  local -A pid_cfg=()
-  local p=""
+  local -A pid_cfg=() pid_func=()
+  local p="" tags e_mod size data rest
   mac_ops_log_info "Starting parallel execution of file cleanup modules (timeout: ${timeout}s per module)"
   for mod in "${MAC_OPS_FILE_MODULES[@]}"; do
     _mac_ops_module_selected "${mod}" || continue
@@ -150,6 +161,7 @@ mac_ops_run_modules() {
     ) &
     pids+=($!)
     pid_cfg[$!]="${cfg}"
+    pid_func[$!]="${func}"
   done
 
   if [[ ${#pids[@]} -gt 0 ]]; then
@@ -161,6 +173,31 @@ mac_ops_run_modules() {
         mac_ops_log_warn "Some modules timed out or failed during parallel execution (timed out and stopped: ${(j:, :)MAC_OPS_TIMED_OUT_MODULES})"
       else
         mac_ops_log_warn "Some modules timed out or failed during parallel execution"
+      fi
+      # Count what each timed-out module moved before it was stopped, from
+      # the run's move list. A module that still wrote its statistics file
+      # (it ended just as it was stopped) keeps it.
+      if (( ${+functions[mac_ops_trash_run_moves]} )); then
+        for p in "${MAC_OPS_PARALLEL_TIMED_OUT_PIDS[@]}"; do
+          func="${pid_func[${p}]:-}"
+          cfg="${pid_cfg[${p}]:-}"
+          [[ -n "${func}" && ! -e "${stats_dir}/${func}.stats" ]] || continue
+          tags=" ${MAC_OPS_MODULE_MOVE_TAGS[${cfg}]:-${cfg}} "
+          mod_count=0; mod_bytes=0; mod_data=0
+          while IFS=$'\t' read -r e_mod size data rest; do
+            [[ "${tags}" == *" ${e_mod} "* ]] || continue
+            [[ "${size}" =~ ^[0-9]+$ ]] || size=0
+            [[ "${data}" == "1" ]] || data=0
+            mod_count=$((mod_count + 1))
+            mod_bytes=$((mod_bytes + size))
+            mod_data=$((mod_data + data))
+          done < <(mac_ops_trash_run_moves)
+          (( mod_count > 0 )) || continue
+          mac_ops_log_info "Module ${cfg} timed out after moving ${mod_count} item(s) (${mod_bytes} bytes) to the trash; counted from the run's move list"
+          MAC_OPS_CLEANED_COUNT=$((MAC_OPS_CLEANED_COUNT + mod_count))
+          MAC_OPS_CLEANED_BYTES=$((MAC_OPS_CLEANED_BYTES + mod_bytes))
+          MAC_OPS_DATA_MOVED_COUNT=$((MAC_OPS_DATA_MOVED_COUNT + mod_data))
+        done
       fi
     fi
   fi
