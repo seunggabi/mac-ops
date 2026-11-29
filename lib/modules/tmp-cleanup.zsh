@@ -341,7 +341,11 @@ _mac_ops_tmp_clean_candidates() {
     fi
     top_reason="${top_reasons[${top}]}"
     if [[ -n "${top_reason}" ]]; then
-      mac_ops_log_debug "Protected, skipped (tmp-cleanup): ${file_path} (reason: top-level item ${top}: ${top_reason})"
+      # A top-level file the in-use check refused: _mac_ops_fc_guard has
+      # already logged it with the reason, one line is enough (#132)
+      if [[ "${top}" != "${file_path}" || "${top_reason}" != "in use or protected" ]]; then
+        mac_ops_log_debug "Protected, skipped (tmp-cleanup): ${file_path} (reason: top-level item ${top}: ${top_reason})"
+      fi
       continue
     fi
 

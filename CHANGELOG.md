@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- log: one line per refusal in the file modules. browser no longer logs a second WARN (`Skipping due to size guard exceeded: …`) after the size guard's own line; tmp no longer logs a second DEBUG line (`top-level item …: in use or protected`) for a top-level file the in-use check refused, whose reason is already logged; cache logs a user-ignored top-level file as `User ignore (path): …` at DEBUG like every other module, where it logged nothing. What moves is unchanged (#132)
+
 ## [2.0.0] - 2026-11-30
 
 The end of the #60, #61 and #89 backlogs, released as a new major version.

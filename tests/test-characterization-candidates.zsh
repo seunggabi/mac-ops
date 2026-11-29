@@ -272,6 +272,8 @@ check_tmp_reasons() {
     assert_reason cx_secfile.tmp "reason: top-level item ${TMPR}/AhnLab-cx" "${m}: file in a security item reason"
     assert_reason AhnLab-cx "reason: security software path" "${m}: security top-level item reason"
     assert_reason cx_open.tmp "reason: open by a running process" "${m}: open item reason"
+    # One line for the refusal: the in-use check's, no second "top-level item" line (#132)
+    assert_eq "$(print -r -- "${CASE_OUT}" | grep -cF -- "${TMPR}/cx_open.tmp")" "1" "${m}: open top-level file, one line"
     assert_reason cx_wl.tmp "Protected path: ${TMPR}/cx_wl.tmp" "${m}: whitelisted item reason" WARN
     assert_reason cx_big.tmp "Size guard: skipped ${TMPR}/cx_big.tmp" "${m}: oversized item reason" WARN
     assert_reason cx_ign.tmp "User ignore (path)" "${m}: user-ignored item reason"
@@ -411,8 +413,8 @@ check_cache_reasons() {
     assert_reason ahnlab_cxtop "reason: security software path" "${m}: security top-level file reason"
     assert_reason cx_topopen "reason: open by a running process" "${m}: open top-level file reason"
     assert_reason cx_topbig "Size guard: skipped ${CACHES}/cx_topbig" "${m}: oversized top-level file reason" WARN
-    # characterization: current behaviour, see #60 (a user-ignored top-level file is skipped without a log line)
-    assert_no_line cx_topign "${m}: user-ignored top-level file, no line"
+    # Logged like every other module's ignored item (#132)
+    assert_reason cx_topign "User ignore (path): ${CACHES}/cx_topign" "${m}: user-ignored top-level file reason"
     assert_check_order "${m} directory" "${CACHES}/ahnlab_o4" "${CACHES}/cx_o3" "${CACHES}/cx_o2"
     assert_check_order "${m} top-level file" "${CACHES}/ahnlab_to4" "${CACHES}/cx_to3" "${CACHES}/cx_to2"
     assert_reason cx_plain "(2 files" "${m}: moved directory is announced with its file count"
@@ -499,7 +501,7 @@ check_browser_reasons() {
     assert_reason ahnlab_cx "reason: security software path" "${m}: security item reason"
     assert_reason cx_open "reason: open by a running process" "${m}: open item reason"
     assert_reason cx_big "Size guard: skipped ${CHROME}/Cache/cx_big" "${m}: oversized item reason" WARN
-    assert_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Chrome/Cache/cx_big" "${m}: oversized item, second warning"
+    assert_not_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Chrome/Cache/cx_big" "${m}: oversized item, no second warning (#132)"
     assert_reason cx_ign "User ignore (path)" "${m}: user-ignored item reason"
     # The ignore rules and the whitelist are checked item by item, before the clean is announced (#71)
     assert_not_contains "${CASE_OUT}" "Cleaning Chrome cache item: Cache/cx_ign" "${m}: user-ignored item is not announced as cleaned"
@@ -508,13 +510,16 @@ check_browser_reasons() {
     assert_reason cx_safign "User ignore (path)" "${m}: user-ignored Safari item reason"
     assert_not_contains "${CASE_OUT}" "Cleaning Safari cache item: cx_safign" "${m}: user-ignored Safari item is not announced as cleaned"
     assert_reason cx_safbig "Size guard: skipped ${SAFARI}/cx_safbig" "${m}: oversized Safari item reason" WARN
-    assert_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Safari/cx_safbig" "${m}: oversized Safari item, second warning"
+    assert_not_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Safari/cx_safbig" "${m}: oversized Safari item, no second warning (#132)"
     assert_check_order "${m} Chrome" "${CHROME}/Cache/ahnlab_o4" "${CHROME}/Cache/cx_o3" "${CHROME}/Cache/cx_o2"
     assert_not_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Chrome/Cache/cx_o3" "${m} Chrome: whitelisted, oversized item, no second warning"
-    assert_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Chrome/Cache/cx_o2" "${m} Chrome: oversized and ignored item, second warning"
+    assert_not_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Chrome/Cache/cx_o2" "${m} Chrome: oversized and ignored item, no second warning (#132)"
     assert_check_order "${m} Safari" "${SAFARI}/ahnlab_so4" "${SAFARI}/cx_so3" "${SAFARI}/cx_so2"
     assert_not_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Safari/cx_so3" "${m} Safari: whitelisted, oversized item, no second warning"
-    assert_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Safari/cx_so2" "${m} Safari: oversized and ignored item, second warning"
+    assert_not_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Safari/cx_so2" "${m} Safari: oversized and ignored item, no second warning (#132)"
+    # One WARN line per size refusal: the size guard's, for every browser (#132)
+    assert_eq "$(print -r -- "${CASE_OUT}" | grep -F "[WARN]" | grep -cF -- "/cx_big ")" "1" "${m}: oversized Chrome item, one WARN line"
+    assert_eq "$(print -r -- "${CASE_OUT}" | grep -F "[WARN]" | grep -cF -- "/cx_safbig ")" "1" "${m}: oversized Safari item, one WARN line"
     assert_reason Profiles "reason: Firefox is running" "${m}: running browser reason"
     assert_no_line cx_ff "${m}: running browser's item, no line"
 }
@@ -543,11 +548,12 @@ for mode in true false; do
     assert_reason cx_ffign "User ignore (path)" "browser idle (dry-run=${mode}): user-ignored Firefox item reason"
     assert_not_contains "${CASE_OUT}" "Cleaning Firefox cache item: x.default-release/cx_ffign" "browser idle (dry-run=${mode}): user-ignored Firefox item is not announced as cleaned"
     assert_reason cx_ffbig "Size guard: skipped ${FIREFOX}/x.default-release/cache2/cx_ffbig" "browser idle (dry-run=${mode}): oversized Firefox item reason" WARN
-    assert_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Firefox/x.default-release/cx_ffbig" "browser idle (dry-run=${mode}): oversized Firefox item, second warning"
+    assert_not_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Firefox/x.default-release/cx_ffbig" "browser idle (dry-run=${mode}): oversized Firefox item, no second warning (#132)"
+    assert_eq "$(print -r -- "${CASE_OUT}" | grep -F "[WARN]" | grep -cF -- "/cx_ffbig ")" "1" "browser idle (dry-run=${mode}): oversized Firefox item, one WARN line (#132)"
     assert_check_order "browser idle (dry-run=${mode}) Firefox" "${FIREFOX}/x.default-release/cache2/ahnlab_fo4" \
         "${FIREFOX}/x.default-release/cache2/cx_fo3" "${FIREFOX}/x.default-release/cache2/cx_fo2"
     assert_not_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Firefox/x.default-release/cx_fo3" "browser idle (dry-run=${mode}) Firefox: whitelisted, oversized item, no second warning"
-    assert_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Firefox/x.default-release/cx_fo2" "browser idle (dry-run=${mode}) Firefox: oversized and ignored item, second warning"
+    assert_not_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Firefox/x.default-release/cx_fo2" "browser idle (dry-run=${mode}) Firefox: oversized and ignored item, no second warning (#132)"
 done
 
 print ""
