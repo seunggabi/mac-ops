@@ -25,13 +25,7 @@ _mac_ops_dev_trash_items() {
 
   for item in "${_dev_dir}"/*(N); do
     [[ ! -e "${item}" ]] && continue
-    _mac_ops_fc_guard "${item}" "dev-cleanup" "${_dev_cutoff}" || continue
-    mac_ops_is_path_safe "${item}" || continue
-    mac_ops_check_size_guard "${item}" || continue
-    if mac_ops_ignore_check_path "${item}"; then
-      mac_ops_log_debug "User ignore (path): ${item}"
-      continue
-    fi
+    mac_ops_item_may_move dev "${item}" "${_dev_cutoff}" || continue
     _dev_sz=$(mac_ops_get_dir_size "${item}")
     if mac_ops_trash_move "${item}" "${_dev_reason}" "dev-cleanup"; then
       _dev_moved=$((_dev_moved + _dev_sz))
@@ -378,14 +372,10 @@ _mac_ops_dev_gradle() {
     fi
 
     # Skip security software paths, open items and anything used inside
-    # within the threshold (the top-level mtime alone says nothing)
-    if ! _mac_ops_fc_guard "${item}" "dev-cleanup" "${_dev_cutoff}"; then
-      continue
-    fi
-    mac_ops_is_path_safe "${item}" || continue
-    mac_ops_check_size_guard "${item}" || continue
-    if mac_ops_ignore_check_path "${item}"; then
-      mac_ops_log_debug "User ignore (path): ${item}"
+    # within the threshold (the top-level mtime alone says nothing), then
+    # protected paths, the size guard and the user ignore rules
+    # (mac_ops_item_may_move, profile dev)
+    if ! mac_ops_item_may_move dev "${item}" "${_dev_cutoff}"; then
       continue
     fi
     _dev_sz=$(mac_ops_get_dir_size "${item}")
