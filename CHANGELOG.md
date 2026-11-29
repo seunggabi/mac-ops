@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and SIGKILL (was 1 s), set with `MAC_OPS_PARALLEL_KILL_GRACE_SECONDS`
   (environment only). The wait ends as soon as the module's processes are
   gone, so a module that obeys SIGTERM is not held for the whole period (#89)
+- A module that returns non-zero (a parallel file module, a process module
+  or `--module`) logs one WARN `Module <name> failed (exit status N)`, counted
+  in the manifest `warnings` and the notification; before, a failing file
+  module was not reported at all. Modules that already log their own WARN or
+  ERROR before failing (brew, cache, browser, orphan-app) now add one more
+  WARN. The run's exit status and the other modules are unchanged (#89)
 
 ### Added
 - The run manifest has a `timed_out_modules` list (the file modules stopped
