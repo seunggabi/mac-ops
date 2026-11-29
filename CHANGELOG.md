@@ -5,10 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] - 2026-11-30
+
+The end of the #60, #61 and #89 backlogs, released as a new major version.
+Read "Upgrading from 1.5.x" first.
+
+Upgrading from 1.5.x:
+- Configuration, the trash index, run manifests and the launchd agents are
+  read as before; nothing needs to be migrated or reinstalled.
+- `purge --all` is the one new command that deletes data. It runs only in a
+  terminal, after you type `yes`, and is not offered over `mac-ops mcp`.
+- A file module now refuses to move anything when the user ignore check is
+  not loaded (it used to move the item).
+- `Modules.tmp-cleanup.MaxAgeDays` is documented as having no effect on a
+  Mac, because `/tmp` is not scanned, by decision. The setting is still
+  accepted.
+- Full Disk Access is optional. For the scheduled agent it applies to
+  `/bin/zsh`, not to the mac-ops script.
+- Internally, module dispatch and item selection each moved behind one
+  function (#61). Each step was proven identical to the code before it.
 
 ### Added
 - `analyze`: reports the size of downloaded Aerial wallpaper and screensaver videos (`~/Library/Application Support/com.apple.wallpaper/aerials/videos` and the older `/Library/Application Support/com.apple.idleassetsd/Customer`), with where to remove them (System Settings) and, when both exist, that they can be APFS clones of each other so `df` decides what removing them frees. Report only: not part of "Total Reclaimable Space". Test roots: `MAC_OPS_AERIALS_USER_DIR`, `MAC_OPS_AERIALS_SYSTEM_DIR` (#117)
+- `mac-ops purge --all`: deletes every item in the trash, not only expired
+  ones (refused restores and items kept past their expiry too). It runs only
+  when stdin and stdout are a terminal, prints the count, total size and the
+  oldest and newest item, and deletes only after the word `yes` is typed
+  (anything else, or end of input, aborts with exit 1). It holds the run lock
+  from the summary to the end and is refused while a run holds it. The
+  deletion is the trash store's own purge pass (`mac_ops_trash_expire --all`,
+  same index lock, reconcile and path checks); a file the index does not list
+  is indexed by that pass and kept. `--dry-run` prints the summary only. It is
+  not an MCP tool. Plain `purge` is unchanged (#89)
 
 ### Changed
 - docs: CONTRIBUTING no longer says all code runs under ERR_EXIT. Module code runs inside `if ! mac_ops_run_modules`, where zsh suspends ERR_EXIT and the ZERR trap, so modules must check their own errors; `bin/mac-ops` says so at the call. No behaviour change (#122)
@@ -32,17 +60,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - file modules (log, tmp, cache, browser, dev, orphan-app): when the user ignore check is not loaded (`lib/core/ignore.zsh` not sourced), an item is no longer moved. The missing helper returned 127, which read as "not ignored", so the item moved; now the item is refused with the reason "user ignore check unavailable" and one WARN line naming it, as the process killers do (#77, #84). Nothing changes when the helper is loaded (#131)
 - `run`: a file module stopped by `ParallelTimeoutSeconds` is now counted. It writes no statistics file, so what it moved to the trash before it was stopped was missing from `cleaned_items` in the run manifest, from the report and from the notification; the runner now counts it from the run's move list (items, bytes, data items) and logs one INFO line per such module. Moves are unchanged, and a module that ends normally is counted as before. Not in dry-run, which has no move list (#121)
 - `run` no longer prints `find_result='<mtime> <count>'` lines for the second and later cache bundles, and `monitor kill` no longer prints `gb=<n>` for the second and later processes of 1 GB or more: a value-less `local` inside a loop is now declared once, before the loop (#89)
-### Added
-- `mac-ops purge --all`: deletes every item in the trash, not only expired
-  ones (refused restores and items kept past their expiry too). It runs only
-  when stdin and stdout are a terminal, prints the count, total size and the
-  oldest and newest item, and deletes only after the word `yes` is typed
-  (anything else, or end of input, aborts with exit 1). It holds the run lock
-  from the summary to the end and is refused while a run holds it. The
-  deletion is the trash store's own purge pass (`mac_ops_trash_expire --all`,
-  same index lock, reconcile and path checks); a file the index does not list
-  is indexed by that pass and kept. `--dry-run` prints the summary only. It is
-  not an MCP tool. Plain `purge` is unchanged (#89)
 
 ## [1.5.4] - 2026-11-29
 
