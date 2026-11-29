@@ -486,6 +486,21 @@ mac_ops_trash_run_end() {
 }
 
 # -----------------------------------------------------------------------------
+# Is the run still active? Its move list exists only between
+# mac_ops_trash_run_begin and the parent's mac_ops_trash_run_end. A module
+# subshell that outlives an aborted parent keeps its own copy of the run ID
+# and of the list path; once the parent removed the list, its moves are not
+# tagged and not listed (the manifest does not list them, so restore --run
+# must not restore them; they stay restorable by path). No list (dry-run, or
+# it could not be created) also means untagged: the manifest lists nothing.
+# Returns 0 when active.
+# -----------------------------------------------------------------------------
+_mac_ops_trash_run_active() {
+  [[ -n "${_MAC_OPS_TRASH_RUN_ID:-}" && -n "${MAC_OPS_RUN_MOVES_FILE:-}" \
+    && -f "${MAC_OPS_RUN_MOVES_FILE}" ]]
+}
+
+# -----------------------------------------------------------------------------
 # Record a completed move in the current run's move list (one line per move,
 # appended under the index lock, so parallel modules never interleave).
 # Fields (tab-separated, JSON-escaped): module, size, data (0/1), original
@@ -505,9 +520,12 @@ _mac_ops_trash_note_run_move() {
     mac_ops_log_warn "Move not recorded in the run manifest (index lock unavailable): ${1}"
     return 0
   fi
-  print -r -- "${e_module}"$'\t'"${5:-0}"$'\t'"${data}"$'\t'"${e_orig}"$'\t'"${e_trash}"$'\t'"${e_reason}" \
-    >> "${MAC_OPS_RUN_MOVES_FILE}" 2>/dev/null \
-    || mac_ops_log_warn "Move not recorded in the run manifest: ${1}"
+  # The run ended meanwhile (list removed): never re-create it
+  if _mac_ops_trash_run_active; then
+    print -r -- "${e_module}"$'\t'"${5:-0}"$'\t'"${data}"$'\t'"${e_orig}"$'\t'"${e_trash}"$'\t'"${e_reason}" \
+      >> "${MAC_OPS_RUN_MOVES_FILE}" 2>/dev/null \
+      || mac_ops_log_warn "Move not recorded in the run manifest: ${1}"
+  fi
   _mac_ops_index_unlock
   return 0
 }
@@ -807,8 +825,9 @@ _mac_ops_index_add_locked() {
   _MAC_OPS_IDX_EXPIRE[${key}]="${8}"
   _MAC_OPS_IDX_SOURCE[${key}]="${9:-}"
   _MAC_OPS_IDX_ORIGTIME[${key}]="${10:-}"
-  # A record written during a run carries its run ID (restore --run)
-  _MAC_OPS_IDX_RUNID[${key}]="${_MAC_OPS_TRASH_RUN_ID:-}"
+  # A record written during an active run carries its run ID (restore --run)
+  _MAC_OPS_IDX_RUNID[${key}]=""
+  _mac_ops_trash_run_active && _MAC_OPS_IDX_RUNID[${key}]="${_MAC_OPS_TRASH_RUN_ID}"
   _MAC_OPS_IDX_REFUSED[${key}]=""
   _MAC_OPS_IDX_VPOSTPONED[${key}]=""
   _MAC_OPS_IDX_GPOSTPONED[${key}]=""

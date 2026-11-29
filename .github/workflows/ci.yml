@@ -34,6 +34,7 @@ jobs:
           zsh tests/test-fixes-60-files.zsh
           zsh tests/test-fixes-60-process-notify.zsh
           zsh tests/test-fixes-60-trash-store.zsh
+          zsh tests/test-fixes-89-run-tag.zsh
 
   lint:
     runs-on: ubuntu-latest

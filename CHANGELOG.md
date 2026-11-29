@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   count also skipped the re-check a real run makes before the signal, so it
   could be higher than a real run's. The dry-run log line still says how many
   would be sent SIGTERM (#89)
+- A module subshell that outlives an aborted run no longer tags its later
+  moves with that run's ID or re-creates the run's move list, so
+  `restore --run` restores only what the manifest lists. Those moves stay
+  in the trash and are restorable by path. A move is tagged only while the
+  run's move list exists; a run whose move list could not be created now
+  tags nothing (its manifest lists no moves either) (#89)
 
 ## [1.5.3] - 2026-11-29
 
