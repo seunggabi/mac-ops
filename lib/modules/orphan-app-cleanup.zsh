@@ -608,6 +608,13 @@ _mac_ops_orphan_app_process_entry() {
     return 0
   fi
 
+  # User ignore rules. Fail closed: without the checks (lib/core/ignore.zsh
+  # not loaded) the entry is left alone (#131)
+  if ! (( ${+functions[mac_ops_ignore_check_bundle]} && ${+functions[mac_ops_ignore_check_path]} )); then
+    mac_ops_log_warn "User ignore check unavailable (lib/core/ignore.zsh not loaded), skipped: ${item}"
+    return 0
+  fi
+
   # User ignore rules: bundle ID pattern
   if mac_ops_ignore_check_bundle "${item_name}"; then
     mac_ops_log_debug "User ignore (bundle): ${item_name}"
