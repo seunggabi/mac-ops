@@ -439,3 +439,24 @@ assert_reason() {
 assert_no_line() {
     assert_eq "$(first_line_for "$1")" "" "$2"
 }
+
+# Pin the order of the per-item checks just before the move (security/in-use,
+# protected path, size guard, user ignore): an item that fails several is
+# refused by the first one, and the later ones log nothing for it.
+#   <p4> fails all four (security keyword in its name), <p3> the last three,
+#   <p2> the last two. <p4> may be empty where it is not reachable.
+# Usage: assert_check_order <label> <p4> <p3> <p2>
+assert_check_order() {
+    local m="$1" p4="$2" p3="$3" p2="$4"
+    if [[ -n "${p4}" ]]; then
+        assert_reason "${p4:t}" "reason: security software path" "${m}: item failing every check, security reason"
+        assert_not_contains "${CASE_OUT}" "Protected path: ${p4}" "${m}: item failing every check, no protected-path line"
+        assert_not_contains "${CASE_OUT}" "Size guard: skipped ${p4}" "${m}: item failing every check, no size-guard line"
+        assert_not_contains "${CASE_OUT}" "User ignore (path): ${p4}" "${m}: item failing every check, no user-ignore line"
+    fi
+    assert_reason "${p3:t}" "Protected path: ${p3}" "${m}: whitelisted, oversized and ignored item, protected-path reason" WARN
+    assert_not_contains "${CASE_OUT}" "Size guard: skipped ${p3}" "${m}: whitelisted, oversized and ignored item, no size-guard line"
+    assert_not_contains "${CASE_OUT}" "User ignore (path): ${p3}" "${m}: whitelisted, oversized and ignored item, no user-ignore line"
+    assert_reason "${p2:t}" "Size guard: skipped ${p2}" "${m}: oversized and ignored item, size-guard reason" WARN
+    assert_not_contains "${CASE_OUT}" "User ignore (path): ${p2}" "${m}: oversized and ignored item, no user-ignore line"
+}
