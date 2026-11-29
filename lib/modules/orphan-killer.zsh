@@ -122,7 +122,7 @@ mac_ops_orphan_killer() {
   done
 
   local found=${#candidates[@]}
-  local signalled=0
+  local signalled=0 would_signal=0
 
   if [[ "${action}" != "term" ]]; then
     mac_ops_log_info "Orphan process handling completed: ${found} candidates reported out of ${examined} parent-1 processes, 0 signalled (report only)"
@@ -138,16 +138,20 @@ mac_ops_orphan_killer() {
     rc=0
     _mac_ops_orphan_terminate "${pid}" "${lstart}" "${exe}" || rc=$?
     # 0 = SIGTERM sent, 3 = DRY_RUN (would send)
-    if [[ ${rc} -eq 0 || ${rc} -eq 3 ]]; then
+    if [[ ${rc} -eq 0 ]]; then
       signalled=$((signalled + 1))
+    elif [[ ${rc} -eq 3 ]]; then
+      would_signal=$((would_signal + 1))
     fi
   done
 
-  # Accumulate global counter
+  # Only signals actually sent count as handled processes, as in zombie-killer
+  # (run summary, manifest killed_processes, notification). A dry-run skips
+  # the re-check before the signal, so its would-be figure is only logged.
   MAC_OPS_KILLED_COUNT=$((${MAC_OPS_KILLED_COUNT:-0} + signalled))
 
   if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
-    mac_ops_log_info "Orphan process handling completed: ${found} candidates out of ${examined} parent-1 processes, ${signalled} would be sent SIGTERM (dry-run, no signal sent)"
+    mac_ops_log_info "Orphan process handling completed: ${found} candidates out of ${examined} parent-1 processes, ${would_signal} would be sent SIGTERM (dry-run, no signal sent)"
   else
     mac_ops_log_info "Orphan process handling completed: ${found} candidates out of ${examined} parent-1 processes, ${signalled} sent SIGTERM"
   fi

@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Behaviour change: orphan-killer in `--dry-run` no longer adds the
+  candidates it would send SIGTERM to the run's processes figure (run report
+  "Processes terminated", notification, manifest `killed_processes`). Only a
+  SIGTERM actually sent is counted, as zombie-killer already did; the dry-run
+  count also skipped the re-check a real run makes before the signal, so it
+  could be higher than a real run's. The dry-run log line still says how many
+  would be sent SIGTERM (#89)
+
 ## [1.5.3] - 2026-11-29
 
 The backlog from the 1.5.0 to 1.5.2 reviews (#60). Every change makes a run

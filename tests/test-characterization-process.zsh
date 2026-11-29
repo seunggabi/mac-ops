@@ -202,8 +202,8 @@ assert_eq "${CASE_COUNTERS}" "0 0 1 0" "orphan term real: counters (cleaned byte
 MAC_OPS_DRY_RUN=true char_case case_orphan
 assert_no_unexpected "orphan term dry-run"
 assert_eq "${CASE_SIGNALS}" "" "orphan term dry-run: no signal"
-# characterization: current behaviour, see #60 (dry-run counts the would-be SIGTERM as killed)
-assert_eq "${CASE_COUNTERS}" "0 0 1 0" "orphan term dry-run: counters"
+# Dry-run counts no process: only a SIGTERM actually sent is counted, as in zombie-killer (#89)
+assert_eq "${CASE_COUNTERS}" "0 0 0 0" "orphan term dry-run: counters"
 
 MAC_OPS_DRY_RUN=false char_case case_orphan_report
 assert_no_unexpected "orphan report real"
@@ -359,8 +359,8 @@ assert_contains "${CASE_OUT}" "Orphan process handling completed: 2 candidates o
 MAC_OPS_DRY_RUN=true char_case case_orphan_err_exit
 assert_no_unexpected "orphan term dry-run under ERR_EXIT"
 assert_eq "${CASE_SIGNALS}" "" "orphan term dry-run under ERR_EXIT: no signal"
-# characterization: current behaviour, see #60 (dry-run counts the would-be SIGTERM as killed)
-assert_eq "${CASE_COUNTERS}" "0 0 2 0" "orphan term dry-run under ERR_EXIT: counters"
+# Dry-run counts no process (#89); the summary line still says how many would be sent SIGTERM
+assert_eq "${CASE_COUNTERS}" "0 0 0 0" "orphan term dry-run under ERR_EXIT: counters"
 assert_contains "${CASE_OUT}" "Orphan process handling completed: 2 candidates out of 2 parent-1 processes, 2 would be sent SIGTERM (dry-run, no signal sent)" "orphan term dry-run under ERR_EXIT: summary line"
 print ""
 
