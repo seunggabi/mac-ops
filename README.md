@@ -202,7 +202,7 @@ Use the path `command -v mac-ops` prints, or `<path to the clone>/bin/mac-ops`. 
 
 ### 72-Hour Safety Net
 
-Every file the default modules clean is moved to `~/.mac-ops/.trash/` instead of being permanently deleted. You have **72 hours** (`TrashRetentionHours`) to restore anything with a single command. The opt-in `brew` module and Docker `prune` delete permanently; they are off by default. No other CLI cleanup tool offers this level of protection.
+Every file the default modules clean is moved to `~/.mac-ops/.trash/` instead of being permanently deleted. You have **72 hours** (`TrashRetentionHours`) to restore anything with a single command. The opt-in `brew` module and Docker `prune` delete permanently; they are off by default. Of the open-source CLI cleaners in the [comparison](#comparison), Mole's `mo clean` and mac-cleanup-py delete what they clean permanently.
 
 ```bash
 mac-ops restore ~/Library/Caches/com.important.app   # Undo a mistake instantly
@@ -254,16 +254,28 @@ mac-ops install
 
 ## Comparison
 
-| Feature | mac-ops | CleanMyMac | OnyX | Manual `rm` |
-|---------|:-------:|:----------:|:----:|:-----------:|
-| Price | Free | $39.95/yr | Free | Free |
-| Safe deletion (72h recovery) | ✅ | ⚠️ | ❌ | ❌ |
-| CLI support | ✅ | ❌ | ❌ | ✅ |
-| Automation (launchd/cron) | ✅ | ❌ | ❌ | Manual |
-| Open source | ✅ | ❌ | ❌ | N/A |
-| Zero dependencies | ✅ | ❌ | ❌ | N/A |
-| Process cleanup | ✅ | ❌ | ❌ | Manual |
-| Disk analysis | ✅ | ✅ | ✅ | Manual |
+Each cell says what the project's own repository or website states. "Not documented" means the linked source does not mention it, not that the feature cannot exist. Checked on 2026-11-29 against Mole at [`c6f5d7e`](https://github.com/tw93/Mole/tree/c6f5d7eb4cff039044c2c30a5b2ff42f78dba13e), mac-cleanup-py at [`c8fbdb4`](https://github.com/mac-cleanup/mac-cleanup-py/tree/c8fbdb402dc04cb4e4893b6f752a827470a071b0), and the CleanMyMac and OnyX pages linked below.
+
+| | mac-ops | [Mole](https://github.com/tw93/Mole) (CLI `mo`) | [mac-cleanup-py](https://github.com/mac-cleanup/mac-cleanup-py) | [CleanMyMac](https://macpaw.com/cleanmymac) | [OnyX](https://www.titanium-software.fr/en/onyx.html) | Sources |
+|---|---|---|---|---|---|---|
+| What it cleans goes to a trash you can restore from | Yes: its own trash for 72 hours, `mac-ops restore <path>` | `clean`, `purge` and `installer` delete permanently. `uninstall`, `analyze` and `slim` move items to the macOS Trash | No: `-n` is "Run without deleting stuff" | Not documented | Not documented | [m1], [c1], [s3], [o1] |
+| Undo everything one run did | Yes: `mac-ops restore --run <run-id>` | Not documented (`mo history` lists past operations) | Not documented | Not documented | Not documented | [m1], [c1], [s3], [o1] |
+| Runs unattended on a schedule | Yes: hourly launchd job (`mac-ops install`) | No scheduler documented. Its AGENTS.md says not to add schedulers or background agents to the CLI | Not documented | Not documented: reminders to scan, set on the Notifications tab | Not documented | [m2], [c1], [s2] |
+| Risky actions only report until you opt in | Yes: settings/data of removed apps and the `docker`, `zombie` and `orphan` modules report by default | Preview with `--dry-run`. Asks for confirmation when an action needs it | Preview with `-n`; `-f` accepts all warnings | You review the scan results and click Run | Not documented | [m1], [c1], [s3] |
+| CLI | Yes | Yes | Yes | Not mentioned | No: a GUI for tasks that "would otherwise require complex commands" | [m1], [c1], [s1], [o1] |
+| Licence and price | MIT, free | GPL-3.0, free (the separate Mole app is paid) | Apache-2.0, free | Commercial, "Starting at $3.33/month", free trial | Free (donations), no licence or source stated | [m1], [c1], [s1], [o1] |
+| Runtime | zsh and macOS tools only | Shell and Go (GitHub language stats). Homebrew, script or Nix install | Python (pip or Homebrew) | Mac app | Mac app | [m3], [c1], [s1] |
+| Disk analysis | `mac-ops analyze`: space used by the cleanup targets | `mo analyze`: interactive disk explorer | Not documented | Finds "large and forgotten items" | Not documented | [m1], [c1], [s1], [o1] |
+| Processes | `zombie` / `orphan` modules (off, report-only until you set an action) and `monitor kill` | `mo status` shows processes; zombie diagnostics are read-only and terminate nothing | Not documented | Not documented | Not documented | [m1], [c1] |
+
+[m1]: https://github.com/tw93/Mole/blob/c6f5d7eb4cff039044c2c30a5b2ff42f78dba13e/README.md "Mole README: Safety, Features in Detail"
+[m2]: https://github.com/tw93/Mole/blob/c6f5d7eb4cff039044c2c30a5b2ff42f78dba13e/AGENTS.md?plain=1#L59 "Mole AGENTS.md, line 59"
+[m3]: https://github.com/tw93/Mole "Mole repository: licence and language stats"
+[c1]: https://github.com/mac-cleanup/mac-cleanup-py/blob/c8fbdb402dc04cb4e4893b6f752a827470a071b0/README.md "mac-cleanup-py README"
+[s1]: https://macpaw.com/cleanmymac "CleanMyMac product page"
+[s2]: https://macpaw.com/support/cleanmymac-x/knowledgebase/how-often-run-cleanup-scans "CleanMyMac: how often to run cleanup scans"
+[s3]: https://macpaw.com/support/cleanmymac/knowledgebase/cleanmymac-safety "CleanMyMac safety and reliability"
+[o1]: https://www.titanium-software.fr/en/onyx.html "OnyX product page"
 
 ## Configuration
 
