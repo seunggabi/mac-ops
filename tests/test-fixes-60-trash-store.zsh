@@ -143,13 +143,13 @@ reset_trash() {
     mkdir -p "${MAC_OPS_TRASH_DIR}" "${HOME}/w"
     : > "${NOTIFY_LOG}"
     _mac_ops_index_reset
-    mac_ops_index_write
+    _mac_ops_index_write
 }
 # Key of the record for an original path, in REPLY
 key_for() {
     local k
     REPLY=""
-    mac_ops_index_read
+    _mac_ops_index_read
     for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
         [[ "${_MAC_OPS_IDX_ORIG[${k}]}" == "$1" ]] && REPLY="${k}"
     done
@@ -161,7 +161,7 @@ set_expire() {
     key_for "$1"
     local k="${REPLY}"
     _MAC_OPS_IDX_EXPIRE[${k}]="$2"
-    mac_ops_index_write
+    _mac_ops_index_write
 }
 trash_item() {   # <name> [content]: create ~/w/<name> and move it to the trash
     print -r -- "${2:-data $1}" > "${HOME}/w/$1"
@@ -252,7 +252,7 @@ mac_ops_trash_run_end
 sed -i '' "/\"trash_path\"/s|${HOME}/w/q3.txt\",|${HOME}/w/./q3.txt\",|" "${MAC_OPS_INDEX_FILE}"
 grep -q '/w/./q3.txt' "${MAC_OPS_INDEX_FILE}"
 assert_eq "$?" "0" "fixture: q3 record damaged"
-mac_ops_trash_reconcile >/dev/null 2>&1      # re-indexes the q3 file, untagged
+_mac_ops_trash_reconcile >/dev/null 2>&1      # re-indexes the q3 file, untagged
 rc=0; out=$(mac_ops_trash_restore_run "20261129T000000-3" 2 2>&1) || rc=$?
 assert_contains "${out}" "RESTORED: ${HOME}/w/ok3.txt" "intact record restored"
 assert_contains "${out}" "SKIPPED (ignored index record, not restored by --run): ${HOME}/w/q3.txt" "quarantined item named"
@@ -339,8 +339,8 @@ assert_eq "$(grep -c 'ignored: its trash path is not inside' "${TEST_TMPDIR}/q4.
 
 print "[TEST] loading an empty index leaves the caller's REPLY alone, as before"
 reset_trash
-REPLY="sentinel"; mac_ops_index_read
-assert_eq "${REPLY}" "sentinel" "mac_ops_index_read of an empty index keeps REPLY"
+REPLY="sentinel"; _mac_ops_index_read
+assert_eq "${REPLY}" "sentinel" "_mac_ops_index_read of an empty index keeps REPLY"
 
 print "[TEST] nothing quarantined: no marker, no status line"
 reset_trash
@@ -357,7 +357,7 @@ assert_not_contains "${out}" "Ignored:" "no status line"
 # =============================================================================
 # The rename fails when the parent directory is not writable, so the slow
 # path copies the item and then cannot remove the source.
-run_moves_count() { [[ -f "${MAC_OPS_RUN_MOVES_FILE}" ]] && wc -l < "${MAC_OPS_RUN_MOVES_FILE}" | tr -d ' ' || print 0; }
+run_moves_count() { [[ -f "${_MAC_OPS_RUN_MOVES_FILE}" ]] && wc -l < "${_MAC_OPS_RUN_MOVES_FILE}" | tr -d ' ' || print 0; }
 records_for() { key_for "$1"; [[ -n "${REPLY}" ]] && print 1 || print 0; }
 
 print "[TEST] a file in a read-only directory: not moved, no second copy"
@@ -597,7 +597,7 @@ print "[TEST] a marked record is not postponed again by a second gap"
 gap_fixture 1 0
 key_for "${HOME}/w/d1.txt"
 _MAC_OPS_IDX_GPOSTPONED[${REPLY}]="$(iso $((T0 - 86400)))"
-mac_ops_index_write
+_mac_ops_index_write
 print -r -- "$((T0 - 5 * 86400))" > "${PASS_STATE}"
 FAKE_NOW=${T0}
 out=$(mac_ops_trash_expire 2>&1)
@@ -644,12 +644,12 @@ assert_eq "$(cat "${PASS_STATE}")" "$((T0 - 5 * 86400))" "pass time unchanged"
 print "[TEST] the postponement cannot be saved: purged as before"
 gap_fixture 3 1
 print -r -- "$((T0 - 5 * 86400))" > "${PASS_STATE}"
-functions[_real_index_write]="${functions[mac_ops_index_write]}"
+functions[_real_index_write]="${functions[_mac_ops_index_write]}"
 _gap_fail=1
-mac_ops_index_write() { (( _gap_fail )) && [[ -n "${_MAC_OPS_IDX_GPOSTPONED[(R)?*]}" ]] && return 1; _real_index_write "$@"; }
+_mac_ops_index_write() { (( _gap_fail )) && [[ -n "${_MAC_OPS_IDX_GPOSTPONED[(R)?*]}" ]] && return 1; _real_index_write "$@"; }
 FAKE_NOW=${T0}
 out=$(mac_ops_trash_expire 2>&1)
-functions[mac_ops_index_write]="${functions[_real_index_write]}"
+functions[_mac_ops_index_write]="${functions[_real_index_write]}"
 assert_eq "$(in_trash d1.txt)/$(in_trash l1.txt)" "purged/kept" "due records purged as before"
 assert_contains "${out}" "could not be saved, they are purged as due" "ERROR says so"
 
@@ -660,20 +660,20 @@ mac_ops_trash_move "${HOME}/w/pd" test mod-t >/dev/null 2>&1
 pd_old="$(iso $((T0 - 7200)))"
 set_expire "${HOME}/w/pd" "${pd_old}"
 # A live record inside the due pd entry: pd stays (blocked) after the pass
-mac_ops_index_read
+_mac_ops_index_read
 _MAC_OPS_IDX_KEYS+=("child_1")
 _MAC_OPS_IDX_ORIG[child_1]="${HOME}/w/pd/inner.txt"
 _MAC_OPS_IDX_TRASH[child_1]="${MAC_OPS_TRASH_DIR}${HOME}/w/pd/inner.txt"
 _MAC_OPS_IDX_REASON[child_1]=test; _MAC_OPS_IDX_MODULE[child_1]=mod-t
 _MAC_OPS_IDX_TIME[child_1]="$(iso ${T0})"; _MAC_OPS_IDX_SIZE[child_1]=6
 _MAC_OPS_IDX_EXPIRE[child_1]="$(iso $((T0 + 86400 * 5)))"
-mac_ops_index_write
+_mac_ops_index_write
 print -r -- "$((T0 - 5 * 86400))" > "${PASS_STATE}"
 _gw_n=0
-mac_ops_index_write() { if [[ -n "${_MAC_OPS_IDX_GPOSTPONED[(R)?*]}" ]] && (( _gw_n++ == 0 )); then return 1; fi; _real_index_write "$@"; }
+_mac_ops_index_write() { if [[ -n "${_MAC_OPS_IDX_GPOSTPONED[(R)?*]}" ]] && (( _gw_n++ == 0 )); then return 1; fi; _real_index_write "$@"; }
 FAKE_NOW=${T0}
 out=$(mac_ops_trash_expire 2>&1)
-functions[mac_ops_index_write]="${functions[_real_index_write]}"
+functions[_mac_ops_index_write]="${functions[_real_index_write]}"
 assert_contains "${out}" "could not be saved, they are purged as due" "fixture: the guard's write failed"
 assert_eq "$(in_trash d1.txt)/$(in_trash pd)" "purged/kept" "due records purged, blocked pd kept"
 assert_eq "$(expire_of "${HOME}/w/pd")/$(gap_of "${HOME}/w/pd")" "${pd_old}/" "pd: expiry reverted, no mark"

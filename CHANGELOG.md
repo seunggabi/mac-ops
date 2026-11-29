@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   run's move list exists; a run whose move list could not be created now
   tags nothing (its manifest lists no moves either) (#89)
 
+### Changed
+- Trash internals use the private naming convention: `_mac_ops_index_read`,
+  `_mac_ops_index_write`, `_mac_ops_index_add`, `_mac_ops_trash_reconcile`
+  and `_MAC_OPS_RUN_MOVES_FILE`. Only `lib/core/trash.zsh` and the tests
+  used them; no behaviour change (#89)
+
 ## [1.5.3] - 2026-11-29
 
 The backlog from the 1.5.0 to 1.5.2 reviews (#60). Every change makes a run

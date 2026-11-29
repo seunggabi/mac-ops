@@ -350,12 +350,12 @@ print "[TEST] test_purge_command"
 local purge_sentinel="${TEST_FILES_DIR}/purge-sentinel.txt"
 echo "keep" > "${purge_sentinel}"
 local purge_target="${MAC_OPS_TRASH_DIR}${TEST_FILES_DIR}/trash-test.txt"
-mac_ops_index_read
+_mac_ops_index_read
 local purge_key
 for purge_key in "${_MAC_OPS_IDX_KEYS[@]}"; do
     [[ "${_MAC_OPS_IDX_TRASH[${purge_key}]}" == "${purge_target}" ]] && _MAC_OPS_IDX_EXPIRE[${purge_key}]="2020-01-01T00:00:00Z"
 done
-mac_ops_index_write
+_mac_ops_index_write
 
 # Same version as the last pass: the first pass of a new version postpones
 # due records by 24 hours (#60, tests/test-fixes-trash.zsh), this pin is

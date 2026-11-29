@@ -118,7 +118,7 @@ reset_trash() {
     rm -rf -- "${MAC_OPS_TRASH_DIR}" "${HOME}/w" "${MAC_OPS_HOME}/.tmp"
     mkdir -p "${MAC_OPS_TRASH_DIR}" "${HOME}/w" "${MAC_OPS_HOME}/.tmp"
     _mac_ops_index_reset
-    mac_ops_index_write
+    _mac_ops_index_write
 }
 trash_item() {   # <name>: create ~/w/<name> and move it to the trash
     print -r -- "data $1" > "${HOME}/w/$1"
@@ -126,7 +126,7 @@ trash_item() {   # <name>: create ~/w/<name> and move it to the trash
 }
 runid_of() {     # run tag of the record for ~/w/<name> ("none" without a record)
     local k found=none
-    mac_ops_index_read
+    _mac_ops_index_read
     for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
         [[ "${_MAC_OPS_IDX_ORIG[${k}]}" == "${HOME}/w/$1" ]] && found="${_MAC_OPS_IDX_RUNID[${k}]}"
     done
