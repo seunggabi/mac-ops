@@ -425,14 +425,14 @@ _t5_reset_trash() {
     rm -rf -- "${MAC_OPS_TRASH_DIR}"
     mkdir -p "${MAC_OPS_TRASH_DIR}"
     _mac_ops_index_reset
-    mac_ops_index_write
+    _mac_ops_index_write
 }
 
 # Key of the newest record for an original path ("" if none). Result in REPLY.
 _t5_key_for() {
     local k
     REPLY=""
-    mac_ops_index_read
+    _mac_ops_index_read
     for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
         [[ "${_MAC_OPS_IDX_ORIG[${k}]}" == "$1" ]] && REPLY="${k}"
     done
@@ -440,9 +440,9 @@ _t5_key_for() {
 
 # Set expire_after of one record
 _t5_set_expire() {
-    mac_ops_index_read
+    _mac_ops_index_read
     _MAC_OPS_IDX_EXPIRE[$1]="$2"
-    mac_ops_index_write
+    _mac_ops_index_write
 }
 
 # Add a record directly (simulates an index written by an older version)
@@ -458,12 +458,12 @@ _t5_add_record() {
 }
 
 _t5_record_count() {
-    mac_ops_index_read
+    _mac_ops_index_read
     REPLY=${#_MAC_OPS_IDX_KEYS[@]}
 }
 
 _t5_has_key() {
-    mac_ops_index_read
+    _mac_ops_index_read
     if [[ -n "${_MAC_OPS_IDX_ORIG[$1]+_}" ]]; then REPLY=yes; else REPLY=no; fi
 }
 
@@ -487,7 +487,7 @@ test_trash_nested_entry_survives_parent_expiry() {
     mac_ops_trash_move "${x}/sub" "test" "test-module" >/dev/null 2>&1
     _t5_key_for "${x}/sub"; local key_sub="${REPLY}"
 
-    mac_ops_index_read
+    _mac_ops_index_read
     local tp_x="${_MAC_OPS_IDX_TRASH[${key_x}]}"
     local tp_sub="${_MAC_OPS_IDX_TRASH[${key_sub}]}"
     local nested=no
@@ -519,10 +519,10 @@ test_trash_nested_legacy_parent_postponed() {
     mkdir -p "${tp}/sub"
     print "outer" > "${tp}/outer.txt"
     print "inner" > "${tp}/sub/inner.txt"
-    mac_ops_index_read
+    _mac_ops_index_read
     _t5_add_record "aaa_20260101000000" "${orig}" "${tp}" "${PAST_ISO}"
     _t5_add_record "bbb_20260101000001" "${orig}/sub" "${tp}/sub" "${FUTURE_ISO}"
-    mac_ops_index_write
+    _mac_ops_index_write
 
     local out
     out=$(mac_ops_trash_expire 2>&1)
@@ -553,11 +553,11 @@ test_trash_shared_path_waits_for_last_record() {
     local tp="${MAC_OPS_TRASH_DIR}${orig}"
     mkdir -p "${tp}"
     print "shared" > "${tp}/data.txt"
-    mac_ops_index_read
+    _mac_ops_index_read
     _t5_add_record "ccc_20260101000000" "${orig}" "${tp}" "${PAST_ISO}"
     _t5_add_record "ccc_20260101000001" "${orig}" "${tp}" "${PAST_ISO}"
     _t5_add_record "ccc_20260101000002" "${orig}" "${tp}" "${FUTURE_ISO}"
-    mac_ops_index_write
+    _mac_ops_index_write
 
     mac_ops_trash_expire >/dev/null 2>&1
     local content=""
@@ -588,15 +588,15 @@ test_trash_move_avoids_indexed_path() {
     _t5_reset_trash
     local orig="${TEST_TMPDIR}/files/R"
     local tp="${MAC_OPS_TRASH_DIR}${orig}"
-    mac_ops_index_read
+    _mac_ops_index_read
     _t5_add_record "ddd_20260101000000" "${orig}" "${tp}" "${FUTURE_ISO}"
-    mac_ops_index_write
+    _mac_ops_index_write
     mkdir -p "${orig}"
     print "new" > "${orig}/f.txt"
     mac_ops_trash_move "${orig}" "test" "test-module" >/dev/null 2>&1
     _t5_key_for "${orig}"; local new_key="${REPLY}"
     assert_eq "${new_key:+set}" "set" "moved item is indexed (orig)"
-    mac_ops_index_read
+    _mac_ops_index_read
     local new_tp="${_MAC_OPS_IDX_TRASH[${new_key}]}"
     local distinct=yes
     [[ "${new_tp}" == "${tp}" || "${new_tp}" == "${tp}/"* ]] && distinct=no
@@ -613,7 +613,7 @@ test_trash_move_avoids_indexed_path() {
     mac_ops_trash_move "${p}" "test" "test-module" >/dev/null 2>&1
     _t5_key_for "${p}"; new_key="${REPLY}"
     assert_eq "${new_key:+set}" "set" "moved item is indexed (p)"
-    mac_ops_index_read
+    _mac_ops_index_read
     new_tp="${_MAC_OPS_IDX_TRASH[${new_key}]}"
     local above=no
     [[ "${MAC_OPS_TRASH_DIR}${p}/c" == "${new_tp}/"* ]] && above=yes
@@ -625,16 +625,16 @@ test_trash_missing_path_record_dropped() {
     print "[TEST] test_trash_missing_path_record_dropped"
     _t5_reset_trash
     local orig="${TEST_TMPDIR}/files/M"
-    mac_ops_index_read
+    _mac_ops_index_read
     _t5_add_record "eee_20260101000000" "${orig}" "${MAC_OPS_TRASH_DIR}${orig}" "${FUTURE_ISO}"
-    mac_ops_index_write
+    _mac_ops_index_write
 
-    MAC_OPS_DRY_RUN=true mac_ops_trash_reconcile >/dev/null 2>&1
+    MAC_OPS_DRY_RUN=true _mac_ops_trash_reconcile >/dev/null 2>&1
     _t5_has_key "eee_20260101000000"
     assert_eq "${REPLY}" "yes" "dry-run reconcile keeps the index unchanged"
 
     local out
-    out=$(mac_ops_trash_reconcile 2>&1)
+    out=$(_mac_ops_trash_reconcile 2>&1)
     _t5_has_key "eee_20260101000000"
     assert_eq "${REPLY}" "no" "record with a missing trash path is dropped"
     assert_output_contains "${out}" "no longer exists" "dropped record is logged"
@@ -666,17 +666,17 @@ test_trash_untrusted_index_paths() {
     # A valid, expired record next to them is still purged
     mkdir -p "${MAC_OPS_TRASH_DIR}${TEST_TMPDIR}/files/ok"
     print ok > "${MAC_OPS_TRASH_DIR}${TEST_TMPDIR}/files/ok/f.txt"
-    mac_ops_index_read
+    _mac_ops_index_read
     _t5_add_record "q1_20260101000000" "${v}/dotdot" "${dotdot_tp}" "${PAST_ISO}"
     _t5_add_record "q2_20260101000000" "${v}/abs" "${v}/abs" "${PAST_ISO}"
     _t5_add_record "q3_20260101000000" "/x/index" "${MAC_OPS_TRASH_DIR}/.index.json" "${PAST_ISO}"
     _t5_add_record "q4_20260101000000" "/x/rel" "${MAC_OPS_TRASH_DIR}/a/./b" "${PAST_ISO}"
     _t5_add_record "s1_20260101000000" "${v}/link-target/data" "${MAC_OPS_TRASH_DIR}/lnk/data" "${PAST_ISO}"
     _t5_add_record "ok_20260101000000" "${TEST_TMPDIR}/files/ok" "${MAC_OPS_TRASH_DIR}${TEST_TMPDIR}/files/ok" "${PAST_ISO}"
-    mac_ops_index_write
+    _mac_ops_index_write
 
     local out k
-    out=$(mac_ops_index_read 2>&1; print "keys=${_MAC_OPS_IDX_KEYS[*]}")
+    out=$(_mac_ops_index_read 2>&1; print "keys=${_MAC_OPS_IDX_KEYS[*]}")
     assert_output_contains "${out}" "Trash index record q1_20260101000000 ignored" "dotdot trash path is quarantined with a WARN"
     assert_output_contains "${out}" "Trash index record q2_20260101000000 ignored" "trash path outside the trash is quarantined"
     assert_output_contains "${out}" "Trash index record q3_20260101000000 ignored" "trash bookkeeping file as trash path is quarantined"
@@ -701,14 +701,14 @@ test_trash_untrusted_index_paths() {
     mkdir -p "${MAC_OPS_TRASH_DIR}/r"
     local n
     for n in 1 2 3 4 5 6; do print "r${n}" > "${MAC_OPS_TRASH_DIR}/r/f${n}"; done
-    mac_ops_index_read
+    _mac_ops_index_read
     _t5_add_record "r1_20260101000000" "relative/f1" "${MAC_OPS_TRASH_DIR}/r/f1" "${FUTURE_ISO}"
     _t5_add_record "r2_20260101000000" "${v}/restore/sub/../../../escaped" "${MAC_OPS_TRASH_DIR}/r/f2" "${FUTURE_ISO}"
     _t5_add_record "r3_20260101000000" "${HOME}/Documents/f3" "${MAC_OPS_TRASH_DIR}/r/f3" "${FUTURE_ISO}"
     _t5_add_record "r4_20260101000000" "${MAC_OPS_HOME}/.logs/f4" "${MAC_OPS_TRASH_DIR}/r/f4" "${FUTURE_ISO}"
     _t5_add_record "r5_20260101000000" "/usr/mac-ops-test-f5" "${MAC_OPS_TRASH_DIR}/r/f5" "${FUTURE_ISO}"
     _t5_add_record "r6_20260101000000" "${HOME}/Library/Preferences/com.example.f6.plist" "${MAC_OPS_TRASH_DIR}/r/f6" "${FUTURE_ISO}"
-    mac_ops_index_write
+    _mac_ops_index_write
     local results
     # (in the fixture directory: a regression restores "relative/f1" below PWD;
     # /usr is read-only under SIP)
@@ -735,9 +735,9 @@ test_trash_untrusted_index_paths() {
     assert_eq "$(cat "${HOME}/Library/Preferences/com.example.f6.plist" 2>/dev/null)" "r6" "allowed restore put the plist back"
 
     # restore --run reports unsafe items as refused
-    mac_ops_index_read
+    _mac_ops_index_read
     _MAC_OPS_IDX_RUNID[r1_20260101000000]="20260101T000000-1"
-    mac_ops_index_write
+    _mac_ops_index_write
     mkdir -p "${MAC_OPS_HOME}/runs"
     print '{"run_id": "20260101T000000-1", "items_moved": 1}' > "${MAC_OPS_HOME}/runs/20260101T000000-1.json"
     out=$(cd "${TEST_TMPDIR}" || exit 1; source "${MAC_OPS_ROOT}/lib/core/run.zsh"; mac_ops_run_restore 20260101T000000-1 2>&1)
@@ -755,12 +755,12 @@ test_trash_bad_expire_restamped() {
     mkdir -p "${tp}/empty" "${tp}/garbage" "${tp}/far"
     print e > "${tp}/empty/f"; print g > "${tp}/garbage/f"; print f > "${tp}/far/f"
     print p > "${tp}/parent.txt"
-    mac_ops_index_read
+    _mac_ops_index_read
     _t5_add_record "x1_20260101000000" "${base}/empty" "${tp}/empty" ""
     _t5_add_record "x2_20260101000000" "${base}/garbage" "${tp}/garbage" "next tuesday"
     _t5_add_record "x3_20260101000000" "${base}/far" "${tp}/far" "2999-01-01T00:00:00Z"
     _t5_add_record "x0_20260101000000" "${base}" "${tp}" "${PAST_ISO}"
-    mac_ops_index_write
+    _mac_ops_index_write
 
     local out now e k
     now=$(date +%s)
@@ -770,7 +770,7 @@ test_trash_bad_expire_restamped() {
     assert_output_contains "${out}" "Trash record x3_20260101000000 has expire_after 2999-01-01T00:00:00Z is more than 8760 hours away" "far-future expire_after is warned"
     assert_eq "$(cat "${tp}/empty/f" "${tp}/garbage/f" "${tp}/far/f" 2>/dev/null | tr -d '\n')" "egf" "re-stamped records are not purged at once"
     assert_output_contains "${out}" "postponed" "expired parent is postponed while re-stamped children are live"
-    mac_ops_index_read
+    _mac_ops_index_read
     for k in x1 x2 x3; do
         _mac_ops_iso_to_epoch "${_MAC_OPS_IDX_EXPIRE[${k}_20260101000000]}"; e="${REPLY}"
         assert_eq "$([[ -n "${e}" ]] && (( e >= now + 71 * 3600 && e <= now + 73 * 3600 )) && print fresh)" "fresh" "${k}: re-stamp is persisted as now + 72h"
@@ -823,12 +823,12 @@ test_trash_bookkeeping_case() {
         _mac_ops_trash_path_valid "${MAC_OPS_TRASH_DIR}/${n}"
         assert_eq "$?" "1" "trash path ${n} is a bookkeeping name, not valid"
     done
-    mac_ops_index_read
+    _mac_ops_index_read
     _t5_add_record "c1_20260101000000" "/x/c1" "${MAC_OPS_TRASH_DIR}/.INDEX.JSON" "${PAST_ISO}"
     _t5_add_record "c2_20260101000000" "/x/c2" "${MAC_OPS_TRASH_DIR}/.Index.Flock" "${PAST_ISO}"
     _t5_add_record "c3_20260101000000" "/x/c3" "${MAC_OPS_TRASH_DIR}/.Staging" "${PAST_ISO}"
     _t5_add_record "c4_20260101000000" "/x/c4" "${MAC_OPS_TRASH_DIR}/.index-Recovery/x" "${PAST_ISO}"
-    mac_ops_index_write
+    _mac_ops_index_write
     mac_ops_trash_expire >/dev/null 2>&1
     assert_eq "$(plutil -convert xml1 -o /dev/null "${MAC_OPS_INDEX_FILE}" >/dev/null 2>&1 && grep -c '"c1_20260101000000": {' "${MAC_OPS_INDEX_FILE}")" "1" "real index survives a record naming .INDEX.JSON"
     assert_eq "$(cat "${MAC_OPS_TRASH_DIR}/.staging/keep/f" 2>/dev/null)" "s" "real staging survives a record naming .Staging"
@@ -904,7 +904,7 @@ test_trash_move_vanished_source() {
     wait
     mac_ops_log_count_since "${start}" ERROR
     assert_eq "${REPLY}" "0" "parallel moves of the same directory: no run error"
-    mac_ops_index_read
+    _mac_ops_index_read
     local k n=0
     for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
         [[ "${_MAC_OPS_IDX_ORIG[${k}]}" == "${base}/Caches/com.example.shared" ]] && n=$((n + 1))
@@ -1560,7 +1560,7 @@ test_run_lock_collision_discard() {
         mac_ops_init_dirs
         mac_ops_run_start
         mac_ops_setup_trap
-        [[ -f \"\${MAC_OPS_RUN_MOVES_FILE}\" ]] && print MOVES_CREATED
+        [[ -f \"\${_MAC_OPS_RUN_MOVES_FILE}\" ]] && print MOVES_CREATED
         lock_rc=0; mac_ops_acquire_lock || lock_rc=\$?
         print \"lock_rc=\${lock_rc}\"
         mac_ops_run_discard
@@ -1727,7 +1727,7 @@ test_run_tag_not_inherited() {
     local base="${HOME}/b8env" forged="${TEST_TMPDIR}/forged.moves"
     rm -rf -- "${base}" "${forged}"
     mkdir -p "${base}"; print x > "${base}/x.txt"; : > "${forged}"
-    env _MAC_OPS_TRASH_RUN_ID=20260101T000000-9 MAC_OPS_RUN_MOVES_FILE="${forged}" \
+    env _MAC_OPS_TRASH_RUN_ID=20260101T000000-9 _MAC_OPS_RUN_MOVES_FILE="${forged}" \
         zsh -f -c "
         MAC_OPS_ROOT='${MAC_OPS_ROOT}'
         for f in core/config core/logger core/lock core/disk core/trash core/safety core/run; do
@@ -1980,7 +1980,7 @@ test_restore_destination_race() {
     unset -f mv
     assert_eq "${rc}" "1" "restore: file appearing at the destination is refused"
     assert_eq "$(cat "${base}/f.txt")" "planted" "restore: appeared file is not overwritten"
-    assert_eq "$(mac_ops_index_read >/dev/null 2>&1; for k in "${(@k)_MAC_OPS_IDX_ORIG}"; do [[ "${_MAC_OPS_IDX_ORIG[$k]}" == "${base}/f.txt" ]] && cat "${_MAC_OPS_IDX_TRASH[$k]}"; done)" "item" "restore: refused item stays in the trash and the index"
+    assert_eq "$(_mac_ops_index_read >/dev/null 2>&1; for k in "${(@k)_MAC_OPS_IDX_ORIG}"; do [[ "${_MAC_OPS_IDX_ORIG[$k]}" == "${base}/f.txt" ]] && cat "${_MAC_OPS_IDX_TRASH[$k]}"; done)" "item" "restore: refused item stays in the trash and the index"
 
     # A directory appears at the destination: the item must not land inside it
     rm -f -- "${base}/f.txt"
@@ -1993,7 +1993,7 @@ test_restore_destination_race() {
     assert_eq "${rc}" "1" "restore: directory appearing at the destination is refused"
     assert_eq "$(ls -A "${base}/g.txt" | grep -c .)" "0" "restore: item not left inside the appeared directory"
     assert_output_contains "${out}" "item kept in the trash" "restore: item moved back into the trash"
-    assert_eq "$(mac_ops_index_read >/dev/null 2>&1; for k in "${(@k)_MAC_OPS_IDX_ORIG}"; do [[ "${_MAC_OPS_IDX_ORIG[$k]}" == "${base}/g.txt" ]] && cat "${_MAC_OPS_IDX_TRASH[$k]}"; done)" "item2" "restore: moved-back item still restorable from the index"
+    assert_eq "$(_mac_ops_index_read >/dev/null 2>&1; for k in "${(@k)_MAC_OPS_IDX_ORIG}"; do [[ "${_MAC_OPS_IDX_ORIG[$k]}" == "${base}/g.txt" ]] && cat "${_MAC_OPS_IDX_TRASH[$k]}"; done)" "item2" "restore: moved-back item still restorable from the index"
 
     # Normal restore of a directory containing a child of its own name
     rmdir "${base}/g.txt"
@@ -2018,7 +2018,7 @@ test_index_control_char_names() {
         mac_ops_trash_move "${base}/${n}" "test" "mod-a" >/dev/null 2>&1
     done
     assert_eq "$(grep -c '^[[:space:]]*"[0-9a-f_]*": {' "${MAC_OPS_INDEX_FILE}" 2>/dev/null)" "${#names}" "index: one entry per moved name, line format intact"
-    mac_ops_index_read >/dev/null 2>&1
+    _mac_ops_index_read >/dev/null 2>&1
     for n in "${names[@]}"; do
         found=""
         for k in "${(@k)_MAC_OPS_IDX_ORIG}"; do

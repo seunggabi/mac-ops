@@ -139,13 +139,13 @@ reset_trash() {
     mkdir -p "${MAC_OPS_TRASH_DIR}" "${HOME}/w"
     : > "${NOTIFY_LOG}"
     _mac_ops_index_reset
-    mac_ops_index_write
+    _mac_ops_index_write
 }
 # Key of the record for an original path, in REPLY
 key_for() {
     local k
     REPLY=""
-    mac_ops_index_read
+    _mac_ops_index_read
     for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
         [[ "${_MAC_OPS_IDX_ORIG[${k}]}" == "$1" ]] && REPLY="${k}"
     done
@@ -157,7 +157,7 @@ set_expire() {
     key_for "$1"
     local k="${REPLY}"
     _MAC_OPS_IDX_EXPIRE[${k}]="$2"
-    mac_ops_index_write
+    _mac_ops_index_write
 }
 trash_item() {   # <name> [content]: create ~/w/<name> and move it to the trash
     print -r -- "${2:-data $1}" > "${HOME}/w/$1"
@@ -480,9 +480,9 @@ three_records
 print "1.5.1" > "${STATE_FILE}"
 export MAC_OPS_VERSION=1.6.0
 FAKE_NOW=${T0}
-functions[_real_index_write]="${functions[mac_ops_index_write]}"
+functions[_real_index_write]="${functions[_mac_ops_index_write]}"
 _fail_writes=0
-mac_ops_index_write() {
+_mac_ops_index_write() {
     if [[ -n "${MAC_OPS_VERSION:-}" && ${_fail_writes} -eq 1 ]]; then return 1; fi
     _real_index_write "$@"
 }
@@ -499,7 +499,7 @@ assert_eq "$(cat "${STATE_FILE}")" "1.5.1" "version not recorded"
 rc=0; mac_ops_trash_expire >/dev/null 2>&1 || rc=$?
 assert_eq "${rc}/$(in_trash due.txt)" "0/kept" "second pass with the write still failing: still kept"
 _fail_writes=0
-functions[mac_ops_index_write]="${functions[_real_index_write]}"
+functions[_mac_ops_index_write]="${functions[_real_index_write]}"
 out=$(mac_ops_trash_expire 2>&1)
 assert_contains "${out}" "mac-ops changed from 1.5.1 to 1.6.0" "pass after the write works again: notice"
 assert_eq "$(in_trash due.txt)" "kept" "pass after the write works again: due record postponed, not purged"
@@ -600,7 +600,7 @@ trash_item d1.txt
 key_for "${HOME}/w/d1.txt"
 _MAC_OPS_IDX_EXPIRE[${REPLY}]="$(iso $((T0 - 60)))"
 _MAC_OPS_IDX_VPOSTPONED[${REPLY}]="$(iso $((T0 - 86460)))"
-mac_ops_index_write
+_mac_ops_index_write
 print "1.5.1" > "${STATE_FILE}"
 export MAC_OPS_VERSION=1.6.0
 _MAC_OPS_TRASH_VERSION_CHECKED=0
@@ -647,15 +647,15 @@ trash_item old.txt; trash_item d1.txt
 set_expire "${HOME}/w/old.txt" "$(iso $((T0 - 30 * 3600)))"     # due 30h ago
 set_expire "${HOME}/w/d1.txt" "$(iso $((T0 - 3600)))"           # due 1h ago
 print "1.5.1" > "${STATE_FILE}"
-functions[_real_index_write]="${functions[mac_ops_index_write]}"
-mac_ops_index_write() { [[ -n "${MAC_OPS_VERSION:-}" ]] && return 1; _real_index_write "$@"; }
+functions[_real_index_write]="${functions[_mac_ops_index_write]}"
+_mac_ops_index_write() { [[ -n "${MAC_OPS_VERSION:-}" ]] && return 1; _real_index_write "$@"; }
 : > "${TEST_TMPDIR}/passes.log"
 GONE_AT=""
 hourly_passes 0 0 1.6.0
 assert_eq "$(in_trash old.txt)" "purged" "record due 30h ago purged on pass 1, as before"
 assert_eq "$(in_trash d1.txt)" "kept" "record due 1h ago kept on pass 1"
 hourly_passes 1 29 1.6.0
-functions[mac_ops_index_write]="${functions[_real_index_write]}"
+functions[_mac_ops_index_write]="${functions[_real_index_write]}"
 assert_eq "${GONE_AT}" "23" "record due 1h ago purged at the first pass 24h past due"
 assert_eq "$(notify_count)" "0" "30 failing passes: no notification"
 assert_not_contains "$(cat "${TEST_TMPDIR}/passes.log")" "[WARN] mac-ops changed" "30 failing passes: no WARN notice"

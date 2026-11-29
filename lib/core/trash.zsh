@@ -15,17 +15,6 @@ source "${0:A:h:h}/utils/format.zsh"
 # Index file location (centralized JSON metadata)
 MAC_OPS_INDEX_FILE="${MAC_OPS_TRASH_DIR}/.index.json"
 
-# -----------------------------------------------------------------------------
-# Internal despite their names: mac_ops_index_read, mac_ops_index_write,
-# mac_ops_index_add, mac_ops_trash_reconcile and MAC_OPS_RUN_MOVES_FILE are
-# used only by this file and by the tests (including the CI-only suites).
-# Modules and bin/mac-ops go through mac_ops_trash_move / _expire / _restore /
-# _restore_run / _list / _status and the mac_ops_trash_run_* calls. The names
-# stay because the tests depend on them; do not call them from new code.
-# mac_ops_trash_volume_free_kb is the public one-line wrapper of
-# _mac_ops_trash_volume_free_kb for lib/core/run.zsh (run manifest).
-# -----------------------------------------------------------------------------
-
 # Global associative arrays for in-memory index
 typeset -gA _MAC_OPS_IDX_ORIG
 typeset -gA _MAC_OPS_IDX_TRASH
@@ -429,7 +418,7 @@ _mac_ops_index_unlock() {
 typeset -g _MAC_OPS_TRASH_RUN_ID=""
 # Per-run move list (one line per move, see _mac_ops_trash_note_run_move);
 # "" outside a run and in dry-run
-typeset -g MAC_OPS_RUN_MOVES_FILE=""
+typeset -g _MAC_OPS_RUN_MOVES_FILE=""
 
 # -----------------------------------------------------------------------------
 # Public: start tagging a run. Index records added from now on carry the run
@@ -442,11 +431,11 @@ mac_ops_trash_run_begin() {
   _MAC_OPS_TRASH_RUN_ID="${1}"
 
   # Dry-run: no move list
-  MAC_OPS_RUN_MOVES_FILE=""
+  _MAC_OPS_RUN_MOVES_FILE=""
   if [[ "${MAC_OPS_DRY_RUN}" != "true" ]]; then
     local moves="${MAC_OPS_HOME}/.tmp/run_${1}.moves"
     if mkdir -p "${moves:h}" 2>/dev/null && : > "${moves}" 2>/dev/null; then
-      MAC_OPS_RUN_MOVES_FILE="${moves}"
+      _MAC_OPS_RUN_MOVES_FILE="${moves}"
     else
       mac_ops_log_warn "Cannot create the run move list, the manifest lists no moves: ${moves}"
     fi
@@ -462,11 +451,11 @@ mac_ops_trash_run_begin() {
 # Usage: mac_ops_trash_run_moves
 # -----------------------------------------------------------------------------
 mac_ops_trash_run_moves() {
-  [[ -n "${MAC_OPS_RUN_MOVES_FILE}" && -f "${MAC_OPS_RUN_MOVES_FILE}" ]] || return 0
+  [[ -n "${_MAC_OPS_RUN_MOVES_FILE}" && -f "${_MAC_OPS_RUN_MOVES_FILE}" ]] || return 0
   local line
   while IFS= read -r line; do
     print -r -- "${line}"
-  done < "${MAC_OPS_RUN_MOVES_FILE}"
+  done < "${_MAC_OPS_RUN_MOVES_FILE}"
   return 0
 }
 
@@ -478,10 +467,10 @@ mac_ops_trash_run_moves() {
 mac_ops_trash_run_end() {
   _MAC_OPS_TRASH_RUN_ID=""
   # Guard: only the expected move list pattern is removed
-  if [[ -n "${MAC_OPS_RUN_MOVES_FILE}" && "${MAC_OPS_RUN_MOVES_FILE}" == *"/run_"*".moves" ]]; then
-    rm -f "${MAC_OPS_RUN_MOVES_FILE}" 2>/dev/null
+  if [[ -n "${_MAC_OPS_RUN_MOVES_FILE}" && "${_MAC_OPS_RUN_MOVES_FILE}" == *"/run_"*".moves" ]]; then
+    rm -f "${_MAC_OPS_RUN_MOVES_FILE}" 2>/dev/null
   fi
-  MAC_OPS_RUN_MOVES_FILE=""
+  _MAC_OPS_RUN_MOVES_FILE=""
   return 0
 }
 
@@ -496,8 +485,8 @@ mac_ops_trash_run_end() {
 # Returns 0 when active.
 # -----------------------------------------------------------------------------
 _mac_ops_trash_run_active() {
-  [[ -n "${_MAC_OPS_TRASH_RUN_ID:-}" && -n "${MAC_OPS_RUN_MOVES_FILE:-}" \
-    && -f "${MAC_OPS_RUN_MOVES_FILE}" ]]
+  [[ -n "${_MAC_OPS_TRASH_RUN_ID:-}" && -n "${_MAC_OPS_RUN_MOVES_FILE:-}" \
+    && -f "${_MAC_OPS_RUN_MOVES_FILE}" ]]
 }
 
 # -----------------------------------------------------------------------------
@@ -508,7 +497,7 @@ _mac_ops_trash_run_active() {
 # Usage: _mac_ops_trash_note_run_move <orig> <trash> <reason> <module> <size> <data true|false>
 # -----------------------------------------------------------------------------
 _mac_ops_trash_note_run_move() {
-  [[ -n "${MAC_OPS_RUN_MOVES_FILE:-}" ]] || return 0
+  [[ -n "${_MAC_OPS_RUN_MOVES_FILE:-}" ]] || return 0
   _mac_ops_is_dry_run && return 0
   local e_orig e_trash e_reason e_module data=0
   [[ "${6}" == "true" ]] && data=1
@@ -523,7 +512,7 @@ _mac_ops_trash_note_run_move() {
   # The run ended meanwhile (list removed): never re-create it
   if _mac_ops_trash_run_active; then
     print -r -- "${e_module}"$'\t'"${5:-0}"$'\t'"${data}"$'\t'"${e_orig}"$'\t'"${e_trash}"$'\t'"${e_reason}" \
-      >> "${MAC_OPS_RUN_MOVES_FILE}" 2>/dev/null \
+      >> "${_MAC_OPS_RUN_MOVES_FILE}" 2>/dev/null \
       || mac_ops_log_warn "Move not recorded in the run manifest: ${1}"
   fi
   _mac_ops_index_unlock
@@ -678,7 +667,7 @@ _mac_ops_index_dump_file() {
 # metadata that has not been migrated yet is shown in memory, not migrated.
 # Used by list-trash, status and lookups.
 # -----------------------------------------------------------------------------
-mac_ops_index_read() {
+_mac_ops_index_read() {
   _mac_ops_index_reset
   _mac_ops_index_parse_file "${MAC_OPS_INDEX_FILE}"
   _mac_ops_migrate_plist_to_index memory
@@ -693,7 +682,7 @@ mac_ops_index_read() {
 # -----------------------------------------------------------------------------
 _mac_ops_index_load_locked() {
   if _mac_ops_is_dry_run; then
-    mac_ops_index_read
+    _mac_ops_index_read
     return 0
   fi
 
@@ -711,7 +700,7 @@ _mac_ops_index_load_locked() {
 # The temp name comes from mktemp: "$$" is the PARENT PID inside the parallel
 # module subshells, so a "$$"-based name was shared by all of them.
 # -----------------------------------------------------------------------------
-mac_ops_index_write() {
+_mac_ops_index_write() {
   if _mac_ops_is_dry_run; then
     mac_ops_log_info "[DRY_RUN] Will write the trash index (${#_MAC_OPS_IDX_KEYS[@]} entries): ${MAC_OPS_INDEX_FILE}"
     return 0
@@ -832,7 +821,7 @@ _mac_ops_index_add_locked() {
   _MAC_OPS_IDX_VPOSTPONED[${key}]=""
   _MAC_OPS_IDX_GPOSTPONED[${key}]=""
 
-  if ! mac_ops_index_write; then
+  if ! _mac_ops_index_write; then
     return 1
   fi
   REPLY="${key}"
@@ -841,10 +830,10 @@ _mac_ops_index_add_locked() {
 
 # -----------------------------------------------------------------------------
 # Add an entry to the JSON index
-# Usage: mac_ops_index_add <key> <original_path> <trash_path> <reason> \
+# Usage: _mac_ops_index_add <key> <original_path> <trash_path> <reason> \
 #          <module> <timestamp> <size_bytes> <expire_after>
 # -----------------------------------------------------------------------------
-mac_ops_index_add() {
+_mac_ops_index_add() {
   # Serialize against parallel modules; never write without the lock
   if ! _mac_ops_index_lock; then
     mac_ops_log_error "Index entry not written (lock unavailable): ${2}"
@@ -968,7 +957,7 @@ _mac_ops_migrate_plist_to_index() {
   [[ "${mode}" == "write" ]] || return 0
 
   if [[ ${migrated} -gt 0 ]]; then
-    if ! mac_ops_index_write; then
+    if ! _mac_ops_index_write; then
       mac_ops_log_error "Plist migration not completed (index write failed); legacy files kept"
       return 1
     fi
@@ -1594,7 +1583,7 @@ mac_ops_trash_move() {
       if [[ -n "${added_key}" ]]; then
         _mac_ops_index_load_locked
         _mac_ops_index_forget "${added_key}"
-        mac_ops_index_write || true
+        _mac_ops_index_write || true
       fi
       _mac_ops_index_unlock
     else
@@ -1743,7 +1732,7 @@ _mac_ops_trash_take_back_copy() {
   if [[ -n "${key}" ]]; then
     _mac_ops_index_load_locked
     _mac_ops_index_forget "${key}"
-    mac_ops_index_write || true
+    _mac_ops_index_write || true
   fi
   _mac_ops_index_unlock
   # WARN, as main logged this case: an ERROR would notify after every run
@@ -2185,7 +2174,7 @@ _mac_ops_trash_reconcile_locked() {
   local changed=$((reindexed + recovered))
   local write_ok=true
   if [[ $((changed + dropped)) -gt 0 ]]; then
-    if ! mac_ops_index_write; then
+    if ! _mac_ops_index_write; then
       write_ok=false
     fi
   fi
@@ -2211,9 +2200,9 @@ _mac_ops_trash_reconcile_locked() {
 # Reconcile the trash directory with the index (see above). Deletes nothing;
 # re-indexed entries expire through the normal purge after a full retention
 # period from now.
-# Usage: mac_ops_trash_reconcile
+# Usage: _mac_ops_trash_reconcile
 # -----------------------------------------------------------------------------
-mac_ops_trash_reconcile() {
+_mac_ops_trash_reconcile() {
   if ! _mac_ops_index_lock; then
     mac_ops_log_error "Reconcile skipped (index lock unavailable)"
     return 1
@@ -2446,7 +2435,7 @@ _mac_ops_trash_version_check_locked() {
       earliest_iso="${REPLY}"
     fi
 
-    if [[ "${dry}" != true && ${postponed} -gt 0 ]] && ! mac_ops_index_write; then
+    if [[ "${dry}" != true && ${postponed} -gt 0 ]] && ! _mac_ops_index_write; then
       # Not saved (a full disk, for one). Bounded so that a write that keeps
       # failing cannot stop purging: only records that became due less than
       # 24 hours ago (by their own expire_after) stay postponed, in memory
@@ -2620,7 +2609,7 @@ _mac_ops_trash_gap_check_locked() {
     mac_ops_log_warn "[DRY_RUN] ${summary}: ${#cand[@]} would be kept until ${floor_iso} (once per record). See 'mac-ops list-trash'"
     return 0
   fi
-  if ! mac_ops_index_write; then
+  if ! _mac_ops_index_write; then
     for key in "${cand[@]}"; do
       _MAC_OPS_IDX_EXPIRE[${key}]="${old_expire[${key}]}"
       _MAC_OPS_IDX_GPOSTPONED[${key}]=""
@@ -2825,7 +2814,7 @@ mac_ops_trash_expire() {
     _mac_ops_index_forget "${remove_keys[@]}"
   fi
   if [[ ${#remove_keys[@]} -gt 0 || ${restamped} -gt 0 ]]; then
-    mac_ops_index_write || true
+    _mac_ops_index_write || true
   fi
   # Time of this real pass, for the next pass's long-gap guard. A failure
   # leaves the guard on the older time, so every pass may look like a long
@@ -3054,7 +3043,7 @@ _mac_ops_trash_keep_refused_locked() {
   _MAC_OPS_IDX_EXPIRE[${key}]="${new_expire}"
   _mac_ops_epoch_to_iso "${now_epoch}"
   _MAC_OPS_IDX_REFUSED[${key}]="${REPLY}"
-  if ! mac_ops_index_write; then
+  if ! _mac_ops_index_write; then
     _MAC_OPS_IDX_EXPIRE[${key}]="${cur}"
     _MAC_OPS_IDX_REFUSED[${key}]="${old_refused}"
     mac_ops_log_error "Restore refused and its retention extension could not be saved; the trashed copy still expires at ${cur:-<unknown>}: ${tp}"
@@ -3096,7 +3085,7 @@ _mac_ops_trash_restore_key_locked() {
     mac_ops_log_error "Trash file does not exist: ${trash_path}"
     # Remove dangling entry
     _mac_ops_index_forget "${found_key}"
-    mac_ops_index_write || true
+    _mac_ops_index_write || true
     REPLY="missing"
     return 1
   fi
@@ -3175,7 +3164,7 @@ _mac_ops_trash_restore_key_locked() {
 
   # Remove entry from index
   _mac_ops_index_forget "${found_key}"
-  mac_ops_index_write || true
+  _mac_ops_index_write || true
 
   # Clean up empty directories
   _mac_ops_trash_sweep_empty_dirs
@@ -3186,7 +3175,7 @@ _mac_ops_trash_restore_key_locked() {
 }
 
 mac_ops_trash_list() {
-  mac_ops_index_read
+  _mac_ops_index_read
 
   local count=0 refused=0
 
@@ -3236,7 +3225,7 @@ mac_ops_trash_list() {
 # Total size, item count, earliest expiration time
 # -----------------------------------------------------------------------------
 mac_ops_trash_status() {
-  mac_ops_index_read
+  _mac_ops_index_read
 
   local total_bytes=0
   local item_count=0

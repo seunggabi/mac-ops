@@ -179,7 +179,7 @@ assert_file_exists "${trash_target}" "file exists in trash directory"
 assert_file_exists "${INDEX_FILE}" "JSON index file created"
 
 # Verify the index contains the correct original_path
-mac_ops_index_read
+_mac_ops_index_read
 local found_file1=false
 local file1_key=""
 local k
@@ -223,7 +223,7 @@ assert_file_exists "${file2_abs}" "file restored to original location"
 # Verify metadata was removed from index (no entry with file2 path hash)
 local file2_hash
 file2_hash=$(print -n "${file2_abs}" | shasum -a 256 | cut -d' ' -f1)
-mac_ops_index_read
+_mac_ops_index_read
 local file2_found=false
 for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
     if [[ "${k}" == "${file2_hash}_"* ]]; then
@@ -250,14 +250,14 @@ local file3_hash
 file3_hash=$(print -n "${file3_abs}" | shasum -a 256 | cut -d' ' -f1)
 
 # Read index, find the key, change expire, write back
-mac_ops_index_read
+_mac_ops_index_read
 for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
     if [[ "${k}" == "${file3_hash}_"* ]]; then
         _MAC_OPS_IDX_EXPIRE[${k}]="2020-01-01T00:00:00Z"
         break
     fi
 done
-mac_ops_index_write
+_mac_ops_index_write
 
 # Verify trash file path
 local file3_trash="${MAC_OPS_TRASH_DIR}${file3_abs}"
@@ -270,7 +270,7 @@ assert_exit_code "${expire_exit}" "0" "trash_expire returns 0"
 assert_file_not_exists "${file3_trash}" "expired file permanently deleted from trash"
 
 # Verify metadata was removed from index
-mac_ops_index_read
+_mac_ops_index_read
 local file3_found=false
 for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
     if [[ "${k}" == "${file3_hash}_"* ]]; then
@@ -363,14 +363,14 @@ plutil -insert Status -string "completed" "${migrate_plist}" 2>/dev/null
 # A plain read (list-trash, status) shows the legacy entry but changes nothing
 local migrate_index_sum_before
 migrate_index_sum_before=$(shasum "${INDEX_FILE}" 2>/dev/null)
-mac_ops_index_read
+_mac_ops_index_read
 assert_file_exists "${migrate_plist}" "read-only index read does not migrate (plist kept)"
 assert_eq "$(shasum "${INDEX_FILE}" 2>/dev/null)" "${migrate_index_sum_before}" "read-only index read does not write the index"
 assert_eq "${_MAC_OPS_IDX_ORIG[${migrate_hash}_20250101120000]}" "/tmp/migrate-test.txt" "read-only index read shows the legacy entry"
 
 # A locked read-modify-write cycle migrates
-mac_ops_trash_reconcile 2>/dev/null
-mac_ops_index_read
+_mac_ops_trash_reconcile 2>/dev/null
+_mac_ops_index_read
 
 # Verify the plist file was removed
 assert_file_not_exists "${migrate_plist}" "legacy plist removed after migration"
@@ -401,7 +401,7 @@ print ""
 # Print the index key whose trash_path equals $1 (empty if not indexed)
 find_key_by_trash_path() {
     local k
-    mac_ops_index_read
+    _mac_ops_index_read
     for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
         if [[ "${_MAC_OPS_IDX_TRASH[${k}]}" == "$1" ]]; then
             print -r -- "${k}"
@@ -444,7 +444,7 @@ echo "{" > "${fresh_tmp}"
 
 assert_eq "$(find_key_by_trash_path "${rec_orphan}")" "" "orphan entry is not in the index before reconcile"
 
-mac_ops_trash_reconcile 2>/dev/null
+_mac_ops_trash_reconcile 2>/dev/null
 assert_exit_code "$?" "0" "trash_reconcile returns 0"
 
 local rec_key
@@ -457,7 +457,7 @@ else
     TESTS_FAILED=$((TESTS_FAILED + 1))
     print "  [FAIL] unindexed entry re-indexed by reconcile"
 fi
-mac_ops_index_read
+_mac_ops_index_read
 assert_eq "${_MAC_OPS_IDX_ORIG[${rec_key}]}" "${TEST_FILES_DIR}/rec/lost-dir" "re-indexed original_path mirrors the trash path"
 assert_eq "${_MAC_OPS_IDX_REASON[${rec_key}]}" "reconciled-unindexed" "re-indexed entry is marked as reconciled"
 assert_eq "${_MAC_OPS_IDX_SOURCE[${rec_key}]}" "reconcile" "re-indexed entry has source=reconcile in the index"
@@ -495,8 +495,8 @@ assert_eq "$(find_key_by_trash_path "${rec_trash_parent}")" "" "parent directory
 
 # Reconcile is idempotent
 local rec_count_before=${#_MAC_OPS_IDX_KEYS[@]}
-mac_ops_trash_reconcile 2>/dev/null
-mac_ops_index_read
+_mac_ops_trash_reconcile 2>/dev/null
+_mac_ops_index_read
 assert_eq "${#_MAC_OPS_IDX_KEYS[@]}" "${rec_count_before}" "second reconcile adds nothing"
 
 # Purge before the time has passed: the re-indexed entry must survive
@@ -504,9 +504,9 @@ mac_ops_trash_expire 2>/dev/null
 assert_file_exists "${rec_orphan}/sub/data.txt" "re-indexed entry is not purged before it expires"
 
 # Once its time has passed it is purged; the unexpired sibling survives
-mac_ops_index_read
+_mac_ops_index_read
 _MAC_OPS_IDX_EXPIRE[${rec_key}]="2020-01-01T00:00:00Z"
-mac_ops_index_write
+_mac_ops_index_write
 mac_ops_trash_expire 2>/dev/null
 assert_file_not_exists "${rec_orphan}" "re-indexed entry purged once its time has passed"
 assert_eq "$(find_key_by_trash_path "${rec_orphan}")" "" "purged entry removed from index"
@@ -524,7 +524,7 @@ functions -c _orig_mac_ops_trash_entry_ctime _mac_ops_trash_entry_ctime
 assert_file_exists "${rec_orphan2}" "months-old unindexed entry survives the purge pass that reconciles it"
 local rec_key2
 rec_key2=$(find_key_by_trash_path "${rec_orphan2}")
-mac_ops_index_read
+_mac_ops_index_read
 local rec2_expire_epoch rec2_orig_epoch
 rec2_expire_epoch=$(date -u -jf '%Y-%m-%dT%H:%M:%SZ' "${_MAC_OPS_IDX_EXPIRE[${rec_key2}]}" '+%s' 2>/dev/null)
 rec2_orig_epoch=$(date -u -jf '%Y-%m-%dT%H:%M:%SZ' "${_MAC_OPS_IDX_ORIGTIME[${rec_key2}]}" '+%s' 2>/dev/null)
@@ -544,9 +544,9 @@ assert_eq "${_MAC_OPS_IDX_SOURCE[${rec_key2}]}" "reconcile" "months-old entry ma
 # passed it is purged
 mac_ops_trash_expire 2>/dev/null
 assert_file_exists "${rec_orphan2}" "re-indexed entry survives later passes before its new expiry"
-mac_ops_index_read
+_mac_ops_index_read
 _MAC_OPS_IDX_EXPIRE[${rec_key2}]="2020-01-01T00:00:00Z"
-mac_ops_index_write
+_mac_ops_index_write
 mac_ops_trash_expire 2>/dev/null
 assert_file_not_exists "${rec_orphan2}" "re-indexed entry purged only after its new expiry"
 assert_file_exists "${rec_keep}" "indexed sibling still survives"
@@ -566,7 +566,7 @@ assert_file_not_exists "${rec_orphan4}" "retention 0: entry purged by the next p
 # A re-indexed entry can be restored by its original path
 local rec_orphan3="${rec_trash_parent}/restore-me.txt"
 echo "bring me back" > "${rec_orphan3}"
-mac_ops_trash_reconcile 2>/dev/null
+_mac_ops_trash_reconcile 2>/dev/null
 mac_ops_trash_restore "${TEST_FILES_DIR}/rec/restore-me.txt" 2>/dev/null
 assert_exit_code "$?" "0" "re-indexed entry can be restored"
 assert_file_exists "${TEST_FILES_DIR}/rec/restore-me.txt" "restored re-indexed entry is back at its original path"
@@ -610,16 +610,16 @@ local rv_tmp="${MAC_OPS_TRASH_DIR}/.index.json.tmp.recover1"
 } > "${rv_tmp}"
 touch -t 202001010000 "${rv_tmp}"
 local rv_count_before
-mac_ops_index_read
+_mac_ops_index_read
 rv_count_before=${#_MAC_OPS_IDX_KEYS[@]}
 
-mac_ops_trash_reconcile 2>/dev/null
-mac_ops_index_read
+_mac_ops_trash_reconcile 2>/dev/null
+_mac_ops_index_read
 
 local rv_k_recent rv_k_due
 rv_k_recent=$(find_key_by_trash_path "${rv_dir}/recent.txt")
 rv_k_due=$(find_key_by_trash_path "${rv_dir}/nearly-due.txt")
-mac_ops_index_read
+_mac_ops_index_read
 assert_eq "${rv_k_recent}" "${rv_hash_recent}_20990101000001" "entry recovered from a temp index keeps its key"
 assert_eq "${_MAC_OPS_IDX_TIME[${rv_k_recent}]}" "${rv_recent_iso}" "recovered entry with >= 24h left keeps its original trashed time"
 assert_eq "${_MAC_OPS_IDX_SOURCE[${rv_k_recent}]}" "recovered" "recovered entry marked source=recovered"
@@ -644,7 +644,7 @@ assert_file_exists "${rv_dir}/recent.txt" "recovery deletes nothing"
 
 # The recovery directory itself is never indexed or purged
 mac_ops_trash_expire 2>/dev/null
-mac_ops_index_read
+_mac_ops_index_read
 local rv_bad=0
 for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
     [[ "${_MAC_OPS_IDX_TRASH[${k}]}" == *"/.index-recovery"* || "${_MAC_OPS_IDX_TRASH[${k}]}" == *"/.index.flock"* ]] && rv_bad=$((rv_bad + 1))
@@ -753,9 +753,9 @@ echo "y" > "${inode_src}/y.txt"
 mac_ops_trash_move "${inode_src}" "inode-test" "test-module" 2>/dev/null
 assert_file_exists "${MAC_OPS_TRASH_DIR}${inode_src}/x.txt" "first trashed copy untouched by a name collision"
 assert_file_not_exists "${MAC_OPS_TRASH_DIR}${inode_src}/inode-dir" "colliding move is not nested inside the existing entry"
-mac_ops_trash_reconcile 2>/dev/null
+_mac_ops_trash_reconcile 2>/dev/null
 assert_output_contains "$(mac_ops_trash_list 2>/dev/null)" "inode-test" "colliding entries stay indexed"
-mac_ops_index_read
+_mac_ops_index_read
 local collide_unindexed=0
 for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
     [[ "${_MAC_OPS_IDX_REASON[${k}]}" == "reconciled-unindexed" && "${_MAC_OPS_IDX_TRASH[${k}]}" == *"inode-dir"* ]] && collide_unindexed=$((collide_unindexed + 1))
@@ -854,7 +854,7 @@ MAC_OPS_INDEX_LOCK_TIMEOUT_SECONDS=1
 mac_ops_trash_move "${TEST_FILES_DIR}/locked.txt" "lock-test" "test-module" 2>/dev/null
 assert_exit_code "$?" "1" "trash_move fails instead of writing the index without the lock"
 assert_file_exists "${TEST_FILES_DIR}/locked.txt" "source untouched when the lock is unavailable"
-mac_ops_index_add "lockfail_1" "/x" "${MAC_OPS_TRASH_DIR}/x" "lock-test" "test-module" "2020-01-01T00:00:00Z" 0 "2099-01-01T00:00:00Z" 2>/dev/null
+_mac_ops_index_add "lockfail_1" "/x" "${MAC_OPS_TRASH_DIR}/x" "lock-test" "test-module" "2020-01-01T00:00:00Z" 0 "2099-01-01T00:00:00Z" 2>/dev/null
 assert_exit_code "$?" "1" "a live owner's lock cannot be taken (index_add times out)"
 
 # A subshell forked while this process holds the lock does not hold it
@@ -876,13 +876,13 @@ for conc_w in a b; do
     (
         local i
         for i in {1..${conc_n}}; do
-            mac_ops_index_add "conc_${conc_w}_${i}" "/conc/${conc_w}/${i}" "${MAC_OPS_TRASH_DIR}/conc/${conc_w}/${i}" \
+            _mac_ops_index_add "conc_${conc_w}_${i}" "/conc/${conc_w}/${i}" "${MAC_OPS_TRASH_DIR}/conc/${conc_w}/${i}" \
                 "concurrency-test" "test-module" "2099-01-01T00:00:00Z" 1 "2099-01-04T00:00:00Z" 2>/dev/null
         done
     ) &
 done
 wait
-mac_ops_index_read
+_mac_ops_index_read
 local conc_found=0
 for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
     [[ "${_MAC_OPS_IDX_REASON[${k}]}" == "concurrency-test" ]] && conc_found=$((conc_found + 1))
@@ -897,7 +897,7 @@ for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
     [[ "${_MAC_OPS_IDX_REASON[${k}]}" == "concurrency-test" ]] && conc_keys+=("${k}")
 done
 _mac_ops_index_forget "${conc_keys[@]}"
-mac_ops_index_write
+_mac_ops_index_write
 _mac_ops_index_unlock
 rm -rf "${MAC_OPS_TRASH_DIR}/.index.lock"
 
@@ -912,7 +912,7 @@ for par_i in 1 2 3 4 5 6 7 8; do
     ( mac_ops_trash_move "${par_dir}/p${par_i}.txt" "parallel-test" "test-module" 2>/dev/null ) &
 done
 wait
-mac_ops_index_read
+_mac_ops_index_read
 local par_indexed=0
 for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
     [[ "${_MAC_OPS_IDX_REASON[${k}]}" == "parallel-test" ]] && par_indexed=$((par_indexed + 1))
@@ -949,11 +949,11 @@ dry_snapshot() {
 echo "expired content" > "${TEST_FILES_DIR}/dry-expired.txt"
 mac_ops_trash_move "${TEST_FILES_DIR}/dry-expired.txt" "dry-fixture" "test-module" 2>/dev/null
 local dry_expired_trash="${MAC_OPS_TRASH_DIR}${TEST_FILES_DIR}/dry-expired.txt"
-mac_ops_index_read
+_mac_ops_index_read
 for k in "${_MAC_OPS_IDX_KEYS[@]}"; do
     [[ "${_MAC_OPS_IDX_TRASH[${k}]}" == "${dry_expired_trash}" ]] && _MAC_OPS_IDX_EXPIRE[${k}]="2020-01-01T00:00:00Z"
 done
-mac_ops_index_write
+_mac_ops_index_write
 echo "restore me in dry run" > "${TEST_FILES_DIR}/dry-restore.txt"
 mac_ops_trash_move "${TEST_FILES_DIR}/dry-restore.txt" "dry-fixture" "test-module" 2>/dev/null
 
@@ -987,10 +987,10 @@ dry_before=$(dry_snapshot)
 MAC_OPS_DRY_RUN=true
 dry_log=$(MAC_OPS_SCHEDULED=false
     mac_ops_trash_expire 2>&1
-    mac_ops_trash_reconcile 2>&1
+    _mac_ops_trash_reconcile 2>&1
     mac_ops_trash_move "${TEST_FILES_DIR}/dry-move.txt" "dry-test" "test-module" 2>&1
     mac_ops_trash_restore "${TEST_FILES_DIR}/dry-restore.txt" 2>&1
-    mac_ops_index_add "dry_1" "/x" "${MAC_OPS_TRASH_DIR}/x" "dry" "dry" "2020-01-01T00:00:00Z" 0 "2099-01-01T00:00:00Z" 2>&1
+    _mac_ops_index_add "dry_1" "/x" "${MAC_OPS_TRASH_DIR}/x" "dry" "dry" "2020-01-01T00:00:00Z" 0 "2099-01-01T00:00:00Z" 2>&1
     mac_ops_trash_list 2>&1
     mac_ops_trash_status 2>&1
 )
