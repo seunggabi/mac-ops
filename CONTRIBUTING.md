@@ -74,11 +74,17 @@ mac-ops/
 ## Coding Conventions
 
 ### Strict Shell Options
-The entry point `bin/mac-ops` sets these options, and every library file is sourced into it, so all code runs under them:
+The entry point `bin/mac-ops` sets these options, and every library file is sourced into it:
 ```bash
 setopt ERR_EXIT PIPE_FAIL
 ```
 A command that fails outside a condition ends the run, and a failure anywhere in a pipe counts. Guard commands that may fail on purpose (`|| true`, or test them in an `if`).
+
+**Module code runs without ERR_EXIT and the ZERR trap.** `bin/mac-ops` calls the module runner as `if ! mac_ops_run_modules ...`. zsh suspends ERR_EXIT and the ZERR trap for everything a condition runs, including the functions it calls, so a command that fails inside a module neither ends the run nor reaches the ZERR handler. PIPE_FAIL still applies. Modules must check their own errors:
+- test the status of each command whose failure matters (`if ! cmd; then ...`, `cmd || return 1`), and
+- return non-zero when the module failed; the runner logs it as one WARN and goes on with the other modules.
+
+Do not count on ERR_EXIT to stop a module after a failed command.
 
 ### Variable Declaration
 - All variables must be declared with `local` inside functions

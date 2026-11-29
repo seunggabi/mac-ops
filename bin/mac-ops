@@ -204,6 +204,9 @@ _mac_ops_cmd_run() {
   mac_ops_ignore_load
 
   # 10. Module execution (enabled modules only; --module runs one explicitly)
+  # Called as a condition: zsh suspends ERR_EXIT and the ZERR trap for the
+  # runner and every module it calls, so modules check their own errors
+  # (CONTRIBUTING, Strict Shell Options; #122)
   if ! mac_ops_run_modules "${target_module}"; then
     mac_ops_run_finish 1
     return 1
