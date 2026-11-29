@@ -446,6 +446,56 @@ _mac_ops_dev_cocoapods() {
 }
 
 # -----------------------------------------------------------------------------
+# Virtualenvs whose interpreter is gone (#116)
+# A venv whose bin/python symlink points at a removed interpreter (for example
+# after a Homebrew python@3.x was uninstalled) cannot run. Scanned roots are
+# bounded: the pre-commit environments <pre-commit home>/repo*/py_env-* only,
+# never the whole HOME. The pre-commit home is where pre-commit itself keeps
+# them: $PRE_COMMIT_HOME, else $XDG_CACHE_HOME/pre-commit, else
+# ~/.cache/pre-commit. Tool venvs outside these roots are not covered.
+# Reported, never moved: a venv without its requirements cannot be rebuilt,
+# and pre-commit rebuilds its own environments on the next "pre-commit run".
+# Logging: the count/total summary at INFO; each venv at DEBUG, except in
+# dry-run, where per-item lines are INFO as the [DRY_RUN] lines of the trash
+# are, so a dry-run lists every venv without --verbose.
+# -----------------------------------------------------------------------------
+_mac_ops_dev_dangling_venvs() {
+  local pc_home="${PRE_COMMIT_HOME:-${XDG_CACHE_HOME:-${HOME}/.cache}/pre-commit}"
+  local venv="" py="" target="" link="" line="" _dev_sz=0 _dev_total=0 _dev_found=0 hops=0
+
+  # (N/): real directories only; a symlinked env dir is not followed
+  for venv in "${pc_home}"/repo*/py_env-*(N/); do
+    py="${venv}/bin/python"
+    [[ -f "${venv}/pyvenv.cfg" && -L "${py}" && ! -e "${py}" ]] || continue
+    # Follow the link chain (python -> python3.11 -> ...) to the missing end
+    target="${py}"
+    hops=0
+    while [[ -L "${target}" && ${hops} -lt 16 ]]; do
+      link=$(readlink "${target}" 2>/dev/null) || break
+      [[ "${link}" == /* ]] || link="${target:h}/${link}"
+      target="${link}"
+      hops=$((hops + 1))
+    done
+    [[ "${target}" == "${py}" ]] && target="unknown"
+    _dev_sz=$(mac_ops_get_dir_size "${venv}")
+    _dev_found=$((_dev_found + 1))
+    _dev_total=$((_dev_total + _dev_sz))
+    line="Dangling virtualenv: ${venv}, $(mac_ops_format_bytes ${_dev_sz}) (interpreter missing: ${target}; pre-commit rebuilds it on the next 'pre-commit run'; reported only, never moved)"
+    if [[ "${MAC_OPS_DRY_RUN}" == "true" ]]; then
+      mac_ops_log_info "${line}"
+    else
+      mac_ops_log_debug "${line}"
+    fi
+  done
+
+  if [[ ${_dev_found} -gt 0 ]]; then
+    mac_ops_log_info "Dangling virtualenvs (pre-commit): ${_dev_found}, $(mac_ops_format_bytes ${_dev_total}) in ${pc_home} (reported only, never moved; 'pre-commit run' rebuilds them)"
+  fi
+
+  return 0
+}
+
+# -----------------------------------------------------------------------------
 # Developer tools integrated cleanup main function
 # Call all sub-functions sequentially
 # -----------------------------------------------------------------------------
@@ -460,6 +510,8 @@ mac_ops_dev_cleanup() {
   _mac_ops_dev_pip
   _mac_ops_dev_gradle
   _mac_ops_dev_cocoapods
+  # Report only, after every tool that moves anything
+  _mac_ops_dev_dangling_venvs
 
   mac_ops_log_info "Developer tools cache cleanup completed"
   return 0
