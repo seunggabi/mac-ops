@@ -7,6 +7,15 @@ zmodload zsh/system 2>/dev/null || true
 # Default timeout for parallel module execution (in seconds)
 : ${MAC_OPS_PARALLEL_TIMEOUT_SECONDS:=300}
 
+# Seconds a timed-out module has between SIGTERM and SIGKILL (environment
+# only, not a configuration setting; a value that is not a whole number
+# uses 5). The wait ends earlier once the module's processes are gone.
+: ${MAC_OPS_PARALLEL_KILL_GRACE_SECONDS:=5}
+
+# PIDs that timed out in the last mac_ops_parallel_wait_with_timeout call
+typeset -ga MAC_OPS_PARALLEL_TIMED_OUT_PIDS
+MAC_OPS_PARALLEL_TIMED_OUT_PIDS=()
+
 # --- Process table snapshot (filled by _mac_ops_parallel_snapshot) ---
 typeset -ga _MAC_OPS_PAR_PIDS _MAC_OPS_PAR_PPIDS
 typeset -gA _MAC_OPS_PAR_START
@@ -92,8 +101,46 @@ _mac_ops_parallel_signal() {
 }
 
 # -----------------------------------------------------------------------------
+# Internal: wait up to MAC_OPS_PARALLEL_KILL_GRACE_SECONDS for the PIDs to
+# end, checking every 0.2 s; returns as soon as none is running. With "ps"
+# a zombie (ended, not reaped yet) counts as ended; with "kill" (no process
+# table) kill -0 decides, so an unreaped zombie waits the whole period.
+# Never signals anything.
+# Usage: _mac_ops_parallel_grace_wait <ps|kill> <pid>...
+# -----------------------------------------------------------------------------
+_mac_ops_parallel_grace_wait() {
+  local mode="${1}" grace="${MAC_OPS_PARALLEL_KILL_GRACE_SECONDS:-5}"
+  local ticks=0 running=0 p="" st="" out="" csv=""
+  shift
+  (( $# )) || return 0
+  [[ "${grace}" =~ ^[0-9]+$ ]] || grace=5
+  for p in "$@"; do
+    csv+="${csv:+,}${p}"
+  done
+  while (( ticks < grace * 5 )); do
+    running=0
+    if [[ "${mode}" == "ps" ]]; then
+      out=$(command ps -o stat= -p "${csv}" 2>/dev/null) || out=""
+      while read -r st; do
+        [[ -n "${st}" && "${st}" != Z* ]] && { running=1; break; }
+      done <<< "${out}"
+    else
+      for p in "$@"; do
+        kill -0 "${p}" 2>/dev/null && { running=1; break; }
+      done
+    fi
+    (( running )) || return 0
+    sleep 0.2
+    ticks=$((ticks + 1))
+  done
+  return 0
+}
+
+# -----------------------------------------------------------------------------
 # Internal: end a timed-out module: SIGTERM to the module subshell and every
-# process below it (a find, a copy), then after 1 s SIGKILL to the ones still
+# process below it (a find, a copy), then after the grace period
+# (MAC_OPS_PARALLEL_KILL_GRACE_SECONDS, default 5 s, shorter when they all
+# end before) SIGKILL to the ones still
 # running, the same processes only (same PID and start time in a second
 # snapshot) plus anything the survivors started meanwhile. Children
 # re-parented to PID 1 when the subshell died are still reached: the list is
@@ -114,7 +161,7 @@ _mac_ops_parallel_terminate_tree() {
   # SIGTERM and, after the grace period, SIGKILL; nothing else is signalled
   if (( ${#_MAC_OPS_PAR_PIDS[@]} == 0 )); then
     _mac_ops_parallel_signal TERM "${pid}"
-    sleep 1
+    _mac_ops_parallel_grace_wait kill "${pid}"
     if kill -0 "${pid}" 2>/dev/null; then
       _mac_ops_parallel_signal KILL "${pid}"
       sleep 0.5
@@ -131,7 +178,7 @@ _mac_ops_parallel_terminate_tree() {
   done
 
   _mac_ops_parallel_signal TERM "${tree[@]}"
-  sleep 1
+  _mac_ops_parallel_grace_wait ps "${tree[@]}"
 
   _mac_ops_parallel_snapshot
   survivors=()
@@ -159,10 +206,12 @@ _mac_ops_parallel_terminate_tree() {
 # Wait for PIDs with timeout monitoring
 # Args: timeout_seconds pid1 pid2 ...
 # Returns: 0 if all processes completed, 1 if any timed out or failed
+# The PIDs that timed out are left in MAC_OPS_PARALLEL_TIMED_OUT_PIDS.
 mac_ops_parallel_wait_with_timeout() {
   local timeout="$1"
   shift
   local -a pids=("$@")
+  MAC_OPS_PARALLEL_TIMED_OUT_PIDS=()
 
   if [[ ${#pids[@]} -eq 0 ]]; then
     echo "No PIDs specified to wait for" >&2
@@ -200,6 +249,7 @@ mac_ops_parallel_wait_with_timeout() {
           # Reap the killed process
           wait "$pid" 2>/dev/null || true
           has_timeout=1
+          MAC_OPS_PARALLEL_TIMED_OUT_PIDS+=("$pid")
           # Don't add to still_running - it's done
         else
           # Still running and within timeout

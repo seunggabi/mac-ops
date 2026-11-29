@@ -35,6 +35,7 @@ jobs:
           zsh tests/test-fixes-60-process-notify.zsh
           zsh tests/test-fixes-60-trash-store.zsh
           zsh tests/test-fixes-89-run-tag.zsh
+          zsh tests/test-fixes-89-parallel-timeout.zsh
 
   lint:
     runs-on: ubuntu-latest

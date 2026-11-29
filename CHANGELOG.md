@@ -27,6 +27,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `_mac_ops_index_write`, `_mac_ops_index_add`, `_mac_ops_trash_reconcile`
   and `_MAC_OPS_RUN_MOVES_FILE`. Only `lib/core/trash.zsh` and the tests
   used them; no behaviour change (#89)
+### Changed
+- A file module past `ParallelTimeoutSeconds` now has 5 s between SIGTERM
+  and SIGKILL (was 1 s), set with `MAC_OPS_PARALLEL_KILL_GRACE_SECONDS`
+  (environment only). The wait ends as soon as the module's processes are
+  gone, so a module that obeys SIGTERM is not held for the whole period (#89)
+
+### Added
+- The run manifest has a `timed_out_modules` list (the file modules stopped
+  by the timeout, `[]` when none), the timeout warning names them, and
+  `mac-ops status` shows them for the last run. Manifests without the field
+  still read (#89)
 
 ## [1.5.3] - 2026-11-29
 

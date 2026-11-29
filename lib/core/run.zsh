@@ -45,6 +45,9 @@ mac_ops_run_start() {
   MAC_OPS_RUN_STARTED="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   _MAC_OPS_RUN_STATE="active"
   _MAC_OPS_RUN_LOCKED=false
+  # Filled by mac_ops_run_modules (lib/core/dispatch.zsh)
+  typeset -ga MAC_OPS_TIMED_OUT_MODULES
+  MAC_OPS_TIMED_OUT_MODULES=()
   mac_ops_log_events_sweep "${MAC_OPS_LOG_DIR}"
   mac_ops_log_events_begin "${MAC_OPS_LOG_DIR}/.events.${MAC_OPS_RUN_ID}" || true
   mac_ops_log_line_count; MAC_OPS_RUN_LOG_START="${REPLY}"
@@ -186,6 +189,13 @@ _mac_ops_run_write_manifest() {
   warnings="${REPLY}"
   mac_ops_trash_volume_free_kb; free_after="${REPLY}"
   ended="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  # File modules stopped by the parallel timeout (configuration names from
+  # the module table, no escaping needed); [] when none or not set
+  local timed_out="" t
+  for t in "${MAC_OPS_TIMED_OUT_MODULES[@]}"; do
+    [[ -n "${timed_out}" ]] && timed_out+=", "
+    timed_out+="\"${t}\""
+  done
 
   # Moves and per-module counts from the run's moves (see
   # mac_ops_trash_run_moves for the fields)
@@ -235,6 +245,7 @@ _mac_ops_run_write_manifest() {
     printf '  "bytes_moved": %d,\n' "${bytes}"
     printf '  "cleaned_items": %d,\n' "${MAC_OPS_CLEANED_COUNT:-0}"
     printf '  "killed_processes": %d,\n' "${MAC_OPS_KILLED_COUNT:-0}"
+    printf '  "timed_out_modules": [%s],\n' "${timed_out}"
     printf '  "free_kb_before": %s,\n' "${MAC_OPS_RUN_FREE_KB_BEFORE:-null}"
     printf '  "free_kb_after": %s,\n' "${free_after:-null}"
     printf '  "modules": {'
@@ -271,7 +282,9 @@ _mac_ops_run_write_manifest() {
 # -----------------------------------------------------------------------------
 # Read the summary fields of a manifest into the global associative array
 # MAC_OPS_MANIFEST (run_id, scheduled, started, ended, exit_status, errors,
-# warnings, items_moved, data_items_moved, bytes_moved). Read-only.
+# warnings, items_moved, data_items_moved, bytes_moved, timed_out_modules:
+# the names separated by spaces, empty in a manifest written before the
+# field existed). Read-only.
 # Usage: mac_ops_run_manifest_read <file>
 # -----------------------------------------------------------------------------
 typeset -gA MAC_OPS_MANIFEST
@@ -295,6 +308,11 @@ mac_ops_run_manifest_read() {
         key="${trimmed#\"}"; key="${key%%\"*}"
         _mac_ops_json_extract_number "${trimmed}"
         MAC_OPS_MANIFEST[${key}]="${REPLY}"
+        ;;
+      '"timed_out_modules":'*)
+        key="${trimmed#*\[}"; key="${key%\]*}"
+        key="${key//[\", ]/ }"
+        MAC_OPS_MANIFEST[timed_out_modules]="${(j: :)${=key}}"
         ;;
     esac
   done < "${1}"
@@ -565,6 +583,9 @@ mac_ops_run_health() {
     print -r -- "Exit status:      ${last[exit_status]:-?} (${st})"
     print -r -- "Errors/warnings:  ${last[errors]:-0} errors, ${last[warnings]:-0} warnings"
     print -r -- "Data items moved: ${last[data_items_moved]:-0} (settings/app data)"
+    if [[ -n "${last[timed_out_modules]:-}" ]]; then
+      print -r -- "Timed out:        ${last[timed_out_modules]} (stopped after ParallelTimeoutSeconds)"
+    fi
     if (( ${#sched} )) && [[ "${sched[run_id]}" != "${last[run_id]}" ]]; then
       print -r -- "Last scheduled:   ${sched[started]} UTC (${sched[run_id]}, exit status ${sched[exit_status]:-?})"
     fi
