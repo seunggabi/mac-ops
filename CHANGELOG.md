@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.4] - 2026-11-29
+
+Follow-ups from #89 and the read-only MCP server (#79). Nothing is moved,
+purged or signalled that 1.5.3 would have left alone: `monitor kill` and the
+orphan-killer dry-run count do less, the timeout waits longer before SIGKILL.
+Read the entries marked "Behaviour change".
+
+### Added
+- `mac-ops mcp`: a read-only MCP server on stdin/stdout for MCP clients
+  without a shell, such as Claude Desktop. Tools: `status`, `config`, `runs`
+  (integer `count`), `list-trash` and `run-dry-run`; `run`, `purge`,
+  `restore`, `install`, `uninstall` and `monitor` are never exposed. The
+  JSON-RPC loop runs in `/usr/bin/osascript -l JavaScript` (part of macOS),
+  so there is no new dependency. See "MCP server" in the README (#79)
+- The run manifest has a `timed_out_modules` list (the file modules stopped
+  by the timeout, `[]` when none), the timeout warning names them, and
+  `mac-ops status` shows them for the last run. Manifests without the field
+  still read (#89)
+
+### Changed
+- Behaviour change: `monitor kill` also refuses every other process of the
+  calling shell's session: the same process group, or the same controlling
+  terminal (macOS `ps` reports no session ID, so the terminal stands for the
+  session). Fail-closed: when the group or terminal of the shell or of the
+  PID cannot be read, or the shell has no controlling terminal, nothing is
+  signalled. Processes in other terminals or without a terminal are
+  unaffected (#89)
+- A file module past `ParallelTimeoutSeconds` now has 5 s between SIGTERM
+  and SIGKILL (was 1 s), set with `MAC_OPS_PARALLEL_KILL_GRACE_SECONDS`
+  (environment only). The wait ends as soon as the module's processes are
+  gone, so a module that obeys SIGTERM is not held for the whole period (#89)
+- A module that returns non-zero (a parallel file module, a process module
+  or `--module`) logs one WARN `Module <name> failed (exit status N)`, counted
+  in the manifest `warnings` and the notification; before, a failing file
+  module was not reported at all. Modules that already log their own WARN or
+  ERROR before failing (brew, cache, browser, orphan-app) now add one more
+  WARN. The run's exit status and the other modules are unchanged (#89)
+- Trash internals use the private naming convention: `_mac_ops_index_read`,
+  `_mac_ops_index_write`, `_mac_ops_index_add`, `_mac_ops_trash_reconcile`
+  and `_MAC_OPS_RUN_MOVES_FILE`. Only `lib/core/trash.zsh` and the tests
+  used them; no behaviour change (#89)
+
 ### Fixed
 - Behaviour change: orphan-killer in `--dry-run` no longer adds the
   candidates it would send SIGTERM to the run's processes figure (run report
@@ -21,43 +63,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the trash and are restorable by path. A move is tagged only while the
   run's move list exists; a run whose move list could not be created now
   tags nothing (its manifest lists no moves either) (#89)
-
-### Changed
-- Trash internals use the private naming convention: `_mac_ops_index_read`,
-  `_mac_ops_index_write`, `_mac_ops_index_add`, `_mac_ops_trash_reconcile`
-  and `_MAC_OPS_RUN_MOVES_FILE`. Only `lib/core/trash.zsh` and the tests
-  used them; no behaviour change (#89)
-### Changed
-- A file module past `ParallelTimeoutSeconds` now has 5 s between SIGTERM
-  and SIGKILL (was 1 s), set with `MAC_OPS_PARALLEL_KILL_GRACE_SECONDS`
-  (environment only). The wait ends as soon as the module's processes are
-  gone, so a module that obeys SIGTERM is not held for the whole period (#89)
-- A module that returns non-zero (a parallel file module, a process module
-  or `--module`) logs one WARN `Module <name> failed (exit status N)`, counted
-  in the manifest `warnings` and the notification; before, a failing file
-  module was not reported at all. Modules that already log their own WARN or
-  ERROR before failing (brew, cache, browser, orphan-app) now add one more
-  WARN. The run's exit status and the other modules are unchanged (#89)
-
-### Added
-- The run manifest has a `timed_out_modules` list (the file modules stopped
-  by the timeout, `[]` when none), the timeout warning names them, and
-  `mac-ops status` shows them for the last run. Manifests without the field
-  still read (#89)
-- Behaviour change: `monitor kill` also refuses every other process of the
-  calling shell's session: the same process group, or the same controlling
-  terminal (macOS `ps` reports no session ID, so the terminal stands for the
-  session). Fail-closed: when the group or terminal of the shell or of the
-  PID cannot be read, or the shell has no controlling terminal, nothing is
-  signalled. Processes in other terminals or without a terminal are
-  unaffected (#89)
-### Added
-- `mac-ops mcp`: a read-only MCP server on stdin/stdout for MCP clients
-  without a shell, such as Claude Desktop. Tools: `status`, `config`, `runs`
-  (integer `count`), `list-trash` and `run-dry-run`; `run`, `purge`,
-  `restore`, `install`, `uninstall` and `monitor` are never exposed. The
-  JSON-RPC loop runs in `/usr/bin/osascript -l JavaScript` (part of macOS),
-  so there is no new dependency. See "MCP server" in the README (#79)
 
 ## [1.5.3] - 2026-11-29
 
