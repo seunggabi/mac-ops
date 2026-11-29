@@ -58,26 +58,15 @@ _mac_ops_browser_safari() {
 
     item_basename=$(basename "${cache_item}")
 
-    # Security software, still open in a running process (helper agents), or
-    # used within MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS
-    if ! _mac_ops_fc_guard "${cache_item}" "browser-cleanup" "${cutoff}"; then
-      continue
-    fi
-
-    # Protected path (whitelist), item by item
-    if ! mac_ops_is_path_safe "${cache_item}"; then
-      continue
-    fi
-
-    # Size guard check
-    if ! mac_ops_check_size_guard "${cache_item}"; then
-      item_size=$(mac_ops_get_dir_size "${cache_item}")
-      mac_ops_log_warn "Skipping due to size guard exceeded: Safari/${item_basename} ($(mac_ops_format_bytes ${item_size}))"
-      continue
-    fi
-
-    if mac_ops_ignore_check_path "${cache_item}"; then
-      mac_ops_log_debug "User ignore (path): ${cache_item}"
+    # Security software, still open in a running process (helper agents),
+    # used within MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS, protected path
+    # (whitelist), size guard, user ignore rules, item by item
+    # (mac_ops_item_may_move, profile browser)
+    if ! mac_ops_item_may_move browser "${cache_item}" "${cutoff}"; then
+      if [[ "${REPLY}" == size ]]; then
+        item_size=$(mac_ops_get_dir_size "${cache_item}")
+        mac_ops_log_warn "Skipping due to size guard exceeded: Safari/${item_basename} ($(mac_ops_format_bytes ${item_size}))"
+      fi
       continue
     fi
 
@@ -135,26 +124,15 @@ _mac_ops_browser_chrome() {
 
       item_basename=$(basename "${cache_item}")
 
-      # Security software, still open in a running process (helper agents), or
-      # used within MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS
-      if ! _mac_ops_fc_guard "${cache_item}" "browser-cleanup" "${cutoff}"; then
-        continue
-      fi
-
-      # Protected path (whitelist), item by item
-      if ! mac_ops_is_path_safe "${cache_item}"; then
-        continue
-      fi
-
-      # Size guard check
-      if ! mac_ops_check_size_guard "${cache_item}"; then
-        item_size=$(mac_ops_get_dir_size "${cache_item}")
-        mac_ops_log_warn "Skipping due to size guard exceeded: Chrome/$(basename ${cache_dir})/${item_basename} ($(mac_ops_format_bytes ${item_size}))"
-        continue
-      fi
-
-      if mac_ops_ignore_check_path "${cache_item}"; then
-        mac_ops_log_debug "User ignore (path): ${cache_item}"
+      # Security software, still open in a running process (helper agents),
+      # used within MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS, protected path
+      # (whitelist), size guard, user ignore rules, item by item
+      # (mac_ops_item_may_move, profile browser)
+      if ! mac_ops_item_may_move browser "${cache_item}" "${cutoff}"; then
+        if [[ "${REPLY}" == size ]]; then
+          item_size=$(mac_ops_get_dir_size "${cache_item}")
+          mac_ops_log_warn "Skipping due to size guard exceeded: Chrome/$(basename ${cache_dir})/${item_basename} ($(mac_ops_format_bytes ${item_size}))"
+        fi
         continue
       fi
 
@@ -215,26 +193,15 @@ _mac_ops_browser_firefox() {
 
       item_basename=$(basename "${cache_item}")
 
-      # Security software, still open in a running process (helper agents), or
-      # used within MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS
-      if ! _mac_ops_fc_guard "${cache_item}" "browser-cleanup" "${cutoff}"; then
-        continue
-      fi
-
-      # Protected path (whitelist), item by item
-      if ! mac_ops_is_path_safe "${cache_item}"; then
-        continue
-      fi
-
-      # Size guard check
-      if ! mac_ops_check_size_guard "${cache_item}"; then
-        item_size=$(mac_ops_get_dir_size "${cache_item}")
-        mac_ops_log_warn "Skipping due to size guard exceeded: Firefox/$(basename ${profile_dir})/${item_basename} ($(mac_ops_format_bytes ${item_size}))"
-        continue
-      fi
-
-      if mac_ops_ignore_check_path "${cache_item}"; then
-        mac_ops_log_debug "User ignore (path): ${cache_item}"
+      # Security software, still open in a running process (helper agents),
+      # used within MAC_OPS_BROWSER_CACHE_MAX_AGE_DAYS, protected path
+      # (whitelist), size guard, user ignore rules, item by item
+      # (mac_ops_item_may_move, profile browser)
+      if ! mac_ops_item_may_move browser "${cache_item}" "${cutoff}"; then
+        if [[ "${REPLY}" == size ]]; then
+          item_size=$(mac_ops_get_dir_size "${cache_item}")
+          mac_ops_log_warn "Skipping due to size guard exceeded: Firefox/$(basename ${profile_dir})/${item_basename} ($(mac_ops_format_bytes ${item_size}))"
+        fi
         continue
       fi
 

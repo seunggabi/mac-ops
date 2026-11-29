@@ -411,6 +411,9 @@ mac_ops_process_may_signal() {
 #                     protected-path size ignore
 #   cache-file        cache-cleanup, an old top-level file:
 #                     in-use protected-path size ignore-quiet
+#   browser    browser-cleanup (Safari, Chrome, Firefox):
+#              in-use-since protected-path size ignore (the caller adds its
+#              second size warning when REPLY is size)
 # cache-dir-in-use and cache-dir are two halves of one decision, split so
 # that cache-cleanup keeps its order (the age scan of the directory runs
 # between them). A caller must run BOTH; either one alone answers "may move"
@@ -430,6 +433,7 @@ mac_ops_item_may_move() {
     cache-dir-in-use) module="cache-cleanup"; checks=(in-use) ;;
     cache-dir)        module="cache-cleanup"; checks=(protected-path size ignore) ;;
     cache-file)       module="cache-cleanup"; checks=(in-use protected-path size ignore-quiet) ;;
+    browser)          module="browser-cleanup"; checks=(in-use-since protected-path size ignore) ;;
     *)
       REPLY="unknown item selection profile '${profile}'"
       return 2
