@@ -101,7 +101,7 @@ This matches `mac-ops help`. The last column says what each command changes on d
 |---|---|---|
 | `run` | Run the enabled modules (the default command) | Moves items to the trash and purges expired trash items. Opt-in only: `brew` and Docker `prune` delete permanently, `zombie`/`orphan` with an action send signals |
 | `run --dry-run` | Preview a run. If another run holds the lock, nothing is previewed: it says so on stderr (holder PID, lock age) and exits 1 | Nothing moved, deleted or signalled |
-| `analyze` | Disk space report of the cleanup targets, plus downloaded Aerial videos (removed in System Settings, not counted as reclaimable) | Read-only |
+| `analyze` | Disk space report of the cleanup targets, plus downloaded Aerial videos (removed in System Settings, not counted as reclaimable), and JetBrains rollback copies (`Toolbox/backup`, older IDE cache folders; kept by mac-ops, not counted again) | Read-only |
 | `monitor` / `monitor show` / `monitor --hours` | Memory and CPU dashboard from the 7-day history (`--hours`: hourly sparklines; after `monitor`, `-h` means `--hours`, not help) | Read-only |
 | `monitor top [N]` | Top N processes by memory (default 10) | Read-only |
 | `monitor kill [M]` | List processes using more than M MB (default 500); asks which PIDs to end | Sends SIGTERM to the PIDs you enter, never to protected processes, security software, the shell you ran it from and its parent processes, or any other process of that shell's session (same process group or same terminal; macOS `ps` shows no session ID). If one of these checks cannot run, or the shell has no controlling terminal, nothing is signalled |

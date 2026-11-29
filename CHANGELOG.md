@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `analyze`: reports JetBrains rollback copies under `~/Library/Caches/JetBrains`: `Toolbox/backup` with its size and the builds it holds, and each `<Product><YYYY.N>` IDE cache folder for which the same product has a higher version (compared numerically, so 2025.10 is newer than 2025.9), with its size, and that removing them ends rollback to that version (a perpetual licence may cover only the older one). mac-ops keeps them. Report only, marked "(included in System Cache)" and not added again to "Total Reclaimable Space"; nothing is printed when there is nothing to report (#115)
+
 ### Changed
 - log: one line per refusal in the file modules. browser no longer logs a second WARN (`Skipping due to size guard exceeded: …`) after the size guard's own line; tmp no longer logs a second DEBUG line (`top-level item …: in use or protected`) for a top-level file the in-use check refused, whose reason is already logged; cache logs a user-ignored top-level file as `User ignore (path): …` at DEBUG like every other module, where it logged nothing. What moves is unchanged (#132)
 

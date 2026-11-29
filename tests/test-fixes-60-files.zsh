@@ -164,6 +164,87 @@ assert_contains "${CASE_OUT}" "Aerial Videos (not reclaimable by mac-ops" "analy
 assert_contains "${CASE_OUT}" "${MAC_OPS_AERIALS_SYSTEM_DIR}: " "analyze: the older system location is listed (#117)"
 assert_contains "${CASE_OUT}" "possibly as APFS clones" "analyze: both locations come with the clone caveat (#117)"
 assert_contains "$(print -r -- "${CASE_OUT}" | grep -F 'Temporary Files')" "$(mac_ops_format_bytes $(mac_ops_get_dir_size "${MAC_OPS_TMP_DIR}/cx_tmp"))" "analyze: /tmp figure is its children only"
+assert_not_contains "${CASE_OUT}" "JetBrains" "analyze: no JetBrains section without JetBrains caches (#115)"
+print ""
+
+# =============================================================================
+# Item: analyze reports JetBrains rollback copies (Toolbox/backup and IDE cache
+# folders older than one of the same product) and moves nothing. They are in
+# ~/Library/Caches, so the total counts them once, through System Cache (#115)
+# =============================================================================
+JB="${CACHES}/JetBrains"
+build_analyze_jetbrains() {
+    build_analyze
+    make_file "${JB}/Toolbox/backup/IU-253.28294.334/cx_b" 8
+    make_file "${JB}/Toolbox/backup/PY-253.28294.336/cx_b" 8
+    make_file "${JB}/IntelliJIdea2025.3/cx_i" 8
+    make_file "${JB}/IntelliJIdea2026.3/cx_i" 8
+    make_file "${JB}/PyCharm2026.3/cx_p" 8
+    # Numeric compare: 2025.10 is newer than 2025.9
+    make_file "${JB}/WebStorm2025.9/cx_w" 8
+    make_file "${JB}/WebStorm2025.10/cx_w" 8
+}
+case_analyze_jetbrains() { char_record_trash; case_analyze }
+jb_line() { print -r -- "${CASE_OUT}" | grep -F -- "$1" }
+
+print "[TEST] analyze_jetbrains_rollback"
+build_analyze_jetbrains
+char_case case_analyze_jetbrains
+assert_no_unexpected "analyze jetbrains"
+assert_eq "${CASE_MOVES}" "" "analyze jetbrains: nothing handed to the trash"
+assert_contains "${CASE_OUT}" "JetBrains Rollback Copies (not reclaimable by mac-ops):" "analyze jetbrains: section header"
+assert_contains "$(jb_line 'Toolbox/backup:')" "$(mac_ops_format_bytes $(mac_ops_get_dir_size "${JB}/Toolbox/backup")) (builds: IU-253.28294.334, PY-253.28294.336) (included in System Cache)" \
+    "analyze jetbrains: Toolbox/backup size and build names"
+assert_contains "$(jb_line 'IntelliJIdea2025.3:')" "$(mac_ops_format_bytes $(mac_ops_get_dir_size "${JB}/IntelliJIdea2025.3")) (older than IntelliJIdea2026.3) (included in System Cache)" \
+    "analyze jetbrains: older IntelliJ cache listed with its size"
+assert_contains "$(jb_line 'WebStorm2025.9:')" "(older than WebStorm2025.10)" "analyze jetbrains: versions compared numerically"
+assert_eq "$(jb_line 'WebStorm2025.10:')" "" "analyze jetbrains: the newest WebStorm is not listed"
+assert_eq "$(jb_line 'IntelliJIdea2026.3:')" "" "analyze jetbrains: the newest IntelliJ is not listed"
+assert_eq "$(jb_line 'PyCharm2026.3')" "" "analyze jetbrains: a product with one version is not listed"
+assert_contains "${CASE_OUT}" "Removing them ends rollback to that version (a perpetual licence may cover only the older one); mac-ops keeps them" \
+    "analyze jetbrains: rollback note"
+JB_WANT=0
+for _p in "${CACHES}/Google" "${CACHES}/Firefox" "${CACHES}/cx_other" "${JB}" "${MAC_OPS_TMP_DIR}/cx_tmp" \
+    "${MAC_OPS_VAR_FOLDERS_DIR}" "${MAC_OPS_TRASH_DIR}"; do
+    JB_WANT=$((JB_WANT + $(mac_ops_get_dir_size "${_p}")))
+done
+assert_contains "$(jb_line 'Total Reclaimable Space')" "$(mac_ops_format_bytes ${JB_WANT})" \
+    "analyze jetbrains: total counts the JetBrains caches once (System Cache only)"
+
+# Folder names are data, never code: a name with a command substitution or
+# with "]" is not evaluated as math (no command runs, nothing on stderr)
+JB_PWN="${TEST_TMPDIR}/jb-pwn"
+mkdir -p "${JB_PWN}"
+make_file "${JB}/a\$(touch PWNED)2025.1/cx_x" 8
+make_file "${JB}/a\$(touch PWNED)2026.1/cx_x" 8
+make_file "${JB}/b]x2025.1/cx_x" 8
+make_file "${JB}/b]x2026.1/cx_x" 8
+JB_REPORT_BEFORE="$(jb_line 'Toolbox/backup:')
+$(jb_line 'IntelliJIdea2025.3:')
+$(jb_line 'WebStorm2025.9:')"
+case_analyze_jetbrains_pwn() { cd "${JB_PWN}" || return 1; case_analyze_jetbrains }
+char_case case_analyze_jetbrains_pwn
+assert_no_unexpected "analyze jetbrains, hostile names"
+assert_eq "$(command find "${TEST_TMPDIR}" -name PWNED 2>/dev/null)" "" "analyze jetbrains, hostile names: no command ran (no PWNED file)"
+assert_not_contains "${CASE_OUT}" "bad math" "analyze jetbrains, hostile names: no math error"
+# stderr to a file: with MULTIOS a pipe after >/dev/null would also get stdout
+(cd "${JB_PWN}" && _mac_ops_analyze_jetbrains) >/dev/null 2>"${TEST_TMPDIR}/jb.err"
+JB_ERR=$(grep -v '\[DEBUG\]' "${TEST_TMPDIR}/jb.err")
+assert_eq "${JB_ERR}" "" "analyze jetbrains, hostile names: nothing on stderr"
+assert_eq "$(command find "${TEST_TMPDIR}" -name PWNED 2>/dev/null)" "" "analyze jetbrains, hostile names: still no PWNED file after a direct call"
+assert_contains "$(jb_line 'a$(touch PWNED)2025.1:')" "(older than a\$(touch PWNED)2026.1)" "analyze jetbrains, hostile names: listed literally"
+assert_contains "$(jb_line 'b]x2025.1:')" "(older than b]x2026.1)" "analyze jetbrains, \"]\" in a name: listed literally"
+assert_eq "$(jb_line 'Toolbox/backup:')
+$(jb_line 'IntelliJIdea2025.3:')
+$(jb_line 'WebStorm2025.9:')" "${JB_REPORT_BEFORE}" "analyze jetbrains, hostile names: the rest of the report is unchanged"
+assert_eq "$(jb_line 'PyCharm2026.3')" "" "analyze jetbrains, hostile names: PyCharm2026.3 still not listed"
+
+# Only a single-version product and an empty backup: nothing to report
+char_discard "${JB}"
+make_file "${JB}/PyCharm2026.3/cx_p" 8
+mkdir -p "${JB}/Toolbox/backup"
+char_case case_analyze_jetbrains
+assert_not_contains "${CASE_OUT}" "JetBrains" "analyze jetbrains: nothing printed when nothing to report"
 print ""
 
 # =============================================================================
