@@ -235,6 +235,10 @@ out=$(zsh -f -c '
     ps() {
         if [[ "$1" == "-p" && "$2" == 4242 && "$3 $4" == "-o comm=" ]]; then print -r -- "${EXE}"; return 0; fi
         if [[ "$1" == "-p" && "$3 $4" == "-o ppid=" ]]; then print 1; return 0; fi
+        if [[ "$1" == "-p" && "$3 $4" == "-o pgid=,tty=" ]]; then
+            if [[ "$2" == "$$" ]]; then print -r -- "$$ ttys900"; else print -r -- "$2 ??"; fi
+            return 0
+        fi
         return 1
     }
     _mac_ops_monitor_kill_allowed 4242; print -r -- "with: rc=$? reason=${REPLY}"

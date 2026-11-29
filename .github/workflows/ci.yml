@@ -37,6 +37,7 @@ jobs:
           zsh tests/test-fixes-89-run-tag.zsh
           zsh tests/test-fixes-89-parallel-timeout.zsh
           zsh tests/test-fixes-89-module-failure.zsh
+          zsh tests/test-fixes-89-monitor-kill-session.zsh
 
   lint:
     runs-on: ubuntu-latest

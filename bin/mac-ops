@@ -76,7 +76,8 @@ Commands:
   monitor top [N]  Show top N processes by memory (default: 10)
   monitor kill [M] List processes using more than M MB (default: 500), ask
                    for a PID or "all", and send SIGTERM to it (never to
-                   protected processes, security software or this shell)
+                   protected processes, security software, this shell
+                   or its terminal session)
   monitor collect  Record a snapshot (use for scheduled collection)
   monitor setup    Install launchd agent (collect every 5 min)
   monitor unsetup  Uninstall launchd agent

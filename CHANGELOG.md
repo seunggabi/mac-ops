@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by the timeout, `[]` when none), the timeout warning names them, and
   `mac-ops status` shows them for the last run. Manifests without the field
   still read (#89)
+- Behaviour change: `monitor kill` also refuses every other process of the
+  calling shell's session: the same process group, or the same controlling
+  terminal (macOS `ps` reports no session ID, so the terminal stands for the
+  session). Fail-closed: when the group or terminal of the shell or of the
+  PID cannot be read, or the shell has no controlling terminal, nothing is
+  signalled. Processes in other terminals or without a terminal are
+  unaffected (#89)
 
 ## [1.5.3] - 2026-11-29
 
