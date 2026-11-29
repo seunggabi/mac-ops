@@ -175,19 +175,22 @@ for forbidden in run purge restore install uninstall monitor analyze mcp; do
   assert_output_not_contains "${tools_line}" "\"name\":\"${forbidden}\"" "no ${forbidden} tool"
 done
 assert_eq "$(print -r -- "${tools_line}" | grep -o '"readOnlyHint":true' | wc -l | tr -d ' ')" "5" "every tool is annotated readOnlyHint"
+# purge --all (#89) is CLI-only: no tool, no tool description or argument offers it
+assert_output_not_contains "${tools_line}" "--all" "no tool offers purge --all"
+assert_output_not_contains "$(<"${MAC_OPS_ROOT}/lib/mcp/server.js")" "'--all'" "server.js never passes --all to mac-ops"
 
 print ""
 print "=== Test: forbidden and unknown tools are refused ==="
 calls=()
 i=10
-for forbidden in run purge restore install uninstall monitor "run --dry-run" "status; rm -rf /"; do
+for forbidden in run purge restore install uninstall monitor "run --dry-run" "status; rm -rf /" "purge --all"; do
   calls+=("{\"jsonrpc\":\"2.0\",\"id\":${i},\"method\":\"tools/call\",\"params\":{\"name\":\"${forbidden}\",\"arguments\":{}}}")
   i=$((i + 1))
 done
 calls+=('{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"arguments":{}}}')
 mcp_session "${INIT}" "${INITIALIZED}" "${calls[@]}"
 i=10
-for forbidden in run purge restore install uninstall monitor "run --dry-run" "status; rm -rf /"; do
+for forbidden in run purge restore install uninstall monitor "run --dry-run" "status; rm -rf /" "purge --all"; do
   assert_output_contains "${MCP_OUT}" "{\"jsonrpc\":\"2.0\",\"id\":${i},\"error\":{\"code\":-32602,\"message\":\"Unknown tool: ${forbidden}\"}}" "tools/call ${forbidden}: unknown tool (-32602)"
   i=$((i + 1))
 done

@@ -23,6 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in `lib/modules/tmp-cleanup.zsh` and the README say so (#89)
 ### Fixed
 - `run` no longer prints `find_result='<mtime> <count>'` lines for the second and later cache bundles, and `monitor kill` no longer prints `gb=<n>` for the second and later processes of 1 GB or more: a value-less `local` inside a loop is now declared once, before the loop (#89)
+### Added
+- `mac-ops purge --all`: deletes every item in the trash, not only expired
+  ones (refused restores and items kept past their expiry too). It runs only
+  when stdin and stdout are a terminal, prints the count, total size and the
+  oldest and newest item, and deletes only after the word `yes` is typed
+  (anything else, or end of input, aborts with exit 1). It holds the run lock
+  from the summary to the end and is refused while a run holds it. The
+  deletion is the trash store's own purge pass (`mac_ops_trash_expire --all`,
+  same index lock, reconcile and path checks); a file the index does not list
+  is indexed by that pass and kept. `--dry-run` prints the summary only. It is
+  not an MCP tool. Plain `purge` is unchanged (#89)
 
 ## [1.5.4] - 2026-11-29
 

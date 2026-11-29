@@ -2639,6 +2639,13 @@ _mac_ops_trash_retention_hours() {
 # expire_after is before the current time - except entries the reconcile of
 # this same pass has just indexed. Runs under the index lock.
 # Dry-run: logs what would be deleted, changes nothing.
+# --all (mac-ops purge --all, after the user confirmed): every record counts
+# as due whatever its expiry (refused restores, postponed and not yet expired
+# records too), and the version-change and long-gap postponements are not
+# applied. Everything else is the same pass: reconcile first (entries it
+# indexes are still kept), live entries below a path still block it, the
+# physical path check, a failed deletion keeps its records.
+# Usage: mac_ops_trash_expire [--all]
 # -----------------------------------------------------------------------------
 mac_ops_trash_expire() {
   local now_epoch
@@ -2647,8 +2654,12 @@ mac_ops_trash_expire() {
   local failed_count=0
   local purged_bytes=0
   local dry=false
+  local all=false
   if _mac_ops_is_dry_run; then
     dry=true
+  fi
+  if [[ "${1:-}" == "--all" ]]; then
+    all=true
   fi
 
   if ! _mac_ops_index_lock; then
@@ -2666,13 +2677,16 @@ mac_ops_trash_expire() {
   fi
   _mac_ops_trash_reconcile_locked
 
-  # First pass of a different mac-ops version: notice, postpone what is due
-  if ! _mac_ops_trash_version_check_locked "${now_epoch}"; then
-    _mac_ops_index_unlock
-    return 1
+  # Both postponements keep due records longer; --all deletes every record
+  if [[ "${all}" != true ]]; then
+    # First pass of a different mac-ops version: notice, postpone what is due
+    if ! _mac_ops_trash_version_check_locked "${now_epoch}"; then
+      _mac_ops_index_unlock
+      return 1
+    fi
+    # Days since the previous pass and most records due at once: postpone once
+    _mac_ops_trash_gap_check_locked "${now_epoch}"
   fi
-  # Days since the previous pass and most records due at once: postpone once
-  _mac_ops_trash_gap_check_locked "${now_epoch}"
 
   _mac_ops_trash_volume_free_kb
   local free_before_kb="${REPLY}"
@@ -2724,6 +2738,11 @@ mac_ops_trash_expire() {
     # Found by this pass's reconcile: it gets its full retention period.
     if [[ -n "${_MAC_OPS_RECONCILED_KEYS[${key}]+_}" ]]; then
       path_live[${trash_path}]=1
+      continue
+    fi
+    # purge --all: due whatever its expiry (no re-stamp either)
+    if [[ "${all}" == true ]]; then
+      [[ -n "${path_expire[${trash_path}]}" ]] || path_expire[${trash_path}]="${expires_at:-none}"
       continue
     fi
     # Convert ISO8601 (UTC) -> epoch. Without -u the "Z" time would be read as
@@ -2852,7 +2871,98 @@ mac_ops_trash_expire() {
     fi
   fi
 
-  mac_ops_log_info "Expiration completed: ${deleted_count} items deleted (${purged_mb}MB by index size, ${df_note}), ${failed_count} failed"
+  local done_label="Expiration completed"
+  [[ "${all}" == true ]] && done_label="Purge --all completed"
+  mac_ops_log_info "${done_label}: ${deleted_count} items deleted (${purged_mb}MB by index size, ${df_note}), ${failed_count} failed"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# Print what "mac-ops purge --all" would delete: count, indexed size, size on
+# disk, oldest and newest item. Read-only (no lock, writes nothing). The keys
+# shown are left in MAC_OPS_TRASH_SUMMARY_KEYS, the count in REPLY.
+# -----------------------------------------------------------------------------
+typeset -ga MAC_OPS_TRASH_SUMMARY_KEYS
+mac_ops_trash_purge_all_summary() {
+  local key="" moved="" size=0 e=""
+  local oldest="" newest="" oldest_key="" newest_key=""
+  local -i count=0 total=0 refused=0 not_due=0
+  local now_epoch on_disk=0
+  now_epoch=$(date +%s)
+
+  _mac_ops_index_read
+  MAC_OPS_TRASH_SUMMARY_KEYS=("${_MAC_OPS_IDX_KEYS[@]}")
+  for key in "${_MAC_OPS_IDX_KEYS[@]}"; do
+    count=$((count + 1))
+    size="${_MAC_OPS_IDX_SIZE[${key}]:-0}"
+    [[ "${size}" =~ ^[0-9]+$ ]] || size=0
+    total=$((total + size))
+    [[ -n "${_MAC_OPS_IDX_REFUSED[${key}]}" ]] && refused=$((refused + 1))
+    _mac_ops_iso_to_epoch "${_MAC_OPS_IDX_EXPIRE[${key}]}"
+    e="${REPLY}"
+    if [[ -z "${e}" ]] || (( e > now_epoch )); then
+      not_due=$((not_due + 1))
+    fi
+    moved="${_MAC_OPS_IDX_TIME[${key}]}"
+    if [[ -z "${oldest_key}" || "${moved}" < "${oldest}" ]]; then
+      oldest="${moved}" oldest_key="${key}"
+    fi
+    if [[ -z "${newest_key}" || "${moved}" > "${newest}" ]]; then
+      newest="${moved}" newest_key="${key}"
+    fi
+  done
+
+  REPLY="${count}"
+  if (( count == 0 )); then
+    print "Trash is empty: nothing to delete."
+    return 0
+  fi
+  on_disk=$(mac_ops_get_dir_size "${MAC_OPS_TRASH_DIR}") || true
+  [[ "${on_disk}" =~ ^[0-9]+$ ]] || on_disk=0
+
+  print "=== mac-ops purge --all ==="
+  print "Items:   ${count} (${not_due} not expired yet, ${refused} restore refused)"
+  print "Size:    $(_mac_ops_human_size "${total}") (indexed), $(_mac_ops_human_size "${on_disk}") on disk"
+  print -r -- "Oldest:  ${oldest:-unknown}  ${_MAC_OPS_IDX_ORIG[${oldest_key}]}"
+  print -r -- "Newest:  ${newest:-unknown}  ${_MAC_OPS_IDX_ORIG[${newest_key}]}"
+  if [[ ${#_MAC_OPS_IDX_QKEYS[@]} -gt 0 ]]; then
+    print "Not included: ${#_MAC_OPS_IDX_QKEYS[@]} ignored index record(s) (see mac-ops status)."
+  fi
+  print ""
+  print "This permanently deletes EVERY item above, not only expired ones:"
+  print "items that have not expired yet, items whose restore was refused (their"
+  print "original location exists again) and items kept past their expiry are"
+  print "deleted too. Nothing can be restored afterwards."
+  REPLY="${count}"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
+# After "purge --all": report what is still in the trash. A confirmed key
+# (one of the arguments) that is still indexed was not deleted (return 1);
+# any other key was indexed by the pass's reconcile and is kept.
+# Usage: mac_ops_trash_purge_all_left <confirmed key>...
+# -----------------------------------------------------------------------------
+mac_ops_trash_purge_all_left() {
+  local key=""
+  local -i left=0 found=0
+  local -A present=()
+
+  _mac_ops_index_read
+  for key in "${_MAC_OPS_IDX_KEYS[@]}"; do
+    present[${key}]=1
+  done
+  for key in "$@"; do
+    [[ -n "${present[${key}]+_}" ]] && left=$((left + 1))
+  done
+  found=$(( ${#_MAC_OPS_IDX_KEYS[@]} - left ))
+  if (( found > 0 )); then
+    mac_ops_log_info "${found} item(s) found in the trash but not in the index were indexed by this pass and kept (they were not in the list above); run 'mac-ops purge --all' again to delete them"
+  fi
+  if (( left > 0 )); then
+    mac_ops_log_error "${left} of the confirmed item(s) could not be deleted and are still in the trash (see the messages above, and 'mac-ops list-trash')"
+    return 1
+  fi
   return 0
 }
 
