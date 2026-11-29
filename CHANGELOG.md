@@ -51,6 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   PID cannot be read, or the shell has no controlling terminal, nothing is
   signalled. Processes in other terminals or without a terminal are
   unaffected (#89)
+### Added
+- `mac-ops mcp`: a read-only MCP server on stdin/stdout for MCP clients
+  without a shell, such as Claude Desktop. Tools: `status`, `config`, `runs`
+  (integer `count`), `list-trash` and `run-dry-run`; `run`, `purge`,
+  `restore`, `install`, `uninstall` and `monitor` are never exposed. The
+  JSON-RPC loop runs in `/usr/bin/osascript -l JavaScript` (part of macOS),
+  so there is no new dependency. See "MCP server" in the README (#79)
 
 ## [1.5.3] - 2026-11-29
 

@@ -23,6 +23,7 @@ source "${MAC_OPS_ROOT}/lib/core/safety.zsh"
 source "${MAC_OPS_ROOT}/lib/core/ignore.zsh"
 source "${MAC_OPS_ROOT}/lib/core/disk.zsh"
 source "${MAC_OPS_ROOT}/lib/core/dispatch.zsh"
+source "${MAC_OPS_ROOT}/lib/core/mcp.zsh"
 source "${MAC_OPS_ROOT}/lib/utils/format.zsh"
 source "${MAC_OPS_ROOT}/lib/utils/parallel.zsh"
 source "${MAC_OPS_ROOT}/lib/utils/notify.zsh"
@@ -96,6 +97,10 @@ Commands:
   install          Install launchd agent
   uninstall        Uninstall launchd agent
   config           Show current configuration
+  mcp              Read-only MCP server on stdin/stdout for MCP clients such as
+                   Claude Desktop (tools: status, config, runs, list-trash,
+                   run --dry-run; never run, purge, restore, install,
+                   uninstall or monitor). Needs /usr/bin/osascript
   help, -h, --help Show help
   version, -v, --version
                    Show version
@@ -567,7 +572,7 @@ _mac_ops_main() {
         show_help=true
         shift
         ;;
-      run|analyze|status|list-trash|purge|install|uninstall|config|version)
+      run|analyze|status|list-trash|purge|install|uninstall|config|mcp|version)
         _mac_ops_claim_command "${1}"
         shift
         ;;
@@ -719,6 +724,9 @@ _mac_ops_main() {
       ;;
     config)
       _mac_ops_cmd_config
+      ;;
+    mcp)
+      mac_ops_mcp_serve
       ;;
     version)
       _mac_ops_show_version
