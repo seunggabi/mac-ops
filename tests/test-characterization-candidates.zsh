@@ -89,6 +89,32 @@ ${HOME}/Library/Caches/com.cxv.ignpath
 ${MAC_OPS_TMP_DIR}/cx_ign.tmp
 ${MAC_OPS_TMP_DIR}/cxdir_nign/cx_nign.tmp
 ${HOME}/Library/Caches/cx_topign
+${HOME}/Library/Logs/App/ahnlab_o4.log
+${HOME}/Library/Logs/App/cx_o3.log
+${HOME}/Library/Logs/App/cx_o2.log
+${MAC_OPS_TMP_DIR}/cxdir_o4/ahnlab_o4.tmp
+${MAC_OPS_TMP_DIR}/cxdir_o3/cx_o3.tmp
+${MAC_OPS_TMP_DIR}/cxdir_o2/cx_o2.tmp
+${MAC_OPS_TMP_DIR}/cx_to3.tmp
+${MAC_OPS_TMP_DIR}/cx_to2.tmp
+${HOME}/Library/Caches/ahnlab_o4
+${HOME}/Library/Caches/cx_o3
+${HOME}/Library/Caches/cx_o2
+${HOME}/Library/Caches/ahnlab_to4
+${HOME}/Library/Caches/cx_to3
+${HOME}/Library/Caches/cx_to2
+${HOME}/Library/Caches/Google/Chrome/Default/Cache/ahnlab_o4
+${HOME}/Library/Caches/Google/Chrome/Default/Cache/cx_o3
+${HOME}/Library/Caches/Google/Chrome/Default/Cache/cx_o2
+${HOME}/Library/Containers/com.apple.Safari/Data/Library/Caches/ahnlab_so4
+${HOME}/Library/Containers/com.apple.Safari/Data/Library/Caches/cx_so3
+${HOME}/Library/Containers/com.apple.Safari/Data/Library/Caches/cx_so2
+${HOME}/Library/Caches/Firefox/Profiles/x.default-release/cache2/ahnlab_fo4
+${HOME}/Library/Caches/Firefox/Profiles/x.default-release/cache2/cx_fo3
+${HOME}/Library/Caches/Firefox/Profiles/x.default-release/cache2/cx_fo2
+${HOME}/Library/Developer/Xcode/DerivedData/ahnlab_o4
+${HOME}/Library/Developer/Xcode/DerivedData/cx_o3
+${HOME}/Library/Developer/Xcode/DerivedData/cx_o2
 [bundle]
 com.cxv.ignbundle
 EOF
@@ -129,6 +155,9 @@ build_log_fixture() {
     make_file "${DIAG}/cx_diagold.crash"                  # old diagnostic report
     make_file "${DIAG}/cx_diag29.crash"                   # 29 days (< 30): kept
     make_file "${DIAG}/cx_diag31.crash"                   # 31 days (>= 30): moved
+    make_file "${LOGS}/App/ahnlab_o4.log" 200             # order: fails every check
+    make_file "${LOGS}/App/cx_o3.log" 200                 # order: whitelisted, oversized, ignored
+    make_file "${LOGS}/App/cx_o2.log" 200                 # order: oversized, ignored
     make_old "${LOGS}"
     touch "${LOGS}/App/cx_toonew.log"
     make_age "${LOGS}/App/cx_age6.log" 6
@@ -141,7 +170,7 @@ case_log() {
     char_record_trash
     CHAR_LSOF_OPEN="${LOGS}/App/cx_open.log"
     CHAR_BUNDLES="com.example.running"
-    MAC_OPS_WHITELIST+=("${LOGS}/App/cx_wl.log")
+    MAC_OPS_WHITELIST+=("${LOGS}/App/cx_wl.log" "${LOGS}/App/ahnlab_o4.log" "${LOGS}/App/cx_o3.log")
     mac_ops_log_cleanup
 }
 
@@ -157,6 +186,7 @@ check_log_reasons() {
     assert_no_line cx_note.txt "${m}: non-log extension, no line"
     assert_no_line cx_deep.log "${m}: item below depth 5, no line"
     assert_no_line cx_diag29.crash "${m}: 29-day diagnostic report, no line"
+    assert_check_order "${m}" "${LOGS}/App/ahnlab_o4.log" "${LOGS}/App/cx_o3.log" "${LOGS}/App/cx_o2.log"
 }
 
 print "[TEST] log_candidates"
@@ -209,6 +239,11 @@ build_tmp_fixture() {
     make_file "${TMPR}/cxdir_nwl/cx_nwl.tmp"                  # nested: whitelisted path
     make_file "${TMPR}/cxdir_nbig/cx_nbig.tmp" 200            # nested: over the size guard
     make_file "${TMPR}/cxdir_nign/cx_nign.tmp"                # nested: user ignore rule
+    make_file "${TMPR}/cxdir_o4/ahnlab_o4.tmp" 200            # order, nested: fails every check
+    make_file "${TMPR}/cxdir_o3/cx_o3.tmp" 200                # order, nested: whitelisted, oversized, ignored
+    make_file "${TMPR}/cxdir_o2/cx_o2.tmp" 200                # order, nested: oversized, ignored
+    make_file "${TMPR}/cx_to3.tmp" 200                        # order, top-level: whitelisted, oversized, ignored
+    make_file "${TMPR}/cx_to2.tmp" 200                        # order, top-level: oversized, ignored
     make_file "${VFU}/T/cx_vfplain.tmp"                     # old var-folders file: moved
     make_file "${VFU}/T/cx_vf6.tmp"                           # 6 days: kept
     make_file "${VFU}/T/cx_vf9.tmp"                           # 9 days: moved
@@ -227,7 +262,8 @@ case_tmp() {
     char_record_trash
     CHAR_LSOF_OPEN="${TMPR}/cx_open.tmp"
     CHAR_BUNDLES="com.example.running"
-    MAC_OPS_WHITELIST+=("${TMPR}/cx_wl.tmp" "${TMPR}/cxdir_nwl/cx_nwl.tmp")
+    MAC_OPS_WHITELIST+=("${TMPR}/cx_wl.tmp" "${TMPR}/cxdir_nwl/cx_nwl.tmp" "${TMPR}/cxdir_o4/ahnlab_o4.tmp" \
+        "${TMPR}/cxdir_o3/cx_o3.tmp" "${TMPR}/cx_to3.tmp")
     mac_ops_tmp_cleanup
 }
 
@@ -250,6 +286,8 @@ check_tmp_reasons() {
     assert_reason cx_nwl.tmp "Protected path: ${TMPR}/cxdir_nwl/cx_nwl.tmp" "${m}: nested whitelisted file reason" WARN
     assert_reason cx_nbig.tmp "Size guard: skipped ${TMPR}/cxdir_nbig/cx_nbig.tmp" "${m}: nested oversized file reason" WARN
     assert_reason cx_nign.tmp "User ignore (path)" "${m}: nested user-ignored file reason"
+    assert_check_order "${m} nested" "${TMPR}/cxdir_o4/ahnlab_o4.tmp" "${TMPR}/cxdir_o3/cx_o3.tmp" "${TMPR}/cxdir_o2/cx_o2.tmp"
+    assert_check_order "${m} top-level" "" "${TMPR}/cx_to3.tmp" "${TMPR}/cx_to2.tmp"
     assert_no_line cx_toonew.tmp "${m}: fresh file, no line"
     assert_no_line cx_age2.tmp "${m}: 2-day /tmp file, no line"
     assert_no_line cx_vf6.tmp "${m}: 6-day var-folders file, no line"
@@ -322,6 +360,12 @@ build_cache_fixture() {
     make_file "${CACHES}/cx_topopen"                     # old top-level file, held open
     make_file "${CACHES}/cx_topbig" 200                  # old top-level file, over the size guard
     make_file "${CACHES}/cx_topign"                      # old top-level file, user ignore rule
+    make_file "${CACHES}/ahnlab_o4/a" 200                # order, directory: fails every check
+    make_file "${CACHES}/cx_o3/a" 200                    # order, directory: whitelisted, oversized, ignored
+    make_file "${CACHES}/cx_o2/a" 200                    # order, directory: oversized, ignored
+    make_file "${CACHES}/ahnlab_to4" 200                 # order, top-level file: fails every check
+    make_file "${CACHES}/cx_to3" 200                     # order, top-level file: whitelisted, oversized, ignored
+    make_file "${CACHES}/cx_to2" 200                     # order, top-level file: oversized, ignored
     mkdir -p "${HOME}/Applications/CxInstalled.app/Contents"
     make_old "${CACHES}"
     local d
@@ -337,7 +381,8 @@ ${CACHES}/cx_topopen"
     CHAR_EXECS="${CHAR_IDLE_EXECS}
 /opt/homebrew/bin/uv"
     CHAR_DEFAULTS[${HOME}/Applications/CxInstalled.app]="org.cxinst.installed"
-    MAC_OPS_WHITELIST+=("${CACHES}/cx_wl" "${CACHES}/cx_topwl")
+    MAC_OPS_WHITELIST+=("${CACHES}/cx_wl" "${CACHES}/cx_topwl" "${CACHES}/ahnlab_o4" "${CACHES}/cx_o3" \
+        "${CACHES}/ahnlab_to4" "${CACHES}/cx_to3")
     # The cache module also asks Spotlight for installed apps (#60): no answer here
     mdfind() { print -r -- "mdfind $*" >> "${CALLS}"; return 0 }
     mac_ops_cache_cleanup
@@ -368,6 +413,8 @@ check_cache_reasons() {
     assert_reason cx_topbig "Size guard: skipped ${CACHES}/cx_topbig" "${m}: oversized top-level file reason" WARN
     # characterization: current behaviour, see #60 (a user-ignored top-level file is skipped without a log line)
     assert_no_line cx_topign "${m}: user-ignored top-level file, no line"
+    assert_check_order "${m} directory" "${CACHES}/ahnlab_o4" "${CACHES}/cx_o3" "${CACHES}/cx_o2"
+    assert_check_order "${m} top-level file" "${CACHES}/ahnlab_to4" "${CACHES}/cx_to3" "${CACHES}/cx_to2"
     assert_reason cx_plain "(2 files" "${m}: moved directory is announced with its file count"
 }
 
@@ -410,6 +457,15 @@ build_browser_fixture() {
     make_file "${SAFARI}/cx_safwl"                       # Safari item, whitelisted path
     make_file "${SAFARI}/cx_safign"                      # Safari item, user ignore rule
     make_file "${SAFARI}/cx_safbig" 200                  # Safari item, over the size guard
+    make_file "${CHROME}/Cache/ahnlab_o4" 200            # order, Chrome: fails every check
+    make_file "${CHROME}/Cache/cx_o3" 200                # order, Chrome: whitelisted, oversized, ignored
+    make_file "${CHROME}/Cache/cx_o2" 200                # order, Chrome: oversized, ignored
+    make_file "${SAFARI}/ahnlab_so4" 200                 # order, Safari: fails every check
+    make_file "${SAFARI}/cx_so3" 200                     # order, Safari: whitelisted, oversized, ignored
+    make_file "${SAFARI}/cx_so2" 200                     # order, Safari: oversized, ignored
+    make_file "${FIREFOX}/x.default-release/cache2/ahnlab_fo4" 200 # order, Firefox: fails every check
+    make_file "${FIREFOX}/x.default-release/cache2/cx_fo3" 200     # order, Firefox: whitelisted, oversized, ignored
+    make_file "${FIREFOX}/x.default-release/cache2/cx_fo2" 200     # order, Firefox: oversized, ignored
     make_file "${FIREFOX}/x.default-release/cache2/cx_ff" # Firefox item
     make_file "${FIREFOX}/x.default-release/cache2/cx_ffwl"  # Firefox item, whitelisted path
     make_file "${FIREFOX}/x.default-release/cache2/cx_ffign" # Firefox item, user ignore rule
@@ -423,14 +479,18 @@ case_browser() {
     CHAR_LSOF_OPEN="${CHROME}/Cache/cx_open"
     CHAR_EXECS="${CHAR_IDLE_EXECS}
 $(app_exec Firefox)"
-    MAC_OPS_WHITELIST+=("${CHROME}/Cache/cx_wl" "${SAFARI}/cx_safwl" "${FIREFOX}/x.default-release/cache2/cx_ffwl")
+    MAC_OPS_WHITELIST+=("${CHROME}/Cache/cx_wl" "${SAFARI}/cx_safwl" "${FIREFOX}/x.default-release/cache2/cx_ffwl" \
+        "${CHROME}/Cache/ahnlab_o4" "${CHROME}/Cache/cx_o3" "${SAFARI}/ahnlab_so4" "${SAFARI}/cx_so3" \
+        "${FIREFOX}/x.default-release/cache2/ahnlab_fo4" "${FIREFOX}/x.default-release/cache2/cx_fo3")
     mac_ops_browser_cleanup
 }
 
 # Same fixture with no browser running: the Firefox items are reached too
 case_browser_idle() {
     char_record_trash
-    MAC_OPS_WHITELIST+=("${CHROME}/Cache/cx_wl" "${SAFARI}/cx_safwl" "${FIREFOX}/x.default-release/cache2/cx_ffwl")
+    MAC_OPS_WHITELIST+=("${CHROME}/Cache/cx_wl" "${SAFARI}/cx_safwl" "${FIREFOX}/x.default-release/cache2/cx_ffwl" \
+        "${CHROME}/Cache/ahnlab_o4" "${CHROME}/Cache/cx_o3" "${SAFARI}/ahnlab_so4" "${SAFARI}/cx_so3" \
+        "${FIREFOX}/x.default-release/cache2/ahnlab_fo4" "${FIREFOX}/x.default-release/cache2/cx_fo3")
     mac_ops_browser_cleanup
 }
 
@@ -449,6 +509,12 @@ check_browser_reasons() {
     assert_not_contains "${CASE_OUT}" "Cleaning Safari cache item: cx_safign" "${m}: user-ignored Safari item is not announced as cleaned"
     assert_reason cx_safbig "Size guard: skipped ${SAFARI}/cx_safbig" "${m}: oversized Safari item reason" WARN
     assert_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Safari/cx_safbig" "${m}: oversized Safari item, second warning"
+    assert_check_order "${m} Chrome" "${CHROME}/Cache/ahnlab_o4" "${CHROME}/Cache/cx_o3" "${CHROME}/Cache/cx_o2"
+    assert_not_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Chrome/Cache/cx_o3" "${m} Chrome: whitelisted, oversized item, no second warning"
+    assert_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Chrome/Cache/cx_o2" "${m} Chrome: oversized and ignored item, second warning"
+    assert_check_order "${m} Safari" "${SAFARI}/ahnlab_so4" "${SAFARI}/cx_so3" "${SAFARI}/cx_so2"
+    assert_not_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Safari/cx_so3" "${m} Safari: whitelisted, oversized item, no second warning"
+    assert_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Safari/cx_so2" "${m} Safari: oversized and ignored item, second warning"
     assert_reason Profiles "reason: Firefox is running" "${m}: running browser reason"
     assert_no_line cx_ff "${m}: running browser's item, no line"
 }
@@ -478,6 +544,10 @@ for mode in true false; do
     assert_not_contains "${CASE_OUT}" "Cleaning Firefox cache item: x.default-release/cx_ffign" "browser idle (dry-run=${mode}): user-ignored Firefox item is not announced as cleaned"
     assert_reason cx_ffbig "Size guard: skipped ${FIREFOX}/x.default-release/cache2/cx_ffbig" "browser idle (dry-run=${mode}): oversized Firefox item reason" WARN
     assert_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Firefox/x.default-release/cx_ffbig" "browser idle (dry-run=${mode}): oversized Firefox item, second warning"
+    assert_check_order "browser idle (dry-run=${mode}) Firefox" "${FIREFOX}/x.default-release/cache2/ahnlab_fo4" \
+        "${FIREFOX}/x.default-release/cache2/cx_fo3" "${FIREFOX}/x.default-release/cache2/cx_fo2"
+    assert_not_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Firefox/x.default-release/cx_fo3" "browser idle (dry-run=${mode}) Firefox: whitelisted, oversized item, no second warning"
+    assert_contains "${CASE_OUT}" "Skipping due to size guard exceeded: Firefox/x.default-release/cx_fo2" "browser idle (dry-run=${mode}) Firefox: oversized and ignored item, second warning"
 done
 
 print ""
@@ -504,6 +574,9 @@ build_xcode_fixture() {
     make_file "${DERIVED}/cx_open/a"                     # held open
     make_file "${DERIVED}/cx_big/a" 200                  # over the size guard
     make_file "${DERIVED}/cx_wl/a"                       # whitelisted path
+    make_file "${DERIVED}/ahnlab_o4/a" 200               # order: fails every check
+    make_file "${DERIVED}/cx_o3/a" 200                   # order: whitelisted, oversized, ignored
+    make_file "${DERIVED}/cx_o2/a" 200                   # order: oversized, ignored
     make_file "${SIM}/cx_simold/a"                       # old simulator cache
     make_file "${SIM}/cx_simnew/a"                       # fresh simulator cache
     make_file "${SIM}/cx_simign/a"                       # simulator cache with an ignore rule
@@ -518,7 +591,7 @@ case_xcode() {
     char_record_trash
     CHAR_LSOF_OPEN="${DERIVED}/cx_open/a
 ${SIM}/cx_simopen/a"
-    MAC_OPS_WHITELIST+=("${DERIVED}/cx_wl")
+    MAC_OPS_WHITELIST+=("${DERIVED}/cx_wl" "${DERIVED}/ahnlab_o4" "${DERIVED}/cx_o3")
     _mac_ops_dev_xcode
 }
 
@@ -542,6 +615,7 @@ check_xcode_reasons() {
     assert_reason cx_simnew "reason: used after" "${m}: recently used simulator item reason"
     assert_reason cx_simign "User ignore (path)" "${m}: user-ignored simulator item reason"
     assert_reason Archives "Xcode Archives: 1 archives" "${m}: archives are reported"
+    assert_check_order "${m}" "${DERIVED}/ahnlab_o4" "${DERIVED}/cx_o3" "${DERIVED}/cx_o2"
 }
 
 print "[TEST] dev_xcode_candidates"

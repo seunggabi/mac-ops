@@ -182,13 +182,30 @@ build_dev_guards() {
     build_dev "$1"
     make_file "${dir}/cx_wl/a"
     make_file "${dir}/cx_big/a" 200
-    make_old "${dir}/cx_wl"; make_old "${dir}/cx_big"
+    # user ignore rule, and the check order (see assert_check_order)
+    make_file "${dir}/cx_ign/a"
+    make_file "${dir}/ahnlab_o4/a" 200
+    make_file "${dir}/cx_o3/a" 200
+    make_file "${dir}/cx_o2/a" 200
+    make_old "${dir}/cx_wl"; make_old "${dir}/cx_big"; make_old "${dir}/cx_ign"
+    make_old "${dir}/ahnlab_o4"; make_old "${dir}/cx_o3"; make_old "${dir}/cx_o2"
 }
 case_dev_guards() {
+    local d="${DEV_DIR[${DEV_TOOL}]}"
     MAC_OPS_MAX_SINGLE_FILE_BYTES=65536
-    MAC_OPS_WHITELIST+=("${DEV_DIR[${DEV_TOOL}]}/cx_wl")
+    MAC_OPS_WHITELIST+=("${d}/cx_wl" "${d}/ahnlab_o4" "${d}/cx_o3")
     case_dev
 }
+
+# User ignore rules of the guards cases only (moved away after them)
+mkdir -p "${MAC_OPS_HOME}"
+for _t in npm yarn pnpm pip gradle; do
+    print -r -- "${DEV_DIR[$_t]}/cx_ign"
+    print -r -- "${DEV_DIR[$_t]}/ahnlab_o4"
+    print -r -- "${DEV_DIR[$_t]}/cx_o3"
+    print -r -- "${DEV_DIR[$_t]}/cx_o2"
+done | { print -r -- "[path]"; cat; } > "${MAC_OPS_HOME}/ignore"
+unset _t
 
 DEV_STATE=idle
 for DEV_TOOL in npm yarn pnpm pip gradle; do
@@ -203,9 +220,12 @@ ${dir}/cx_age31|${DEV_REASON[${DEV_TOOL}]}|dev-cleanup" "${DEV_TOOL} guards (dry
         assert_eq "${CASE_COUNTERS}" "2 ${OLD_BYTES} 0 0" "${DEV_TOOL} guards (dry-run=${mode}): counters"
         assert_reason cx_wl "Protected path: ${dir}/cx_wl" "${DEV_TOOL} guards (dry-run=${mode}): whitelisted item reason" WARN
         assert_reason cx_big "Size guard: skipped ${dir}/cx_big" "${DEV_TOOL} guards (dry-run=${mode}): oversized item reason" WARN
+        assert_reason cx_ign "User ignore (path): ${dir}/cx_ign" "${DEV_TOOL} guards (dry-run=${mode}): user-ignored item reason"
+        assert_check_order "${DEV_TOOL} guards (dry-run=${mode})" "${dir}/ahnlab_o4" "${dir}/cx_o3" "${dir}/cx_o2"
     done
     print ""
 done
+char_discard "${MAC_OPS_HOME}/ignore"
 
 # =============================================================================
 # mac_ops_dev_cleanup over every tool at once (Xcode DerivedData, the five
