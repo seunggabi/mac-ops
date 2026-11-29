@@ -345,25 +345,13 @@ _mac_ops_tmp_clean_candidates() {
       continue
     fi
 
-    # The file itself: security software, open by a process, read recently
-    if [[ "${top}" != "${file_path}" ]] && ! _mac_ops_fc_guard "${file_path}" "tmp-cleanup" "${cutoff}"; then
-      continue
-    fi
-
-    # Safety check
-    if ! mac_ops_is_path_safe "${file_path}"; then
-      continue
-    fi
-
-    # Size guard check
-    if ! mac_ops_check_size_guard "${file_path}"; then
-      continue
-    fi
-
-    # User ignore rules: path pattern
-    if mac_ops_ignore_check_path "${file_path}"; then
-      mac_ops_log_debug "User ignore (path): ${file_path}"
-      continue
+    # The file itself (mac_ops_item_may_move): security software, open by a
+    # process, read recently (only below the top-level item, which was
+    # checked above), protected path, size guard, user ignore rules
+    if [[ "${top}" != "${file_path}" ]]; then
+      mac_ops_item_may_move tmp "${file_path}" "${cutoff}" || continue
+    else
+      mac_ops_item_may_move tmp-top "${file_path}" || continue
     fi
 
     # Record file size

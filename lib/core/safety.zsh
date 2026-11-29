@@ -401,7 +401,11 @@ mac_ops_process_may_signal() {
 # fail-closed rule here).
 #
 # Profiles (module label for _mac_ops_fc_guard, then the checks in order):
-#   log   log-cleanup: in-use protected-path size ignore
+#   log      log-cleanup: in-use protected-path size ignore
+#   tmp      tmp-cleanup, a file below its top-level item:
+#            in-use-since protected-path size ignore
+#   tmp-top  tmp-cleanup, a file that is its own top-level item (already
+#            through the fc guard as the top-level item): protected-path size ignore
 # Usage: mac_ops_item_may_move <profile> <path> [cutoff timestamp]
 # -----------------------------------------------------------------------------
 mac_ops_item_may_move() {
@@ -410,7 +414,9 @@ mac_ops_item_may_move() {
   local -a checks=()
 
   case "${profile}" in
-    log) module="log-cleanup"; checks=(in-use protected-path size ignore) ;;
+    log)     module="log-cleanup"; checks=(in-use protected-path size ignore) ;;
+    tmp)     module="tmp-cleanup"; checks=(in-use-since protected-path size ignore) ;;
+    tmp-top) module="tmp-cleanup"; checks=(protected-path size ignore) ;;
     *)
       REPLY="unknown item selection profile '${profile}'"
       return 2
