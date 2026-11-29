@@ -162,7 +162,7 @@ HOME=$(mktemp -d) zsh tests/test-safety.zsh
 
 ### Test Safety
 - Tests use temporary directories created with `mktemp -d`
-- A test that runs a module must point every scan root at a fixture (`HOME`, `MAC_OPS_HOME`, `MAC_OPS_TMP_DIR`, `MAC_OPS_VAR_FOLDERS_DIR`, ...) or stub the module. Roots outside `HOME`, such as `/private/var/folders`, are not covered by a temporary `HOME`; a module run against a real root performs a real cleanup
+- A test that runs a module must point every scan root at a fixture (`HOME`, `MAC_OPS_HOME`, `MAC_OPS_TMP_DIR`, `MAC_OPS_VAR_FOLDERS_DIR`, `MAC_OPS_AERIALS_SYSTEM_DIR`, ...) or stub the module. Roots outside `HOME`, such as `/private/var/folders`, are not covered by a temporary `HOME`; a module run against a real root performs a real cleanup
 - Never run a test that does not do this on your own machine
 
 ### Writing Good Tests

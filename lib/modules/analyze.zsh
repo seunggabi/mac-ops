@@ -317,6 +317,30 @@ mac_ops_analyze() {
     print -- "$(mac_ops_color_blue '●') ${category_name}: Not installed or not running"
   fi
 
+  # 13b. Downloaded Aerial wallpaper and screensaver videos (report only).
+  # They are removed in System Settings, not by mac-ops, so they are not part
+  # of the reclaimable total. Two locations exist across macOS versions; the
+  # same videos can sit in both, possibly as APFS clones that share blocks,
+  # so only df tells what removing them frees. Scan roots overridable for tests.
+  local -a aerial_dirs=(
+    "${MAC_OPS_AERIALS_USER_DIR:-${HOME}/Library/Application Support/com.apple.wallpaper/aerials/videos}"
+    "${MAC_OPS_AERIALS_SYSTEM_DIR:-/Library/Application Support/com.apple.idleassetsd/Customer}"
+  )
+  local aerial_dir="" aerial_found=0
+  for aerial_dir in "${aerial_dirs[@]}"; do
+    [[ -d "${aerial_dir}" ]] || continue
+    if (( aerial_found == 0 )); then
+      print -- "$(mac_ops_color_blue '●') Aerial Videos (not reclaimable by mac-ops; remove in System Settings > Wallpaper or Screen Saver):"
+    fi
+    aerial_found=$((aerial_found + 1))
+    size_bytes=$(mac_ops_get_dir_size "${aerial_dir}")
+    print -- "  $(mac_ops_color_green '└─') ${aerial_dir}: $(mac_ops_format_bytes "${size_bytes}")"
+    mac_ops_log_debug "Aerial videos: ${aerial_dir} ${size_bytes} bytes (not in total)"
+  done
+  if (( aerial_found > 1 )); then
+    print -- "  $(mac_ops_color_green '└─') Both locations can hold the same videos, possibly as APFS clones: check df for what removing them frees"
+  fi
+
   # 14. mac-ops trash
   category_name="mac-ops Trash"
   target_path="${MAC_OPS_TRASH_DIR:-${HOME}/.mac-ops/.trash}"

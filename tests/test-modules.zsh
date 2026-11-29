@@ -66,6 +66,7 @@ export MAC_OPS_CONFIG_FILE="${MAC_OPS_HOME}/config.plist"
 # Scan roots that are not under HOME (tmp-cleanup, analyze)
 export MAC_OPS_TMP_DIR="${TEST_TMPDIR}/scan-tmp"
 export MAC_OPS_VAR_FOLDERS_DIR="${TEST_TMPDIR}/scan-var-folders"
+export MAC_OPS_AERIALS_SYSTEM_DIR="${TEST_TMPDIR}/scan-aerials-system"
 export MAC_OPS_DRY_RUN=true
 export MAC_OPS_VERBOSE=false
 export MAC_OPS_FORCE=false
