@@ -49,8 +49,8 @@ _mac_ops_analyze_jetbrains() {
     cur_major="${latest_major[${product}]:-0}"; cur_minor="${latest_minor[${product}]:-0}"
     if [[ "${have}" == "false" ]] || (( major > cur_major )) \
         || (( major == cur_major && minor > cur_minor )); then
-      latest_major+=("${product}" "${major}")
-      latest_minor+=("${product}" "${minor}")
+      latest_major[${product}]=${major}
+      latest_minor[${product}]=${minor}
     fi
   done
   for dir in "${jb_root}"/*(/N); do
