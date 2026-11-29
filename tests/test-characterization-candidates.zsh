@@ -270,7 +270,7 @@ char_discard "${MAC_OPS_VAR_FOLDERS_DIR}"; char_discard "${CRASH}"
 ln -s "${TMPR}" "${TEST_TMPDIR}/tmp-link"
 char_case case_tmp_symlink_root
 assert_no_unexpected "tmp symlinked root"
-# characterization: current behaviour, see #60 (find does not follow a symlinked scan root: nothing is a candidate)
+# intended behaviour (#89): /tmp is not scanned by decision; find does not follow a symlinked scan root, so nothing in it is a candidate
 assert_eq "${CASE_MOVES}" "" "tmp symlinked root: nothing is a candidate"
 char_discard "${TEST_TMPDIR}/tmp-link"
 
