@@ -44,6 +44,7 @@ jobs:
           zsh tests/test-fixes-131-ignore-fail-closed.zsh
           zsh tests/test-fixes-116-dangling-venv.zsh
           zsh tests/test-fixes-136-tool-venv.zsh
+          zsh tests/test-fixes-114-toolbox-dmgs.zsh
           zsh tests/test-mcp.zsh
 
   lint:

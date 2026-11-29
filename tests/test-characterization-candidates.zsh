@@ -103,6 +103,9 @@ ${HOME}/Library/Caches/cx_o2
 ${HOME}/Library/Caches/ahnlab_to4
 ${HOME}/Library/Caches/cx_to3
 ${HOME}/Library/Caches/cx_to2
+${HOME}/Library/Caches/JetBrains/Toolbox/download/ahnlab_do4.dmg
+${HOME}/Library/Caches/JetBrains/Toolbox/download/cx_do3.dmg
+${HOME}/Library/Caches/JetBrains/Toolbox/download/cx_do2.dmg
 ${HOME}/Library/Caches/Google/Chrome/Default/Cache/ahnlab_o4
 ${HOME}/Library/Caches/Google/Chrome/Default/Cache/cx_o3
 ${HOME}/Library/Caches/Google/Chrome/Default/Cache/cx_o2
@@ -432,6 +435,48 @@ ${CACHES}/pnpm|cache-expired|cache-cleanup
 ${CACHES}/cx_topfile|cache-expired|cache-cleanup" "cache (dry-run=${mode}): exact candidate set"
     check_cache_reasons "${mode}"
 done
+
+print ""
+
+# -----------------------------------------------------------------------------
+# cache-cleanup, JetBrains Toolbox installer DMGs (#114)
+# Age: a DMG moves when now - max(mtime, ctime) >= RecentDays * 86400. A
+# fixture's ctime is the real time it was built and cannot be set back, so
+# this case runs with the pinned clock 10 days after the build.
+# -----------------------------------------------------------------------------
+TBDL="${CACHES}/JetBrains/Toolbox/download"
+
+build_toolbox_fixture() {
+    char_discard "${CACHES}"
+    make_file "${TBDL}/cx_dmg.dmg"                       # old installer DMG: moved
+    make_file "${TBDL}/ahnlab_do4.dmg" 200               # order, Toolbox DMG: fails every check
+    make_file "${TBDL}/cx_do3.dmg" 200                   # order, Toolbox DMG: whitelisted, oversized, ignored
+    make_file "${TBDL}/cx_do2.dmg" 200                   # order, Toolbox DMG: oversized, ignored
+    make_old "${CACHES}"
+}
+
+case_toolbox() {
+    char_record_trash
+    CHAR_BUNDLES="com.example.running"
+    MAC_OPS_WHITELIST+=("${TBDL}/ahnlab_do4.dmg" "${TBDL}/cx_do3.dmg")
+    mdfind() { print -r -- "mdfind $*" >> "${CALLS}"; return 0 }
+    mac_ops_cache_cleanup
+}
+
+print "[TEST] cache_toolbox_dmg_candidates"
+_char_real_now="${CHAR_NOW}"
+for mode in true false; do
+    CHAR_NOW="${_char_real_now}"
+    build_toolbox_fixture
+    CHAR_NOW=$((_char_real_now + 10 * 86400))
+    MAC_OPS_DRY_RUN=${mode} char_case case_toolbox
+    m="cache Toolbox DMG (dry-run=${mode})"
+    assert_no_unexpected "${m}"
+    assert_set "${CASE_MOVES}" "${TBDL}/cx_dmg.dmg|toolbox-installer-dmg|cache-cleanup" "${m}: exact candidate set"
+    assert_check_order "${m}" "${TBDL}/ahnlab_do4.dmg" "${TBDL}/cx_do3.dmg" "${TBDL}/cx_do2.dmg"
+done
+CHAR_NOW="${_char_real_now}"
+unset _char_real_now
 
 print ""
 
