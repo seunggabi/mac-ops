@@ -211,6 +211,34 @@ done
 assert_contains "$(jb_line 'Total Reclaimable Space')" "$(mac_ops_format_bytes ${JB_WANT})" \
     "analyze jetbrains: total counts the JetBrains caches once (System Cache only)"
 
+# Folder names are data, never code: a name with a command substitution or
+# with "]" is not evaluated as math (no command runs, nothing on stderr)
+JB_PWN="${TEST_TMPDIR}/jb-pwn"
+mkdir -p "${JB_PWN}"
+make_file "${JB}/a\$(touch PWNED)2025.1/cx_x" 8
+make_file "${JB}/a\$(touch PWNED)2026.1/cx_x" 8
+make_file "${JB}/b]x2025.1/cx_x" 8
+make_file "${JB}/b]x2026.1/cx_x" 8
+JB_REPORT_BEFORE="$(jb_line 'Toolbox/backup:')
+$(jb_line 'IntelliJIdea2025.3:')
+$(jb_line 'WebStorm2025.9:')"
+case_analyze_jetbrains_pwn() { cd "${JB_PWN}" || return 1; case_analyze_jetbrains }
+char_case case_analyze_jetbrains_pwn
+assert_no_unexpected "analyze jetbrains, hostile names"
+assert_eq "$(command find "${TEST_TMPDIR}" -name PWNED 2>/dev/null)" "" "analyze jetbrains, hostile names: no command ran (no PWNED file)"
+assert_not_contains "${CASE_OUT}" "bad math" "analyze jetbrains, hostile names: no math error"
+# stderr to a file: with MULTIOS a pipe after >/dev/null would also get stdout
+(cd "${JB_PWN}" && _mac_ops_analyze_jetbrains) >/dev/null 2>"${TEST_TMPDIR}/jb.err"
+JB_ERR=$(grep -v '\[DEBUG\]' "${TEST_TMPDIR}/jb.err")
+assert_eq "${JB_ERR}" "" "analyze jetbrains, hostile names: nothing on stderr"
+assert_eq "$(command find "${TEST_TMPDIR}" -name PWNED 2>/dev/null)" "" "analyze jetbrains, hostile names: still no PWNED file after a direct call"
+assert_contains "$(jb_line 'a$(touch PWNED)2025.1:')" "(older than a\$(touch PWNED)2026.1)" "analyze jetbrains, hostile names: listed literally"
+assert_contains "$(jb_line 'b]x2025.1:')" "(older than b]x2026.1)" "analyze jetbrains, \"]\" in a name: listed literally"
+assert_eq "$(jb_line 'Toolbox/backup:')
+$(jb_line 'IntelliJIdea2025.3:')
+$(jb_line 'WebStorm2025.9:')" "${JB_REPORT_BEFORE}" "analyze jetbrains, hostile names: the rest of the report is unchanged"
+assert_eq "$(jb_line 'PyCharm2026.3')" "" "analyze jetbrains, hostile names: PyCharm2026.3 still not listed"
+
 # Only a single-version product and an empty backup: nothing to report
 char_discard "${JB}"
 make_file "${JB}/PyCharm2026.3/cx_p" 8

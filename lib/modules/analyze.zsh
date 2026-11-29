@@ -29,6 +29,8 @@ _mac_ops_analyze_jetbrains() {
   local -a old_dirs=()
   local builds=""
   local dir="" name="" product="" major=0 minor=0 size_bytes=0 newer=""
+  local cur_major=0 cur_minor=0
+  local have=false
   local entry=""
   # <Product><major>.<minor>, e.g. IntelliJIdea2025.3 (Toolbox has no version)
   local ver_re='^(.*[^0-9.])([0-9]+)[.]([0-9]+)$'
@@ -40,23 +42,29 @@ _mac_ops_analyze_jetbrains() {
     name="${dir:t}"
     [[ "${name}" =~ ${ver_re} ]] || continue
     product="${match[1]}"; major=$(( 10#${match[2]} )); minor=$(( 10#${match[3]} ))
-    if [[ -z "${latest_major[${product}]}" ]] \
-        || (( major > latest_major[${product}] )) \
-        || (( major == latest_major[${product}] && minor > latest_minor[${product}] )); then
-      latest_major[${product}]=${major}
-      latest_minor[${product}]=${minor}
+    # The product name is a folder name: it is only ever a quoted subscript in
+    # a parameter expansion, never inside (( )), where zsh would evaluate it
+    have=false
+    [[ -n "${latest_major[${product}]-}" ]] && have=true
+    cur_major="${latest_major[${product}]:-0}"; cur_minor="${latest_minor[${product}]:-0}"
+    if [[ "${have}" == "false" ]] || (( major > cur_major )) \
+        || (( major == cur_major && minor > cur_minor )); then
+      latest_major+=("${product}" "${major}")
+      latest_minor+=("${product}" "${minor}")
     fi
   done
   for dir in "${jb_root}"/*(/N); do
     name="${dir:t}"
     [[ "${name}" =~ ${ver_re} ]] || continue
     product="${match[1]}"; major=$(( 10#${match[2]} )); minor=$(( 10#${match[3]} ))
-    if (( major < latest_major[${product}] )) \
-        || (( major == latest_major[${product}] && minor < latest_minor[${product}] )); then
+    cur_major="${latest_major[${product}]:-0}"; cur_minor="${latest_minor[${product}]:-0}"
+    if (( major < cur_major )) || (( major == cur_major && minor < cur_minor )); then
       old_dirs+=("${dir}")
     fi
   done
 
+  # Hidden entries (.DS_Store) are not builds, so *(N) skips them: a backup
+  # folder holding only dotfiles is not reported
   if [[ -d "${backup_dir}" ]]; then
     for entry in "${backup_dir}"/*(N); do
       builds="${builds:+${builds}, }${entry:t}"
