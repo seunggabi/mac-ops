@@ -116,6 +116,16 @@ trash_snapshot() {
   find "${MAC_OPS_TRASH_DIR}" -exec stat -f '%N %z %m' {} + 2>/dev/null | sort
 }
 
+# The trash and its index (.metadata): paths, sizes, mtimes
+store_snapshot() {
+  find "${MAC_OPS_TRASH_DIR}" "${MAC_OPS_META_DIR}" -exec stat -f '%N %z %m' {} + 2>/dev/null | sort
+}
+
+# Every path below MAC_OPS_HOME
+home_paths() {
+  (cd "${MAC_OPS_HOME}" 2>/dev/null && find . | sort)
+}
+
 INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}'
 INITIALIZED='{"jsonrpc":"2.0","method":"notifications/initialized"}'
 
@@ -215,7 +225,14 @@ assert_eq "$?" "0" "every stdout line is valid JSON (multi-line tool output esca
 
 print ""
 print "=== Test: run-dry-run previews and changes nothing that matters ==="
+store_before=$(store_snapshot)
+paths_before=$(home_paths)
 mcp_session "${INIT}" "${INITIALIZED}" '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run-dry-run","arguments":{}}}'
+# New paths outside the log directory: only the empty .tmp directory and the
+# lock guard file (README, "MCP server")
+new_paths=$(comm -13 <(print -r -- "${paths_before}") <(home_paths) | grep -v '^\./\.logs' | grep -vxE '\./\.tmp|\./mac-ops\.lock\.guard')
+assert_eq "${new_paths}" "" "run-dry-run adds nothing to MAC_OPS_HOME but the log, .tmp and the lock guard"
+assert_eq "$(store_snapshot)" "${store_before}" "the trash and its index are unchanged by run-dry-run"
 assert_output_contains "${MCP_OUT}" '"id":2,"result":{"content":[{"type":"text","text":"' "run-dry-run returns text content"
 assert_output_contains "${MCP_OUT}" "[DRY_RUN] Will move to trash: ${old_tmp}" "the old tmp file is listed as a dry-run move"
 assert_output_contains "${MCP_OUT}" '"isError":false}}' "run-dry-run exits 0"
@@ -223,6 +240,20 @@ assert_eq "$([[ -f "${old_tmp}" ]] && print yes)" "yes" "the old tmp file is sti
 assert_eq "$(trash_snapshot)" "${trash_before}" "the trash is unchanged (same files, sizes and mtimes)"
 assert_eq "$(ls "${MAC_OPS_HOME}/runs" 2>/dev/null | wc -l | tr -d ' ')" "0" "no run manifest is written"
 assert_eq "$([[ -e "${MAC_OPS_LOCK_FILE}" ]] && print held || print free)" "free" "the run lock is released afterwards"
+
+print ""
+print "=== Test: a request is answered while stdin stays open ==="
+stream_out="${TEST_TMPDIR}/stream.out"
+{ print -r -- "${INIT}"; sleep 5; } | "${MAC_OPS_BIN}" mcp > "${stream_out}" 2>/dev/null &
+stream_pid=$!
+waited=0
+while [[ "$(<"${stream_out}")" != *'"id":1,"result"'* ]] && (( waited < 40 )); do
+  sleep 0.1
+  waited=$((waited + 1))
+done
+assert_output_contains "$(<"${stream_out}")" '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25"' "initialize is answered before EOF (within 4 s, stdin still open)"
+wait "${stream_pid}" 2>/dev/null
+assert_eq "$?" "0" "the server exits 0 when stdin closes later"
 
 print ""
 print "=== Test: a clear error when JXA is unavailable ==="
