@@ -375,6 +375,74 @@ mac_ops_process_may_signal() {
 }
 
 # -----------------------------------------------------------------------------
+# May this item be moved to the trash? The per-item checks the file modules
+# run just before mac_ops_trash_move, in one place.
+# Return 0 = MAY move (REPLY is empty)
+# Return 1 = must NOT be moved (REPLY is the check that refused it)
+# Return 2 = unknown profile, also a refusal (REPLY says so)
+# Checks run in the profile's order and stop at the first refusal. Each check
+# is the existing helper, called exactly as the modules called it, and it logs
+# its own reason as before; the guard adds only the user-ignore debug line.
+# What a module checks before (age, owning app running, protected names) stays
+# in the module, and so does each module's age rule (tmp-cleanup.zsh, "Age
+# checks": the three rules are not unified, #89).
+#
+# Checks (helper, refused when):
+#   in-use         _mac_ops_fc_guard <path> <module>            returns non-zero
+#   in-use-since   _mac_ops_fc_guard <path> <module> <cutoff>   returns non-zero
+#                  (the cutoff is always passed, also when empty: the helper
+#                  then keeps the item, "recent-use check failed")
+#   protected-path mac_ops_is_path_safe <path>                  returns non-zero
+#   size           mac_ops_check_size_guard <path>              returns non-zero
+#   ignore         mac_ops_ignore_check_path <path>             returns 0, and
+#                  logs "User ignore (path): <path>" at debug
+#   ignore-quiet   the same, without the log line
+# A helper that is not loaded behaves as it did at the call site (no new
+# fail-closed rule here).
+#
+# Profiles (module label for _mac_ops_fc_guard, then the checks in order):
+#   log   log-cleanup: in-use protected-path size ignore
+# Usage: mac_ops_item_may_move <profile> <path> [cutoff timestamp]
+# -----------------------------------------------------------------------------
+mac_ops_item_may_move() {
+  local profile="${1}" item="${2}" cutoff="${3:-}"
+  local module="" check="" refused=0
+  local -a checks=()
+
+  case "${profile}" in
+    log) module="log-cleanup"; checks=(in-use protected-path size ignore) ;;
+    *)
+      REPLY="unknown item selection profile '${profile}'"
+      return 2
+      ;;
+  esac
+
+  for check in "${checks[@]}"; do
+    refused=0
+    case "${check}" in
+      in-use)         _mac_ops_fc_guard "${item}" "${module}" || refused=1 ;;
+      in-use-since)   _mac_ops_fc_guard "${item}" "${module}" "${cutoff}" || refused=1 ;;
+      protected-path) mac_ops_is_path_safe "${item}" || refused=1 ;;
+      size)           mac_ops_check_size_guard "${item}" || refused=1 ;;
+      ignore)
+        if mac_ops_ignore_check_path "${item}"; then
+          mac_ops_log_debug "User ignore (path): ${item}"
+          refused=1
+        fi
+        ;;
+      ignore-quiet)   mac_ops_ignore_check_path "${item}" && refused=1 ;;
+    esac
+    if (( refused )); then
+      REPLY="${check}"
+      return 1
+    fi
+  done
+
+  REPLY=""
+  return 0
+}
+
+# -----------------------------------------------------------------------------
 # Check size guard
 # Return 1 if the item is larger than MAC_OPS_MAX_SINGLE_FILE_BYTES (setting
 # MaxSingleFileBytes; ignored with --force / MAC_OPS_FORCE=true), or if it no

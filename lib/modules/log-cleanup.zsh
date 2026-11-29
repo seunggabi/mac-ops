@@ -170,24 +170,9 @@ _mac_ops_log_clean_dir() {
       continue
     fi
 
-    # Security software, socket/FIFO, still open in a running app
-    if ! _mac_ops_fc_guard "${file_path}" "log-cleanup"; then
-      continue
-    fi
-
-    # Safety check
-    if ! mac_ops_is_path_safe "${file_path}"; then
-      continue
-    fi
-
-    # Size guard check
-    if ! mac_ops_check_size_guard "${file_path}"; then
-      continue
-    fi
-
-    # User ignore rules: path pattern
-    if mac_ops_ignore_check_path "${file_path}"; then
-      mac_ops_log_debug "User ignore (path): ${file_path}"
+    # Security software, socket/FIFO, open in a running app, protected path,
+    # size guard, user ignore rules (mac_ops_item_may_move, profile log)
+    if ! mac_ops_item_may_move log "${file_path}"; then
       continue
     fi
 
