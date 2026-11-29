@@ -3,7 +3,8 @@
 # mac-ops characterization (#61): module dispatch (lib/core/dispatch.zsh)
 # Which modules mac_ops_run_modules runs with no configuration, with each
 # Enabled flag, from config.plist, and with --module=<name>; that file modules
-# run before process modules; that a module's non-zero return is ignored; how
+# run before process modules; that a module's non-zero return is logged as a
+# WARN and does not change the return value or stop other modules; how
 # the counters of the parallel file modules are summed. The ten module
 # functions are replaced by recorders, so no module code runs.
 # This records what the code does today, right or wrong; lines marked
@@ -228,15 +229,24 @@ run_dispatch "" "MAC_OPS_MODULE_ZOMBIE_KILLER_ENABLED=true" ""
 assert_set "${RAN}" "${DEFAULT_FILE_FUNCS}
 mac_ops_zombie_killer" "failing file modules: every module still runs"
 assert_eq "${DISPATCH_RET}" "0" "failing file modules: mac_ops_run_modules returns 0"
-# characterization: current behaviour, see #60 (the subshell runs "<module> || true": a failure is not even warned about)
-assert_not_contains "${CASE_OUT}" "Some modules timed out or failed" "failing file modules: no warning"
+# Each failing module gets one WARN with its name and exit status (logged in
+# its parallel subshell); the generic timeout line is not added
+assert_eq "$(print -r -- "${CASE_OUT}" | grep -c '\[WARN\] Module cache-cleanup failed (exit status 3); the run continues with the other modules')" "1" "failing file modules: one WARN for cache (exit status 3)"
+assert_eq "$(print -r -- "${CASE_OUT}" | grep -c '\[WARN\] Module tmp-cleanup failed (exit status 1); the run continues with the other modules')" "1" "failing file modules: one WARN for tmp (exit status 1)"
+assert_eq "$(print -r -- "${CASE_OUT}" | grep -c '\[WARN\] Module .* failed')" "2" "failing file modules: no WARN for the modules that returned 0"
+assert_not_contains "${CASE_OUT}" "Some modules timed out or failed" "failing file modules: no generic timeout warning"
 assert_eq "${CASE_COUNTERS}" "10 500 1 5" "failing file modules: their counters are still summed"
 DISPATCH_RC=(mac_ops_zombie_killer 2)
 run_dispatch "" "MAC_OPS_MODULE_ZOMBIE_KILLER_ENABLED=true" ""
 assert_eq "${DISPATCH_RET}" "0" "failing process module: mac_ops_run_modules returns 0"
+assert_contains "${CASE_OUT}" "[WARN] Module zombie-killer failed (exit status 2)" "failing process module: WARN with its name and exit status"
 DISPATCH_RC=(mac_ops_log_cleanup 5)
 run_dispatch "log" "" ""
 assert_eq "${RAN}|${DISPATCH_RET}" "mac_ops_log_cleanup|0" "--module of a failing module: returns 0"
+assert_contains "${CASE_OUT}" "[WARN] Module log-cleanup failed (exit status 5)" "--module of a failing module: WARN with its name and exit status"
+DISPATCH_RC=()
+run_dispatch "" "" ""
+assert_not_contains "${CASE_OUT}" "failed (exit status" "no failing module: no failure WARN"
 DISPATCH_RC=()
 print ""
 

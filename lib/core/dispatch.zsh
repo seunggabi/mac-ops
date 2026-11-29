@@ -57,20 +57,32 @@ mac_ops_module_selected() {
 }
 
 # -----------------------------------------------------------------------------
+# A module function returned non-zero: one WARN naming the module and its
+# exit status (counted with the run's warnings). The run goes on.
+# Usage: _mac_ops_module_failed <config name> <exit status>
+# -----------------------------------------------------------------------------
+_mac_ops_module_failed() {
+  mac_ops_log_warn "Module ${1} failed (exit status ${2}); the run continues with the other modules"
+  return 0
+}
+
+# -----------------------------------------------------------------------------
 # Run the selected modules.
 # Usage: mac_ops_run_modules <target_module or ""> <stats_dir>
 # With a target (--module=NAME) only that module runs, even when it is
 # disabled in the configuration: an explicit request is honoured and logged.
 # Without a target every enabled module runs. Updates MAC_OPS_CLEANED_COUNT,
 # MAC_OPS_CLEANED_BYTES and MAC_OPS_DATA_MOVED_COUNT. Returns 1 for an
-# unknown module.
+# unknown module. A module that returns non-zero is logged as a WARN
+# (_mac_ops_module_failed) and does not change the return value: a failed
+# module must not stop the other modules or the trash expiry that follows.
 # Parallel modules run in subshells; each writes "<count> <bytes> <data moved>"
 # to <stats_dir>/<function>.stats, summed here afterwards.
 # -----------------------------------------------------------------------------
 mac_ops_run_modules() {
   local target_module="$1"
   local stats_dir="$2"
-  local mod func cfg mod_count mod_bytes mod_data stats_file
+  local mod func cfg rc mod_count mod_bytes mod_data stats_file
 
   if [[ -n "${target_module}" ]]; then
     if [[ -z "${MAC_OPS_MODULE_MAP[${target_module}]+_}" ]]; then
@@ -84,7 +96,9 @@ mac_ops_run_modules() {
     else
       mac_ops_log_info "Running module: ${target_module} (${func}) - disabled in configuration (Modules.${cfg}.Enabled), explicitly requested with --module=${target_module}"
     fi
-    ${func} || true
+    rc=0
+    ${func} || rc=$?
+    (( rc == 0 )) || _mac_ops_module_failed "${cfg}" "${rc}"
     return 0
   fi
 
@@ -95,16 +109,21 @@ mac_ops_run_modules() {
   for mod in "${MAC_OPS_FILE_MODULES[@]}"; do
     mac_ops_module_selected "${mod}" || continue
     func="${MAC_OPS_MODULE_MAP[${mod}]}"
+    cfg="${MAC_OPS_MODULE_CONFIG_NAME[${mod}]}"
     (
       MAC_OPS_CLEANED_COUNT=0
       MAC_OPS_CLEANED_BYTES=0
       MAC_OPS_DATA_MOVED_COUNT=0
-      ${func} || true
+      # Logged here, in the subshell; the subshell still exits 0 so the
+      # failure is not reported a second time as "timed out or failed"
+      rc=0
+      ${func} || rc=$?
+      (( rc == 0 )) || _mac_ops_module_failed "${cfg}" "${rc}"
       # Record statistics to file
       print "${MAC_OPS_CLEANED_COUNT} ${MAC_OPS_CLEANED_BYTES} ${MAC_OPS_DATA_MOVED_COUNT}" > "${stats_dir}/${func}.stats"
     ) &
     pids+=($!)
-    pid_cfg[$!]="${MAC_OPS_MODULE_CONFIG_NAME[${mod}]}"
+    pid_cfg[$!]="${cfg}"
   done
 
   if [[ ${#pids[@]} -gt 0 ]]; then
@@ -137,7 +156,9 @@ mac_ops_run_modules() {
   mac_ops_log_info "Starting sequential execution of process modules"
   for mod in "${MAC_OPS_PROCESS_MODULES[@]}"; do
     mac_ops_module_selected "${mod}" || continue
-    ${MAC_OPS_MODULE_MAP[${mod}]} || true
+    rc=0
+    ${MAC_OPS_MODULE_MAP[${mod}]} || rc=$?
+    (( rc == 0 )) || _mac_ops_module_failed "${MAC_OPS_MODULE_CONFIG_NAME[${mod}]}" "${rc}"
   done
   return 0
 }

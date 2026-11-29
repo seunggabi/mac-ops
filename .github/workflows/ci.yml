@@ -36,6 +36,7 @@ jobs:
           zsh tests/test-fixes-60-trash-store.zsh
           zsh tests/test-fixes-89-run-tag.zsh
           zsh tests/test-fixes-89-parallel-timeout.zsh
+          zsh tests/test-fixes-89-module-failure.zsh
 
   lint:
     runs-on: ubuntu-latest
