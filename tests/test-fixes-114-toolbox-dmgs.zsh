@@ -80,7 +80,14 @@ JB="${CACHES}/JetBrains"
 TBDL="${JB}/Toolbox/download"
 ELSEWHERE="${HOME}/Elsewhere"
 
-# Age: stat mtime arithmetic, a DMG moves when now - mtime >= RecentDays * 86400
+# A fixture's ctime is the real time it was built and cannot be set back, so
+# the cases run with the pinned clock (CHAR_NOW, "date +%s") 10 days after the
+# build; make_age ages are relative to that clock. The ctime case resets it.
+REAL_NOW="${CHAR_NOW}"
+LATER_NOW=$((REAL_NOW + 10 * 86400))
+CHAR_NOW="${LATER_NOW}"
+
+# Age: a DMG moves when now - max(mtime, ctime) >= RecentDays * 86400
 # (7 days); the fixtures sit a full day clear of it on both sides
 build_toolbox_fixture() {
     char_discard "${CACHES}"; char_discard "${ELSEWHERE}"
@@ -90,6 +97,9 @@ build_toolbox_fixture() {
     make_file "${TBDL}/cx_new.dmg"                       # fresh: kept
     make_file "${TBDL}/cx_open.dmg"                      # held open (download or install running)
     make_file "${TBDL}/cx_big.dmg" 200                   # over the size guard
+    make_file "${TBDL}/cx space.dmg"                     # name with a space: moved
+    make_file "${TBDL}/cx_a[1].dmg"                      # name with glob characters: moved
+    make_file "${TBDL}/cx_UPPER.DMG"                     # upper-case extension: not a .dmg, kept
     make_file "${TBDL}/download.journal"                 # Toolbox download journal: not a .dmg
     make_file "${TBDL}/cx_notes.txt"                     # not a .dmg
     make_file "${TBDL}/cx_part.dmg.part"                 # partial download: not a .dmg
@@ -104,7 +114,7 @@ build_toolbox_fixture() {
     ln -s "${ELSEWHERE}/cx_target.dmg" "${TBDL}/cx_link.dmg"           # symbolic link to an old DMG
     make_age "${TBDL}/cx_age8.dmg" 8
     make_age "${TBDL}/cx_age6.dmg" 6
-    touch "${TBDL}/cx_new.dmg"
+    make_age "${TBDL}/cx_new.dmg" 0
 }
 
 case_toolbox() {
@@ -116,7 +126,7 @@ case_toolbox() {
 }
 
 # Everything that must stay where it is
-KEPT=("${TBDL}/cx_age6.dmg" "${TBDL}/cx_new.dmg" "${TBDL}/cx_open.dmg" "${TBDL}/cx_big.dmg"
+KEPT=("${TBDL}/cx_UPPER.DMG" "${TBDL}/cx_age6.dmg" "${TBDL}/cx_new.dmg" "${TBDL}/cx_open.dmg" "${TBDL}/cx_big.dmg"
     "${TBDL}/download.journal" "${TBDL}/cx_notes.txt" "${TBDL}/cx_part.dmg.part"
     "${TBDL}/cx_dir.dmg/inner" "${TBDL}/sub/cx_nested.dmg" "${TBDL}/cx_link.dmg"
     "${ELSEWHERE}/cx_target.dmg" "${JB}/Toolbox/backup/IntelliJIdea-2026.2/cx_backup.dmg"
@@ -141,9 +151,11 @@ for mode in true false; do
     build_toolbox_fixture
     MAC_OPS_DRY_RUN=${mode} char_case case_toolbox
     assert_no_unexpected "${m}"
-    assert_set "${CASE_MOVES}" "${TBDL}/cx_age8.dmg|toolbox-installer-dmg|cache-cleanup
+    assert_set "${CASE_MOVES}" "${TBDL}/cx space.dmg|toolbox-installer-dmg|cache-cleanup
+${TBDL}/cx_a[1].dmg|toolbox-installer-dmg|cache-cleanup
+${TBDL}/cx_age8.dmg|toolbox-installer-dmg|cache-cleanup
 ${TBDL}/cx_old.dmg|toolbox-installer-dmg|cache-cleanup" "${m}: exact candidate set (old .dmg files directly in download/)"
-    assert_eq "${CASE_COUNTERS%% *}" "2" "${m}: two items counted"
+    assert_eq "${CASE_COUNTERS%% *}" "4" "${m}: four items counted"
     assert_reason JetBrains "reason: not a disposable cache" "${m}: JetBrains itself is still protected"
     assert_reason cx_age6.dmg "Recently downloaded Toolbox installer protected" "${m}: 6-day DMG reason"
     assert_reason cx_new.dmg "Recently downloaded Toolbox installer protected" "${m}: fresh DMG reason"
@@ -174,6 +186,24 @@ assert_contains "${CASE_OUT}" "[DRY_RUN] Will move to trash: ${TBDL}/cx_old.dmg 
 assert_contains "${CASE_OUT}" "[DRY_RUN] Will move to trash: ${TBDL}/cx_age8.dmg (reason: toolbox-installer-dmg)" "${m}: 8-day DMG is listed"
 [[ -f "${TBDL}/cx_old.dmg" && -f "${TBDL}/cx_age8.dmg" ]] && _char_pass "${m}: listed DMGs are not moved" || _char_fail "${m}: listed DMGs are not moved"
 check_kept "${m}"
+print ""
+
+# A download that just finished keeps the server's old mtime, but its ctime
+# is fresh: the newer of the two decides, so it is kept (real clock here)
+print "[TEST] toolbox_dmg_fresh_ctime"
+m="toolbox, old mtime and fresh ctime"
+CHAR_NOW="${REAL_NOW}"
+char_discard "${CACHES}"; char_discard "${ELSEWHERE}"
+make_file "${TBDL}/cx_justdone.dmg"
+make_old "${CACHES}"                                     # mtime 2020, ctime now
+char_case case_toolbox
+assert_no_unexpected "${m}"
+assert_eq "${CASE_MOVES}" "" "${m}: nothing is moved"
+assert_reason cx_justdone.dmg "Recently downloaded Toolbox installer protected" "${m}: kept as recently downloaded"
+# The same file, 10 days later by the pinned clock, moves
+CHAR_NOW="${LATER_NOW}"
+char_case case_toolbox
+assert_set "${CASE_MOVES}" "${TBDL}/cx_justdone.dmg|toolbox-installer-dmg|cache-cleanup" "${m}: moves once the ctime is older than RecentDays"
 print ""
 
 # A symbolic link anywhere on the way to download/ disables the exception

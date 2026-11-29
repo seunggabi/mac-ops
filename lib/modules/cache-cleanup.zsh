@@ -20,8 +20,8 @@ MAC_OPS_CACHE_PROTECTED_NAMES=("ms-playwright" "ms-playwright-mcp" "JetBrains")
 # JetBrains Toolbox keeps the installer DMG of every build it downloaded in
 # JetBrains/Toolbox/download. Those *.dmg files move to the trash when they
 # are regular files (not symbolic links, and neither Toolbox nor download is
-# a symbolic link), were not modified within RecentDays (the module's
-# recent-use rule) and pass the cache-file profile (in use, protected path,
+# a symbolic link), are older than RecentDays by the newer of mtime and
+# ctime (the module's recent-use setting) and pass the cache-file profile (in use, protected path,
 # size guard, user ignore). Everything else under JetBrains stays protected:
 # Toolbox/backup (rollback builds), the IDE cache folders, the download
 # journal and every file that is not a .dmg.
@@ -30,7 +30,7 @@ MAC_OPS_CACHE_PROTECTED_NAMES=("ms-playwright" "ms-playwright-mcp" "JetBrains")
 _mac_ops_cache_toolbox_dmgs() {
   local jetbrains_dir="${1}" now_epoch="${2}" recent_threshold_seconds="${3}"
   local download_dir="${1}/Toolbox/download"
-  local dmg="" mtime="" age_seconds=0 file_size=0
+  local dmg="" stamps="" mtime="" ctime="" age_seconds=0 file_size=0
 
   [[ -L "${jetbrains_dir}/Toolbox" || -L "${download_dir}" ]] && return 0
   [[ -d "${download_dir}" ]] || return 0
@@ -39,8 +39,13 @@ _mac_ops_cache_toolbox_dmgs() {
   # The .dmg test is a separate pattern match so shellcheck can parse the glob.
   for dmg in "${download_dir}"/*(.N); do
     [[ "${dmg}" == *.dmg ]] || continue
-    mtime=$(stat -f%m "${dmg}" 2>/dev/null) || continue
-    [[ "${mtime}" =~ ^[0-9]+$ ]] || continue
+    # The newer of mtime and ctime: a download that just finished can carry
+    # the server's old mtime, but its ctime is when it landed here
+    stamps=$(stat -f '%m %c' "${dmg}" 2>/dev/null) || continue
+    mtime="${stamps%% *}"
+    ctime="${stamps##* }"
+    [[ "${mtime}" =~ ^[0-9]+$ && "${ctime}" =~ ^[0-9]+$ ]] || continue
+    (( ctime > mtime )) && mtime="${ctime}"
     age_seconds=$((now_epoch - mtime))
     if [[ ${age_seconds} -lt ${recent_threshold_seconds} ]]; then
       mac_ops_log_debug "Recently downloaded Toolbox installer protected: ${dmg}"

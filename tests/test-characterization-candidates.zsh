@@ -371,11 +371,6 @@ build_cache_fixture() {
     make_file "${CACHES}/ahnlab_to4" 200                 # order, top-level file: fails every check
     make_file "${CACHES}/cx_to3" 200                     # order, top-level file: whitelisted, oversized, ignored
     make_file "${CACHES}/cx_to2" 200                     # order, top-level file: oversized, ignored
-    TBDL="${CACHES}/JetBrains/Toolbox/download"          # Toolbox installer DMGs (#114)
-    make_file "${TBDL}/cx_dmg.dmg"                       # old installer DMG: moved
-    make_file "${TBDL}/ahnlab_do4.dmg" 200               # order, Toolbox DMG: fails every check
-    make_file "${TBDL}/cx_do3.dmg" 200                   # order, Toolbox DMG: whitelisted, oversized, ignored
-    make_file "${TBDL}/cx_do2.dmg" 200                   # order, Toolbox DMG: oversized, ignored
     mkdir -p "${HOME}/Applications/CxInstalled.app/Contents"
     make_old "${CACHES}"
     local d
@@ -392,7 +387,7 @@ ${CACHES}/cx_topopen"
 /opt/homebrew/bin/uv"
     CHAR_DEFAULTS[${HOME}/Applications/CxInstalled.app]="org.cxinst.installed"
     MAC_OPS_WHITELIST+=("${CACHES}/cx_wl" "${CACHES}/cx_topwl" "${CACHES}/ahnlab_o4" "${CACHES}/cx_o3" \
-        "${CACHES}/ahnlab_to4" "${CACHES}/cx_to3" "${TBDL}/ahnlab_do4.dmg" "${TBDL}/cx_do3.dmg")
+        "${CACHES}/ahnlab_to4" "${CACHES}/cx_to3")
     # The cache module also asks Spotlight for installed apps (#60): no answer here
     mdfind() { print -r -- "mdfind $*" >> "${CALLS}"; return 0 }
     mac_ops_cache_cleanup
@@ -425,7 +420,6 @@ check_cache_reasons() {
     assert_reason cx_topign "User ignore (path): ${CACHES}/cx_topign" "${m}: user-ignored top-level file reason"
     assert_check_order "${m} directory" "${CACHES}/ahnlab_o4" "${CACHES}/cx_o3" "${CACHES}/cx_o2"
     assert_check_order "${m} top-level file" "${CACHES}/ahnlab_to4" "${CACHES}/cx_to3" "${CACHES}/cx_to2"
-    assert_check_order "${m} Toolbox DMG" "${TBDL}/ahnlab_do4.dmg" "${TBDL}/cx_do3.dmg" "${TBDL}/cx_do2.dmg"
     assert_reason cx_plain "(2 files" "${m}: moved directory is announced with its file count"
 }
 
@@ -438,10 +432,51 @@ for mode in true false; do
     assert_set "${CASE_MOVES}" "${CACHES}/cx_plain|cache-expired|cache-cleanup
 ${CACHES}/cx_age31|cache-expired|cache-cleanup
 ${CACHES}/pnpm|cache-expired|cache-cleanup
-${CACHES}/cx_topfile|cache-expired|cache-cleanup
-${TBDL}/cx_dmg.dmg|toolbox-installer-dmg|cache-cleanup" "cache (dry-run=${mode}): exact candidate set"
+${CACHES}/cx_topfile|cache-expired|cache-cleanup" "cache (dry-run=${mode}): exact candidate set"
     check_cache_reasons "${mode}"
 done
+
+print ""
+
+# -----------------------------------------------------------------------------
+# cache-cleanup, JetBrains Toolbox installer DMGs (#114)
+# Age: a DMG moves when now - max(mtime, ctime) >= RecentDays * 86400. A
+# fixture's ctime is the real time it was built and cannot be set back, so
+# this case runs with the pinned clock 10 days after the build.
+# -----------------------------------------------------------------------------
+TBDL="${CACHES}/JetBrains/Toolbox/download"
+
+build_toolbox_fixture() {
+    char_discard "${CACHES}"
+    make_file "${TBDL}/cx_dmg.dmg"                       # old installer DMG: moved
+    make_file "${TBDL}/ahnlab_do4.dmg" 200               # order, Toolbox DMG: fails every check
+    make_file "${TBDL}/cx_do3.dmg" 200                   # order, Toolbox DMG: whitelisted, oversized, ignored
+    make_file "${TBDL}/cx_do2.dmg" 200                   # order, Toolbox DMG: oversized, ignored
+    make_old "${CACHES}"
+}
+
+case_toolbox() {
+    char_record_trash
+    CHAR_BUNDLES="com.example.running"
+    MAC_OPS_WHITELIST+=("${TBDL}/ahnlab_do4.dmg" "${TBDL}/cx_do3.dmg")
+    mdfind() { print -r -- "mdfind $*" >> "${CALLS}"; return 0 }
+    mac_ops_cache_cleanup
+}
+
+print "[TEST] cache_toolbox_dmg_candidates"
+_char_real_now="${CHAR_NOW}"
+for mode in true false; do
+    CHAR_NOW="${_char_real_now}"
+    build_toolbox_fixture
+    CHAR_NOW=$((_char_real_now + 10 * 86400))
+    MAC_OPS_DRY_RUN=${mode} char_case case_toolbox
+    m="cache Toolbox DMG (dry-run=${mode})"
+    assert_no_unexpected "${m}"
+    assert_set "${CASE_MOVES}" "${TBDL}/cx_dmg.dmg|toolbox-installer-dmg|cache-cleanup" "${m}: exact candidate set"
+    assert_check_order "${m}" "${TBDL}/ahnlab_do4.dmg" "${TBDL}/cx_do3.dmg" "${TBDL}/cx_do2.dmg"
+done
+CHAR_NOW="${_char_real_now}"
+unset _char_real_now
 
 print ""
 
