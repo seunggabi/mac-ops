@@ -411,7 +411,8 @@ mac_ops_process_may_signal() {
 #   cache-dir-in-use  PARTIAL STAGE: cache-cleanup, a bundle directory: in-use
 #   cache-dir         PARTIAL STAGE: the same directory once it is old enough:
 #                     protected-path size ignore
-#   cache-file        cache-cleanup, an old top-level file:
+#   cache-file        cache-cleanup, an old top-level file, and a JetBrains
+#                     Toolbox installer DMG (#114):
 #                     in-use protected-path size ignore
 #   browser    browser-cleanup (Safari, Chrome, Firefox):
 #              in-use-since protected-path size ignore

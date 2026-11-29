@@ -103,6 +103,9 @@ ${HOME}/Library/Caches/cx_o2
 ${HOME}/Library/Caches/ahnlab_to4
 ${HOME}/Library/Caches/cx_to3
 ${HOME}/Library/Caches/cx_to2
+${HOME}/Library/Caches/JetBrains/Toolbox/download/ahnlab_do4.dmg
+${HOME}/Library/Caches/JetBrains/Toolbox/download/cx_do3.dmg
+${HOME}/Library/Caches/JetBrains/Toolbox/download/cx_do2.dmg
 ${HOME}/Library/Caches/Google/Chrome/Default/Cache/ahnlab_o4
 ${HOME}/Library/Caches/Google/Chrome/Default/Cache/cx_o3
 ${HOME}/Library/Caches/Google/Chrome/Default/Cache/cx_o2
@@ -368,6 +371,11 @@ build_cache_fixture() {
     make_file "${CACHES}/ahnlab_to4" 200                 # order, top-level file: fails every check
     make_file "${CACHES}/cx_to3" 200                     # order, top-level file: whitelisted, oversized, ignored
     make_file "${CACHES}/cx_to2" 200                     # order, top-level file: oversized, ignored
+    TBDL="${CACHES}/JetBrains/Toolbox/download"          # Toolbox installer DMGs (#114)
+    make_file "${TBDL}/cx_dmg.dmg"                       # old installer DMG: moved
+    make_file "${TBDL}/ahnlab_do4.dmg" 200               # order, Toolbox DMG: fails every check
+    make_file "${TBDL}/cx_do3.dmg" 200                   # order, Toolbox DMG: whitelisted, oversized, ignored
+    make_file "${TBDL}/cx_do2.dmg" 200                   # order, Toolbox DMG: oversized, ignored
     mkdir -p "${HOME}/Applications/CxInstalled.app/Contents"
     make_old "${CACHES}"
     local d
@@ -384,7 +392,7 @@ ${CACHES}/cx_topopen"
 /opt/homebrew/bin/uv"
     CHAR_DEFAULTS[${HOME}/Applications/CxInstalled.app]="org.cxinst.installed"
     MAC_OPS_WHITELIST+=("${CACHES}/cx_wl" "${CACHES}/cx_topwl" "${CACHES}/ahnlab_o4" "${CACHES}/cx_o3" \
-        "${CACHES}/ahnlab_to4" "${CACHES}/cx_to3")
+        "${CACHES}/ahnlab_to4" "${CACHES}/cx_to3" "${TBDL}/ahnlab_do4.dmg" "${TBDL}/cx_do3.dmg")
     # The cache module also asks Spotlight for installed apps (#60): no answer here
     mdfind() { print -r -- "mdfind $*" >> "${CALLS}"; return 0 }
     mac_ops_cache_cleanup
@@ -417,6 +425,7 @@ check_cache_reasons() {
     assert_reason cx_topign "User ignore (path): ${CACHES}/cx_topign" "${m}: user-ignored top-level file reason"
     assert_check_order "${m} directory" "${CACHES}/ahnlab_o4" "${CACHES}/cx_o3" "${CACHES}/cx_o2"
     assert_check_order "${m} top-level file" "${CACHES}/ahnlab_to4" "${CACHES}/cx_to3" "${CACHES}/cx_to2"
+    assert_check_order "${m} Toolbox DMG" "${TBDL}/ahnlab_do4.dmg" "${TBDL}/cx_do3.dmg" "${TBDL}/cx_do2.dmg"
     assert_reason cx_plain "(2 files" "${m}: moved directory is announced with its file count"
 }
 
@@ -429,7 +438,8 @@ for mode in true false; do
     assert_set "${CASE_MOVES}" "${CACHES}/cx_plain|cache-expired|cache-cleanup
 ${CACHES}/cx_age31|cache-expired|cache-cleanup
 ${CACHES}/pnpm|cache-expired|cache-cleanup
-${CACHES}/cx_topfile|cache-expired|cache-cleanup" "cache (dry-run=${mode}): exact candidate set"
+${CACHES}/cx_topfile|cache-expired|cache-cleanup
+${TBDL}/cx_dmg.dmg|toolbox-installer-dmg|cache-cleanup" "cache (dry-run=${mode}): exact candidate set"
     check_cache_reasons "${mode}"
 done
 

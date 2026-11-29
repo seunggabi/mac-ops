@@ -70,5 +70,6 @@ The cache cleanup module includes **smart protection** to prevent accidental del
 3. ✅ **Running applications** - Caches of running apps are protected, with the check the tmp module uses: bundle ID, sub-identifier, vendor or app name (`Telegram`), case-insensitive; nothing is moved when the running-app list cannot be read
 4. ✅ **Recently used caches** - Caches accessed within `MAC_OPS_CACHE_RECENT_DAYS` (default: 7 days) are protected
 5. ✅ **Orphan caches only** - Only caches from uninstalled/inactive apps older than `MAC_OPS_CACHE_MAX_AGE_DAYS` (default: 30 days) are cleaned
+6. ✅ **Not-a-cache folders** - `ms-playwright`, `ms-playwright-mcp` and `JetBrains` are never moved, with one exception: JetBrains Toolbox installer DMGs (`JetBrains/Toolbox/download/*.dmg`, regular files only) not modified within `MAC_OPS_CACHE_RECENT_DAYS` and not open. `Toolbox/backup` (rollback builds), the IDE cache folders and every other file stay
 
 This ensures your login sessions, preferences, and active app data are never touched during cleanup.

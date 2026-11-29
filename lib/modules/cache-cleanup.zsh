@@ -11,8 +11,52 @@ MAC_OPS_CACHE_RECENT_DAYS=${MAC_OPS_CACHE_RECENT_DAYS:-7}  # Protect caches used
 # --- "Caches" that are not caches: never moved ---
 # ms-playwright: browser binaries used by running tools
 # ms-playwright-mcp: Playwright MCP server data (can hold a browser profile)
-# JetBrains: IDE indexes and caches (hours to rebuild)
+# JetBrains: IDE indexes and caches (hours to rebuild). One narrow exception:
+#   the Toolbox installer DMGs, see _mac_ops_cache_toolbox_dmgs (#114)
 MAC_OPS_CACHE_PROTECTED_NAMES=("ms-playwright" "ms-playwright-mcp" "JetBrains")
+
+# -----------------------------------------------------------------------------
+# Internal: The one exception under the JetBrains protection (#114).
+# JetBrains Toolbox keeps the installer DMG of every build it downloaded in
+# JetBrains/Toolbox/download. Those *.dmg files move to the trash when they
+# are regular files (not symbolic links, and neither Toolbox nor download is
+# a symbolic link), were not modified within RecentDays (the module's
+# recent-use rule) and pass the cache-file profile (in use, protected path,
+# size guard, user ignore). Everything else under JetBrains stays protected:
+# Toolbox/backup (rollback builds), the IDE cache folders, the download
+# journal and every file that is not a .dmg.
+# Usage: _mac_ops_cache_toolbox_dmgs <JetBrains dir> <now epoch> <recent threshold seconds>
+# -----------------------------------------------------------------------------
+_mac_ops_cache_toolbox_dmgs() {
+  local jetbrains_dir="${1}" now_epoch="${2}" recent_threshold_seconds="${3}"
+  local download_dir="${1}/Toolbox/download"
+  local dmg="" mtime="" age_seconds=0 file_size=0
+
+  [[ -L "${jetbrains_dir}/Toolbox" || -L "${download_dir}" ]] && return 0
+  [[ -d "${download_dir}" ]] || return 0
+
+  # (.N): regular files only; without "-" a symbolic link is not followed.
+  # The .dmg test is a separate pattern match so shellcheck can parse the glob.
+  for dmg in "${download_dir}"/*(.N); do
+    [[ "${dmg}" == *.dmg ]] || continue
+    mtime=$(stat -f%m "${dmg}" 2>/dev/null) || continue
+    [[ "${mtime}" =~ ^[0-9]+$ ]] || continue
+    age_seconds=$((now_epoch - mtime))
+    if [[ ${age_seconds} -lt ${recent_threshold_seconds} ]]; then
+      mac_ops_log_debug "Recently downloaded Toolbox installer protected: ${dmg}"
+      continue
+    fi
+    # Same checks as an old top-level cache file (profile cache-file)
+    mac_ops_item_may_move cache-file "${dmg}" || continue
+    file_size=$(mac_ops_get_dir_size "${dmg}")
+    mac_ops_log_info "Toolbox installer cleanup: ${dmg:t} ($(mac_ops_format_bytes ${file_size}))"
+    if mac_ops_trash_move "${dmg}" "toolbox-installer-dmg" "cache-cleanup"; then
+      MAC_OPS_CLEANED_COUNT=$((${MAC_OPS_CLEANED_COUNT:-0} + 1))
+      MAC_OPS_CLEANED_BYTES=$((${MAC_OPS_CLEANED_BYTES:-0} + file_size))
+    fi
+  done
+  return 0
+}
 
 # -----------------------------------------------------------------------------
 # Internal: Print the package manager that owns a cache directory name
@@ -173,6 +217,9 @@ mac_ops_cache_cleanup() {
     for protected_name in "${MAC_OPS_CACHE_PROTECTED_NAMES[@]}"; do
       if [[ "${bundle_name}" == "${protected_name}" ]]; then
         mac_ops_log_debug "Protected, skipped (cache-cleanup): ${bundle_dir} (reason: not a disposable cache)"
+        if [[ "${protected_name}" == "JetBrains" ]]; then
+          _mac_ops_cache_toolbox_dmgs "${bundle_dir}" "${now_epoch}" "${recent_threshold_seconds}"
+        fi
         continue 2
       fi
     done
