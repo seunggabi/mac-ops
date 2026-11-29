@@ -111,6 +111,7 @@ export MAC_OPS_CONFIG_FILE="${MAC_OPS_HOME}/config.plist"
 # Scan roots that are not under HOME (tmp-cleanup, analyze)
 export MAC_OPS_TMP_DIR="${TEST_TMPDIR}/scan-tmp"
 export MAC_OPS_VAR_FOLDERS_DIR="${TEST_TMPDIR}/scan-var-folders"
+export MAC_OPS_AERIALS_SYSTEM_DIR="${TEST_TMPDIR}/scan-aerials-system"
 export MAC_OPS_DRY_RUN=true
 export MAC_OPS_VERBOSE=false
 export MAC_OPS_FORCE=false
@@ -145,7 +146,7 @@ if [[ "${HOME}" == "${_iso_real_home}" || "${HOME:A}" == "${_iso_real_home:A}" ]
     exit 1
 fi
 for _iso_var in HOME MAC_OPS_HOME MAC_OPS_TRASH_DIR MAC_OPS_META_DIR MAC_OPS_LOG_DIR \
-    MAC_OPS_LOCK_FILE MAC_OPS_CONFIG_FILE MAC_OPS_TMP_DIR MAC_OPS_VAR_FOLDERS_DIR; do
+    MAC_OPS_LOCK_FILE MAC_OPS_CONFIG_FILE MAC_OPS_TMP_DIR MAC_OPS_VAR_FOLDERS_DIR MAC_OPS_AERIALS_SYSTEM_DIR; do
     if [[ "${(P)_iso_var}" != "${TEST_TMPDIR}/"?* || "${(P)_iso_var}" == *"/../"* ]]; then
         print "[ABORT] ${_iso_var} is not inside the fixture directory: ${(P)_iso_var}"
         exit 1

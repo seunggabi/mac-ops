@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `analyze`: reports the size of downloaded Aerial wallpaper and screensaver videos (`~/Library/Application Support/com.apple.wallpaper/aerials/videos` and the older `/Library/Application Support/com.apple.idleassetsd/Customer`), with where to remove them (System Settings) and, when both exist, that they can be APFS clones of each other so `df` decides what removing them frees. Report only: not part of "Total Reclaimable Space". Test roots: `MAC_OPS_AERIALS_USER_DIR`, `MAC_OPS_AERIALS_SYSTEM_DIR` (#117)
+
 ### Changed
 - docs, `install`: Full Disk Access is optional (protected folders are skipped); for the scheduled agent grant `/bin/zsh`, which gives every zsh script FDA, because granting the `mac-ops` script has no effect (measured on macOS 27); `~/Library/Caches` and `~/Library/Logs` need no FDA (#103)
 - docs, tmp: `/tmp` is not scanned, by decision: scanning it would widen what

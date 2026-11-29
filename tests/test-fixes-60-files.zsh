@@ -29,6 +29,7 @@ export MAC_OPS_LOCK_FILE="${MAC_OPS_HOME}/mac-ops.lock"
 export MAC_OPS_CONFIG_FILE="${MAC_OPS_HOME}/config.plist"
 export MAC_OPS_TMP_DIR="${TEST_TMPDIR}/tmp-root"
 export MAC_OPS_VAR_FOLDERS_DIR="${TEST_TMPDIR}/vf"
+export MAC_OPS_AERIALS_SYSTEM_DIR="${TEST_TMPDIR}/aerials-system"
 export MAC_OPS_DRY_RUN=true
 export MAC_OPS_VERBOSE=true
 export MAC_OPS_FORCE=false
@@ -135,6 +136,10 @@ build_analyze() {
     make_file "${CACHES}/Firefox/Profiles/cx.default/cache2/cx_f" 8
     make_file "${CACHES}/cx_other/a" 8
     make_file "${MAC_OPS_TMP_DIR}/cx_tmp" 8
+    # Aerial videos in both locations: reported, never part of the total (#117)
+    char_discard "${MAC_OPS_AERIALS_SYSTEM_DIR}"
+    make_file "${HOME}/Library/Application Support/com.apple.wallpaper/aerials/videos/cx_a.mov" 8
+    make_file "${MAC_OPS_AERIALS_SYSTEM_DIR}/4KSDR240FPS/cx_a.mov" 8
 }
 case_analyze() {
     brew() { return 1 }
@@ -155,6 +160,9 @@ assert_contains "$(print -r -- "${CASE_OUT}" | grep -F 'Total Reclaimable Space'
     "analyze: total counts the browser caches and /tmp once"
 assert_contains "$(print -r -- "${CASE_OUT}" | grep -F 'Chrome:')" "(included in System Cache)" "analyze: Chrome line says it is part of System Cache"
 assert_contains "$(print -r -- "${CASE_OUT}" | grep -F 'Firefox:')" "(included in System Cache)" "analyze: Firefox line says it is part of System Cache"
+assert_contains "${CASE_OUT}" "Aerial Videos (not reclaimable by mac-ops" "analyze: Aerial videos are reported (#117)"
+assert_contains "${CASE_OUT}" "${MAC_OPS_AERIALS_SYSTEM_DIR}: " "analyze: the older system location is listed (#117)"
+assert_contains "${CASE_OUT}" "possibly as APFS clones" "analyze: both locations come with the clone caveat (#117)"
 assert_contains "$(print -r -- "${CASE_OUT}" | grep -F 'Temporary Files')" "$(mac_ops_format_bytes $(mac_ops_get_dir_size "${MAC_OPS_TMP_DIR}/cx_tmp"))" "analyze: /tmp figure is its children only"
 print ""
 

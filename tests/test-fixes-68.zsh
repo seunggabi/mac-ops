@@ -26,6 +26,7 @@ export MAC_OPS_LOCK_FILE="${MAC_OPS_HOME}/mac-ops.lock"
 export MAC_OPS_CONFIG_FILE="${MAC_OPS_HOME}/config.plist"
 export MAC_OPS_TMP_DIR="${TEST_TMPDIR}/scan-tmp"
 export MAC_OPS_VAR_FOLDERS_DIR="${TEST_TMPDIR}/scan-var-folders"
+export MAC_OPS_AERIALS_SYSTEM_DIR="${TEST_TMPDIR}/scan-aerials-system"
 export MAC_OPS_SCHEDULED=false MAC_OPS_DRY_RUN=false
 if [[ "${HOME}" == "${_real_home}" || "${HOME}" != "${TEST_TMPDIR}/"* ]]; then
     print "[FAIL] HOME is not inside the fixture (${HOME}); aborting"
@@ -269,7 +270,7 @@ test_analyze_var_folders() {
     dd if=/dev/zero of="${fx}/vf/ab/cd/X/com.example.app.code_sign_clone/inner/blob" bs=1024 count=2048 2>/dev/null
     before=$(cd "${fx}" && find . -exec stat -f '%N %z %m' {} + | LC_ALL=C sort)
     out=$(HOME="${fx}/home" MAC_OPS_HOME="${fx}/home/.mac-ops" MAC_OPS_LOG_DIR="${fx}/home/.mac-ops/.logs" \
-        MAC_OPS_TRASH_DIR="${fx}/home/.mac-ops/.trash" MAC_OPS_TMP_DIR="${fx}/tmp" MAC_OPS_VAR_FOLDERS_DIR="${fx}/vf" \
+        MAC_OPS_TRASH_DIR="${fx}/home/.mac-ops/.trash" MAC_OPS_TMP_DIR="${fx}/tmp" MAC_OPS_VAR_FOLDERS_DIR="${fx}/vf" MAC_OPS_AERIALS_SYSTEM_DIR="${fx}/aerials-system" \
         zsh -f -c '
         setopt ERR_EXIT
         MAC_OPS_ROOT="$1"; fx="$2"
@@ -306,7 +307,7 @@ test_analyze_var_folders_foreign() {
     done
     print -l "${fx}/vf" "${fx}/vf/ab" "${fx}/vf/cd" "${fx}/vf/ab/mine/Z" "${fx}/vf/cd/theirs" "${fx}/vf/cd/theirs/C" > "${fx}/foreign"
     out=$(HOME="${fx}/home" MAC_OPS_HOME="${fx}/home/.mac-ops" MAC_OPS_LOG_DIR="${fx}/home/.mac-ops/.logs" \
-        MAC_OPS_TRASH_DIR="${fx}/home/.mac-ops/.trash" MAC_OPS_TMP_DIR="${fx}/tmp" MAC_OPS_VAR_FOLDERS_DIR="${fx}/vf" \
+        MAC_OPS_TRASH_DIR="${fx}/home/.mac-ops/.trash" MAC_OPS_TMP_DIR="${fx}/tmp" MAC_OPS_VAR_FOLDERS_DIR="${fx}/vf" MAC_OPS_AERIALS_SYSTEM_DIR="${fx}/aerials-system" \
         zsh -f -c '
         MAC_OPS_ROOT="$1"; fx="$2"
         for f in core/config core/logger core/disk utils/format; do source "${MAC_OPS_ROOT}/lib/${f}.zsh"; done
