@@ -197,21 +197,14 @@ _mac_ops_cmd_run() {
   local snapshot_before
   snapshot_before=$(mac_ops_take_snapshot)
 
-  # 8. Initialize global counters
-  MAC_OPS_CLEANED_COUNT=0
-  MAC_OPS_CLEANED_BYTES=0
-  MAC_OPS_KILLED_COUNT=0
-  MAC_OPS_DATA_MOVED_COUNT=0
-
-  # Temporary directory for statistics collection (removed by mac_ops_run_finish)
-  MAC_OPS_RUN_STATS_DIR="${MAC_OPS_HOME}/.tmp/stats_$$"
-  mkdir -p "${MAC_OPS_RUN_STATS_DIR}" 2>/dev/null
+  # 8. Zero the run counters, create the modules' statistics directory
+  mac_ops_modules_begin
 
   # 9. Load user ignore rules (before any module runs)
   mac_ops_ignore_load
 
   # 10. Module execution (enabled modules only; --module runs one explicitly)
-  if ! mac_ops_run_modules "${target_module}" "${MAC_OPS_RUN_STATS_DIR}"; then
+  if ! mac_ops_run_modules "${target_module}"; then
     mac_ops_run_finish 1
     return 1
   fi
