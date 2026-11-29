@@ -351,12 +351,16 @@ mac_ops_monitor_top() {
 # an unreadable process, a protected name (mac_ops_process_is_protected, or
 # when that helper is not loaded), security software by executable path or name (or
 # when the security keyword helper is not loaded), the calling shell or any
-# of its ancestors (or when that chain cannot be read up to PID 1).
+# of its ancestors (or when that chain cannot be read up to PID 1), and any
+# other process of the calling shell's session: same process group or same
+# controlling terminal (or when either cannot be read, or the shell has no
+# controlling terminal).
 # REPLY_NAME is the short process name ("" when unreadable).
 # Usage: _mac_ops_monitor_kill_allowed <pid>
 # =============================================================================
 _mac_ops_monitor_kill_allowed() {
   local target="${1}" exe pname cur ppid depth=0
+  local row="" pgid="" tty="" self_pgid="" self_tty=""
   REPLY="" REPLY_NAME=""
   exe=$(ps -p "${target}" -o comm= 2>/dev/null) || exe=""
   pname="${exe##*/}"
@@ -398,6 +402,35 @@ _mac_ops_monitor_kill_allowed() {
     fi
     cur="${ppid}"
   done
+  # Never another process of the calling shell's session. macOS ps reports
+  # sess= as 0 for every process, so the session is told apart by its
+  # controlling terminal (one terminal belongs to one session) and the process
+  # group. A shell without a controlling terminal has no readable session:
+  # everything is refused, as is a PID whose group or terminal cannot be read.
+  row=$(ps -p "$$" -o pgid=,tty= 2>/dev/null) || row=""
+  read -r self_pgid self_tty <<< "${row}"
+  if [[ ! "${self_pgid}" =~ ^[0-9]+$ || -z "${self_tty}" ]]; then
+    REPLY="cannot read the session of this shell"
+    return 1
+  fi
+  if [[ "${self_tty}" == "??" || "${self_tty}" == "-" ]]; then
+    REPLY="this shell has no controlling terminal, so its session cannot be told apart"
+    return 1
+  fi
+  row=$(ps -p "${target}" -o pgid=,tty= 2>/dev/null) || row=""
+  read -r pgid tty <<< "${row}"
+  if [[ ! "${pgid}" =~ ^[0-9]+$ || -z "${tty}" ]]; then
+    REPLY="cannot read the session of this process"
+    return 1
+  fi
+  if [[ "${pgid}" == "${self_pgid}" ]]; then
+    REPLY="in the process group of this shell"
+    return 1
+  fi
+  if [[ "${tty}" == "${self_tty}" ]]; then
+    REPLY="in the terminal session of this shell (${tty})"
+    return 1
+  fi
   return 0
 }
 

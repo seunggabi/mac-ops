@@ -1055,6 +1055,12 @@ test_monitor_kill_protected() {
                     print -r -- "1"
                     return 0
                 fi
+                # Session (#89): this shell has its own group and a terminal,
+                # the listed processes are in other groups without a terminal
+                if [[ "$1" == "-p" && "$3 $4" == "-o pgid=,tty=" ]]; then
+                    if [[ "$2" == "$$" ]]; then print -r -- "$$ ttys900"; else print -r -- "$2 ??"; fi
+                    return 0
+                fi
                 if [[ "$1" == "-p" ]]; then
                     case "$2" in
                         101) print -r -- "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer" ;;

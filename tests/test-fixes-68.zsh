@@ -172,6 +172,12 @@ _monitor_kill_fx() {
             if [[ "$1" == "-p" && "$3 $4" == "-o ppid=" ]]; then
                 print -r -- "${PPID_OF[$2]}"; return 0
             fi
+            # Session (#89): this shell has its own group and a terminal, the
+            # fake processes are in other groups without a terminal
+            if [[ "$1" == "-p" && "$3 $4" == "-o pgid=,tty=" ]]; then
+                if [[ "$2" == "$$" ]]; then print -r -- "$$ ttys900"; else print -r -- "$2 ??"; fi
+                return 0
+            fi
             if [[ "$1" == "-p" && "$3 $4" == "-o comm=" ]]; then
                 [[ -n "${EXE[$2]}" ]] && print -r -- "${EXE[$2]}"
                 return 0

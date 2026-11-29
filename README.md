@@ -102,7 +102,7 @@ This matches `mac-ops help`. The last column says what each command changes on d
 | `analyze` | Disk space report of the cleanup targets | Read-only |
 | `monitor` / `monitor show` / `monitor --hours` | Memory and CPU dashboard from the 7-day history (`--hours`: hourly sparklines; after `monitor`, `-h` means `--hours`, not help) | Read-only |
 | `monitor top [N]` | Top N processes by memory (default 10) | Read-only |
-| `monitor kill [M]` | List processes using more than M MB (default 500); asks which PIDs to end | Sends SIGTERM to the PIDs you enter, never to protected processes, security software, or the shell you ran it from and its parent processes (if either check cannot run, nothing is signalled) |
+| `monitor kill [M]` | List processes using more than M MB (default 500); asks which PIDs to end | Sends SIGTERM to the PIDs you enter, never to protected processes, security software, the shell you ran it from and its parent processes, or any other process of that shell's session (same process group or same terminal; macOS `ps` shows no session ID). If one of these checks cannot run, or the shell has no controlling terminal, nothing is signalled |
 | `monitor collect` | Record one memory/CPU snapshot | Appends to `~/.mac-ops/monitor/<date>.csv`, deletes its own CSVs older than 7 days |
 | `monitor setup` / `unsetup` | Install or remove the snapshot agent (every 5 minutes) | Writes or removes `~/Library/LaunchAgents/com.mac-ops.monitor.plist` and loads or unloads it |
 | `status` | Health, trash and disk status, agent paths | Read-only |
