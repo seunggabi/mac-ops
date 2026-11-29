@@ -127,7 +127,7 @@ Creating a new cleanup module is the primary way to extend mac-ops. Use an exist
 
 ### Settings and documentation
 
-- Add the module's keys to `config/default.plist` and to the settings table in README.md (`mac-ops config` prints every registry row with its effective value)
+- Add the module's keys to `config/default.plist` and to the settings table in [docs/configuration.md](docs/configuration.md#settings-and-configplist) (`mac-ops config` prints every registry row with its effective value)
 - Add the module to the module table and the "Available modules" lists in README.md and in the help text in `bin/mac-ops`
 - Say in README.md what the module moves, what it skips, and what it never touches
 

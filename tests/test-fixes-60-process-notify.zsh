@@ -172,7 +172,7 @@ print ""
 
 # =============================================================================
 # Item 7: a [path] rule is for the file modules; process rules are [process]
-# (README "Ignore File", config/ignore.example). The reviewer's fixture put
+# (docs/cleanup-rules.md "Ignore File", config/ignore.example). The reviewer's fixture put
 # /opt/ig/bin/tool under [path]: the process modules do not read it. The same
 # full path under [process] is honoured by both killers.
 # =============================================================================
