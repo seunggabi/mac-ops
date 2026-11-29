@@ -5,7 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.1] - 2026-11-30
+
+Reports for JetBrains rollback copies and virtualenvs whose interpreter is
+gone, Toolbox installer DMGs of installed builds moved by cache-cleanup, and
+one log line per refusal.
 
 ### Added
 - `analyze`: reports JetBrains rollback copies under `~/Library/Caches/JetBrains`: `Toolbox/backup` with its size and the builds it holds, and each `<Product><YYYY.N>` IDE cache folder for which the same product has a higher version (compared numerically, so 2025.10 is newer than 2025.9), with its size, and that removing them ends rollback to that version (a perpetual licence may cover only the older one). mac-ops keeps them. Report only, marked "(included in System Cache)" and not added again to "Total Reclaimable Space"; nothing is printed when there is nothing to report (#115)
