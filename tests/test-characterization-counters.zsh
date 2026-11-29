@@ -284,7 +284,8 @@ print ""
 
 # =============================================================================
 # orphan-app-cleanup: 1 per moved entry; Application Support is a data area;
-# the real trash move refuses an open entry, so it is not counted
+# the real trash move refuses an open entry, so it is not counted, and refuses
+# every entry when the open-file list is unavailable (#89)
 # =============================================================================
 OA_CACHES="${HOME}/Library/Caches"
 OA_SUPPORT="${HOME}/Library/Application Support"
@@ -313,6 +314,15 @@ print "[TEST] orphan_app_counters"
 run_both build_orphan_app case_orphan_app
 assert_counters "orphan-app" "2 ${OA_BYTES} 0 1" "2 ${OA_BYTES} 0 1"
 assert_eq "$(in_trash "${OA_SUPPORT}/com.cxv.data")$(in_trash "${OA_CACHES}/com.cxv.openitem")" "yesno" "orphan-app: data entry moved, open entry refused by the trash move"
+assert_eq "$([[ -e "${OA_CACHES}/com.cxv.openitem/a" ]] && print yes || print no)" "yes" "orphan-app: open entry left in place"
+assert_contains "${CASE_OUT}" "[WARN] Not moved, a running process has it open: ${OA_CACHES}/com.cxv.openitem" "orphan-app: open entry refusal is logged"
+
+# No open-file list (lsof fails): the trash move refuses every entry
+case_orphan_app_no_lsof() { CHAR_LSOF_FAIL=1; case_orphan_app }
+run_both build_orphan_app case_orphan_app_no_lsof
+assert_counters "orphan-app, lsof failing" "0 0 0 0" "0 0 0 0"
+assert_eq "$(ls -d "${OA_CACHES}/com.cxv.plain/a" "${OA_SUPPORT}/com.cxv.data/a" "${OA_CACHES}/com.cxv.openitem/a" 2>/dev/null | wc -l | tr -d ' ')" "3" "orphan-app, lsof failing: every entry left in place"
+assert_contains "${CASE_OUT}" "Not moved, cannot tell whether a running process has it open" "orphan-app, lsof failing: refusal is logged"
 print ""
 
 # =============================================================================
