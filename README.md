@@ -6,6 +6,8 @@
 [![Latest Release](https://img.shields.io/github/v/release/seunggabi/mac-ops?color=blue)](https://github.com/seunggabi/mac-ops/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 
+> Want a one-time checkup with an AI agent instead of a background job? See [mac-optimize](https://github.com/seunggabi/mac-optimize), which installs nothing (more under [Related](#related)).
+
 mac-ops is a zsh CLI with no dependencies outside macOS. Once you enable it, launchd runs it every hour. With the default settings:
 
 - **It moves to its trash** (modules `cache`, `tmp`, `log`, `orphan-app`): caches in `~/Library/Caches` of apps that are not installed or running, untouched for 30 days, temp files you own under `/private/var/folders` and old crash reports, logs older than 7 days and diagnostic reports older than 30 days, and the caches and saved window state of apps you have removed. Items that are open, belong to a running app, were used recently or belong to security software are skipped.
