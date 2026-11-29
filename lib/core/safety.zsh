@@ -397,9 +397,8 @@ mac_ops_process_may_signal() {
 #   size           mac_ops_check_size_guard <path>              returns non-zero
 #   ignore         mac_ops_ignore_check_path <path>             returns 0, and
 #                  logs "User ignore (path): <path>" at debug
-#   ignore-quiet   the same, without the log line
 # When mac_ops_ignore_check_path is not loaded (lib/core/ignore.zsh not
-# sourced), the ignore checks refuse: REPLY is "user ignore check
+# sourced), the ignore check refuses: REPLY is "user ignore check
 # unavailable" and a WARN line names the item, like the process side (#77,
 # #84) (#131). The other helpers behave as they did at the call site.
 #
@@ -413,10 +412,9 @@ mac_ops_process_may_signal() {
 #   cache-dir         PARTIAL STAGE: the same directory once it is old enough:
 #                     protected-path size ignore
 #   cache-file        cache-cleanup, an old top-level file:
-#                     in-use protected-path size ignore-quiet
+#                     in-use protected-path size ignore
 #   browser    browser-cleanup (Safari, Chrome, Firefox):
-#              in-use-since protected-path size ignore (the caller adds its
-#              second size warning when REPLY is size)
+#              in-use-since protected-path size ignore
 #   dev        dev-cleanup (Xcode, the package managers, CocoaPods):
 #              in-use-since protected-path size ignore
 # cache-dir-in-use and cache-dir are two halves of one decision, split so
@@ -437,7 +435,7 @@ mac_ops_item_may_move() {
     # cache-dir-in-use and cache-dir are partial stages: run both (see above)
     cache-dir-in-use) module="cache-cleanup"; checks=(in-use) ;;
     cache-dir)        module="cache-cleanup"; checks=(protected-path size ignore) ;;
-    cache-file)       module="cache-cleanup"; checks=(in-use protected-path size ignore-quiet) ;;
+    cache-file)       module="cache-cleanup"; checks=(in-use protected-path size ignore) ;;
     browser)          module="browser-cleanup"; checks=(in-use-since protected-path size ignore) ;;
     dev)              module="dev-cleanup"; checks=(in-use-since protected-path size ignore) ;;
     *)
@@ -449,7 +447,7 @@ mac_ops_item_may_move() {
   for check in "${checks[@]}"; do
     refused=0
     # Fail closed: without the user ignore check nothing may be moved (#131)
-    if [[ "${check}" == ignore* ]] && (( ! ${+functions[mac_ops_ignore_check_path]} )); then
+    if [[ "${check}" == ignore ]] && (( ! ${+functions[mac_ops_ignore_check_path]} )); then
       mac_ops_log_warn "User ignore check unavailable (lib/core/ignore.zsh not loaded), skipped: ${item}"
       REPLY="user ignore check unavailable"
       return 1
@@ -465,7 +463,6 @@ mac_ops_item_may_move() {
           refused=1
         fi
         ;;
-      ignore-quiet)   mac_ops_ignore_check_path "${item}" && refused=1 ;;
     esac
     if (( refused )); then
       REPLY="${check}"

@@ -63,10 +63,6 @@ _mac_ops_browser_safari() {
     # (whitelist), size guard, user ignore rules, item by item
     # (mac_ops_item_may_move, profile browser)
     if ! mac_ops_item_may_move browser "${cache_item}" "${cutoff}"; then
-      if [[ "${REPLY}" == size ]]; then
-        item_size=$(mac_ops_get_dir_size "${cache_item}")
-        mac_ops_log_warn "Skipping due to size guard exceeded: Safari/${item_basename} ($(mac_ops_format_bytes ${item_size}))"
-      fi
       continue
     fi
 
@@ -129,10 +125,6 @@ _mac_ops_browser_chrome() {
       # (whitelist), size guard, user ignore rules, item by item
       # (mac_ops_item_may_move, profile browser)
       if ! mac_ops_item_may_move browser "${cache_item}" "${cutoff}"; then
-        if [[ "${REPLY}" == size ]]; then
-          item_size=$(mac_ops_get_dir_size "${cache_item}")
-          mac_ops_log_warn "Skipping due to size guard exceeded: Chrome/$(basename ${cache_dir})/${item_basename} ($(mac_ops_format_bytes ${item_size}))"
-        fi
         continue
       fi
 
@@ -198,10 +190,6 @@ _mac_ops_browser_firefox() {
       # (whitelist), size guard, user ignore rules, item by item
       # (mac_ops_item_may_move, profile browser)
       if ! mac_ops_item_may_move browser "${cache_item}" "${cutoff}"; then
-        if [[ "${REPLY}" == size ]]; then
-          item_size=$(mac_ops_get_dir_size "${cache_item}")
-          mac_ops_log_warn "Skipping due to size guard exceeded: Firefox/$(basename ${profile_dir})/${item_basename} ($(mac_ops_format_bytes ${item_size}))"
-        fi
         continue
       fi
 
