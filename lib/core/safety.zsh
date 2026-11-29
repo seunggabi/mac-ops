@@ -406,6 +406,15 @@ mac_ops_process_may_signal() {
 #            in-use-since protected-path size ignore
 #   tmp-top  tmp-cleanup, a file that is its own top-level item (already
 #            through the fc guard as the top-level item): protected-path size ignore
+#   cache-dir-in-use  PARTIAL STAGE: cache-cleanup, a bundle directory: in-use
+#   cache-dir         PARTIAL STAGE: the same directory once it is old enough:
+#                     protected-path size ignore
+#   cache-file        cache-cleanup, an old top-level file:
+#                     in-use protected-path size ignore-quiet
+# cache-dir-in-use and cache-dir are two halves of one decision, split so
+# that cache-cleanup keeps its order (the age scan of the directory runs
+# between them). A caller must run BOTH; either one alone answers "may move"
+# for an item the other refuses.
 # Usage: mac_ops_item_may_move <profile> <path> [cutoff timestamp]
 # -----------------------------------------------------------------------------
 mac_ops_item_may_move() {
@@ -417,6 +426,10 @@ mac_ops_item_may_move() {
     log)     module="log-cleanup"; checks=(in-use protected-path size ignore) ;;
     tmp)     module="tmp-cleanup"; checks=(in-use-since protected-path size ignore) ;;
     tmp-top) module="tmp-cleanup"; checks=(protected-path size ignore) ;;
+    # cache-dir-in-use and cache-dir are partial stages: run both (see above)
+    cache-dir-in-use) module="cache-cleanup"; checks=(in-use) ;;
+    cache-dir)        module="cache-cleanup"; checks=(protected-path size ignore) ;;
+    cache-file)       module="cache-cleanup"; checks=(in-use protected-path size ignore-quiet) ;;
     *)
       REPLY="unknown item selection profile '${profile}'"
       return 2
