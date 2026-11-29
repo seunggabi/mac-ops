@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - docs: the three age checks of the file modules stay as they are, by
   decision, because unifying them would move some items earlier; the comment
   in `lib/modules/tmp-cleanup.zsh` and the README say so (#89)
+### Fixed
+- `run` no longer prints `find_result='<mtime> <count>'` lines for the second and later cache bundles, and `monitor kill` no longer prints `gb=<n>` for the second and later processes of 1 GB or more: a value-less `local` inside a loop is now declared once, before the loop (#89)
 
 ## [1.5.4] - 2026-11-29
 
