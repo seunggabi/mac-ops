@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- docs, tmp: `/tmp` is not scanned, by decision: scanning it would widen what
+  mac-ops touches, `/private/tmp` also holds other users' and system files,
+  and macOS cleans `/tmp` itself (on macOS 27 the `com.apple.tmp_cleaner`
+  LaunchDaemon, `/usr/libexec/tmp_cleaner`, deletes files under `/tmp` not
+  accessed, modified or changed for more than 3 days). The README, the module
+  header and the characterization marker say so. No behaviour change (#89)
+- docs, tmp: `Modules.tmp-cleanup.MaxAgeDays` is the threshold of the `/tmp`
+  scan only, so on a Mac it has no effect; the README states exactly that and
+  that it does not change `/private/var/folders` or CrashReporter. The
+  setting is kept (#89)
+- docs: the three age checks of the file modules stay as they are, by
+  decision, because unifying them would move some items earlier; the comment
+  in `lib/modules/tmp-cleanup.zsh` and the README say so (#89)
+
 ## [1.5.4] - 2026-11-29
 
 Follow-ups from #89 and the read-only MCP server (#79). Nothing is moved,

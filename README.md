@@ -254,7 +254,7 @@ Enabled by default: `cache`, `tmp`, `log`, `orphan-app`. The others are off unti
 | Module | Description |
 |--------|-------------|
 | `cache` | Clean `~/Library/Caches` (Apple system caches excluded; caches of installed or running apps are kept, see [Cache Protection Policy](#cache-protection-policy)) |
-| `tmp` | Clean `/private/var/folders` (files you own, up to 6 levels deep, in every area of your folder: `T`, `C`, `X` and `0`) and CrashReporter. `/tmp` itself is not scanned: the scan root `/tmp` is a symbolic link to `/private/tmp`, which `find` does not follow, so nothing in `/tmp` is ever moved (the log says so on every run) |
+| `tmp` | Clean `/private/var/folders` (files you own, up to 6 levels deep, in every area of your folder: `T`, `C`, `X` and `0`) and CrashReporter. `/tmp` itself is not scanned, by decision (#89): the scan root `/tmp` is a symbolic link to `/private/tmp`, which `find` does not follow, so nothing in `/tmp` is ever moved (the log says so on every run). Scanning it would widen what mac-ops touches, `/private/tmp` also holds other users' and system files, and macOS cleans `/tmp` itself: on macOS 27 the `com.apple.tmp_cleaner` LaunchDaemon runs `/usr/libexec/tmp_cleaner` once a day, which deletes files under `/tmp` whose access, modification and change times are all more than 3 days old (and empty directories not modified for more than 3 days) |
 | `log` | Clean `~/Library/Logs`, system diagnostic reports; the logs of a running app are kept (folder name, or a file name up to its first `.` or `_`, matched against running apps like the cache module does), and every log is kept in a run where the running-app list cannot be read |
 | `zombie` | Report zombie processes (opt-in: send SIGCHLD to eligible parents; never SIGTERM/SIGKILL) |
 | `orphan` | Report orphan process candidates (sends SIGTERM only with `MAC_OPS_ORPHAN_ACTION=term`, never SIGKILL) |
@@ -350,7 +350,7 @@ Modules: a plain `mac-ops run` runs only enabled modules and logs one line for e
 | `Modules.cache-cleanup.MaxAgeDays` | `MAC_OPS_CACHE_MAX_AGE_DAYS` | `30` | integer >= 1 |
 | `Modules.cache-cleanup.RecentDays` | `MAC_OPS_CACHE_RECENT_DAYS` | `7` | integer >= 0 |
 | `Modules.tmp-cleanup.Enabled` | `MAC_OPS_MODULE_TMP_CLEANUP_ENABLED` | `true` | true / false |
-| `Modules.tmp-cleanup.MaxAgeDays` | `MAC_OPS_TMP_MAX_AGE_DAYS` | `3` | integer >= 1 (applies to `/tmp` only, which is not scanned: see the `tmp` module; no effect today) |
+| `Modules.tmp-cleanup.MaxAgeDays` | `MAC_OPS_TMP_MAX_AGE_DAYS` | `3` | integer >= 1 (the threshold of the `/tmp` scan only; `/tmp` is not scanned by decision, see the `tmp` module, so on a Mac this setting has no effect. It is still validated and shown by `mac-ops config`, and it does not change `/private/var/folders` or CrashReporter, which use the next two settings) |
 | `Modules.tmp-cleanup.VarFoldersMaxAgeDays` | `MAC_OPS_VAR_FOLDERS_MAX_AGE_DAYS` | `7` | integer >= 1 (selected with `find -mtime +N`; measured on macOS 27, `/usr/bin/find` takes files more than N+1 days old, so about one day later than the value) |
 | `Modules.tmp-cleanup.CrashMaxAgeDays` | `MAC_OPS_CRASH_MAX_AGE_DAYS` | `14` | integer >= 1 (same `find -mtime +N` rule: more than N+1 days) |
 | `Modules.log-cleanup.Enabled` | `MAC_OPS_MODULE_LOG_CLEANUP_ENABLED` | `true` | true / false |
@@ -377,6 +377,8 @@ Modules: a plain `mac-ops run` runs only enabled modules and logs one line for e
 | `Monitor.KillThresholdMB` | `MAC_OPS_MONITOR_KILL_THRESHOLD_MB` | `500` | integer >= 1 |
 | `Notify.OnSuccess` | `MAC_OPS_NOTIFY_ON_SUCCESS` | `false` | true / false |
 | `Notify.FailureRepeatHours` | `MAC_OPS_NOTIFY_REPEAT_HOURS` | `24` | integer 1 to 8760 |
+
+Age settings: the file modules measure age in three different ways, and by decision they are not unified (#89), because moving any of them to another's rule would move some items earlier than today. `cache` (`MaxAgeDays`, `RecentDays`), `log` and the diagnostic reports move an item from exactly N days (`now - mtime >= N * 86400`). `tmp` (`VarFoldersMaxAgeDays`, `CrashMaxAgeDays`) uses `find -mtime +N`, which takes files more than N+1 days old. `dev`, `browser` and the in-use check of `tmp` keep an item while anything inside it was modified or read after "N calendar days ago". The details are in `lib/modules/tmp-cleanup.zsh`.
 
 Notifications: a failed run (an ERROR logged or a non-zero exit) shows a macOS notification, scheduled or manual. The same failure (same exit status and the same ERROR messages, with run IDs and timestamps left out) is notified at most once per `Notify.FailureRepeatHours` (default 24); a different failure is notified at once. The last 8 distinct failures are remembered, so two failures that alternate are each notified once per interval. The error and warning counts (notification and run manifest) are this run's own ERROR and WARN lines, parallel modules included; lines other processes write to the same log are not counted. A successful scheduled run is notified only when `Notify.OnSuccess` is true. An item larger than `MaxSingleFileBytes` is skipped with a WARN naming the limit; it does not make the run fail. A module that returns non-zero logs one WARN (`Module <name> failed (exit status N)`, counted with the warnings); the other modules still run and the run's exit status is unchanged.
 

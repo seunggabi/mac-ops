@@ -1,7 +1,21 @@
 # =============================================================================
 # mac-ops: Temp file cleanup module
-# /tmp, /private/var/folders, ~/Library/Application Support/CrashReporter
-# Different retention periods applied per path
+# /private/var/folders and ~/Library/Application Support/CrashReporter,
+# each with its own retention period.
+#
+# /tmp is not scanned, by decision (#89). The scan root /tmp is a symbolic
+# link to /private/tmp that find does not follow, and that is kept on
+# purpose: scanning it would widen what mac-ops touches, /private/tmp also
+# holds other users' and system files, and macOS cleans /tmp itself (on
+# macOS 27 the com.apple.tmp_cleaner LaunchDaemon runs /usr/libexec/tmp_cleaner
+# once a day, StartCalendarInterval Hour 0; it deletes files under /tmp whose
+# access, modification and change times are all more than 3 days old, and
+# empty directories not modified for more than 3 days).
+# Modules.tmp-cleanup.MaxAgeDays (MAC_OPS_TMP_MAX_AGE_DAYS) is the threshold
+# of that /tmp scan only, so on a Mac, where /tmp is that symlink, it has no
+# effect. It is still read, validated and shown by "mac-ops config", and it
+# does not affect /private/var/folders (VarFoldersMaxAgeDays) or CrashReporter
+# (CrashMaxAgeDays).
 # =============================================================================
 
 # --- Default settings ---
@@ -28,17 +42,19 @@ MAC_OPS_VAR_FOLDERS_DIR=${MAC_OPS_VAR_FOLDERS_DIR:-/private/var/folders}
 _MAC_OPS_FC_OPEN_PATHS="${_MAC_OPS_FC_OPEN_PATHS:-}"
 
 # -----------------------------------------------------------------------------
-# Age checks: the file modules use three, and they are NOT equivalent (#60).
-# They are documented, not unified: making any of them use another's rule
-# would let some item move earlier than it does today.
+# Age checks: the file modules use three, and they are NOT equivalent.
+# Decision (#89): they stay as they are and are not unified. Making any of
+# them use another's rule would let some item move earlier than it does
+# today; a later change to one of them must not move anything earlier either.
 #   1. Epoch arithmetic, "now - mtime >= N * 86400": moved from exactly N
 #      days. cache (MaxAgeDays, RecentDays, top-level files), log, diagnostic
 #      reports.
 #   2. find -mtime +N: measured with /usr/bin/find on macOS 27 (#60), -mtime
 #      +1 selects a 49-hour-old file but not a 47-hour-old one, and +2 a
 #      73-hour-old file but not a 71-hour-old one: more than N+1 days, so
-#      about one day later than the setting says. tmp-cleanup (/tmp,
-#      /private/var/folders, CrashReporter).
+#      about one day later than the setting says. tmp-cleanup
+#      (/private/var/folders, CrashReporter, and the /tmp root, which is
+#      not followed).
 #   3. _mac_ops_fc_cutoff_time below with find -newermt / -newerat: an item is
 #      kept while anything inside was modified OR read after "N calendar days
 #      ago" (date -v-Nd keeps the wall-clock time, so across a daylight-saving
@@ -189,12 +205,13 @@ _mac_ops_fc_guard() {
 
 # -----------------------------------------------------------------------------
 # Temp file cleanup main function
-# Cleanup based on /tmp (3 days), /private/var/folders (7 days), CrashReporter (14 days)
+# Cleanup based on /private/var/folders (7 days) and CrashReporter (14 days).
+# The /tmp root is passed as given and not followed (see the header, #89).
 # -----------------------------------------------------------------------------
 mac_ops_tmp_cleanup() {
   mac_ops_log_info "Temp file cleanup started"
 
-  # 1. /tmp cleanup (conservative handling as it's cleared on system reboot)
+  # 1. /tmp: a symlinked root is not followed, so nothing in it moves (#89)
   _mac_ops_tmp_clean_path "${MAC_OPS_TMP_DIR}" "${MAC_OPS_TMP_MAX_AGE_DAYS}" "tmp-expired"
 
   # 2. /private/var/folders cleanup (user area only, accessible without sudo)
