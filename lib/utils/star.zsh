@@ -10,7 +10,7 @@
 MAC_OPS_STAR_REPO="seunggabi/mac-ops"
 MAC_OPS_STAR_URL="https://github.com/${MAC_OPS_STAR_REPO}"
 MAC_OPS_STAR_TIMEOUT_SECONDS="${MAC_OPS_STAR_TIMEOUT_SECONDS:-15}"
-[[ "${MAC_OPS_STAR_TIMEOUT_SECONDS}" == <1-> ]] || MAC_OPS_STAR_TIMEOUT_SECONDS=15
+[[ "${MAC_OPS_STAR_TIMEOUT_SECONDS}" =~ ^[1-9][0-9]*$ ]] || MAC_OPS_STAR_TIMEOUT_SECONDS=15
 
 # Run gh with stdout and stderr captured in <outfile>, killed after
 # MAC_OPS_STAR_TIMEOUT_SECONDS (macOS has no timeout command). Returns gh's
