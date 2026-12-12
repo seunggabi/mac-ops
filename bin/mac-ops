@@ -30,6 +30,7 @@ source "${MAC_OPS_ROOT}/lib/utils/notify.zsh"
 source "${MAC_OPS_ROOT}/lib/utils/snapshot.zsh"
 source "${MAC_OPS_ROOT}/lib/utils/security-keywords.zsh"
 source "${MAC_OPS_ROOT}/lib/utils/running.zsh"
+source "${MAC_OPS_ROOT}/lib/utils/star.zsh"
 source "${MAC_OPS_ROOT}/lib/modules/cache-cleanup.zsh"
 source "${MAC_OPS_ROOT}/lib/modules/tmp-cleanup.zsh"
 source "${MAC_OPS_ROOT}/lib/modules/log-cleanup.zsh"
@@ -505,6 +506,10 @@ _mac_ops_cmd_install() {
   print " run in (Terminal.app, iTerm2, Warp, ...). Adding that app covers"
   print " those runs only, not the scheduled agent."
   print "========================================================"
+
+  # One-time, opt-in; never affects the install result
+  mac_ops_star_offer || true
+  return 0
 }
 
 # =============================================================================
