@@ -10,6 +10,7 @@
 MAC_OPS_STAR_REPO="seunggabi/mac-ops"
 MAC_OPS_STAR_URL="https://github.com/${MAC_OPS_STAR_REPO}"
 MAC_OPS_STAR_TIMEOUT_SECONDS="${MAC_OPS_STAR_TIMEOUT_SECONDS:-15}"
+[[ "${MAC_OPS_STAR_TIMEOUT_SECONDS}" == <1-> ]] || MAC_OPS_STAR_TIMEOUT_SECONDS=15
 
 # Run gh with stdout and stderr captured in <outfile>, killed after
 # MAC_OPS_STAR_TIMEOUT_SECONDS (macOS has no timeout command). Returns gh's
@@ -36,7 +37,6 @@ _mac_ops_star_link() {
   print "If mac-ops is useful to you, a star helps: ${MAC_OPS_STAR_URL}"
 }
 
-# MAC_OPS_STAR_TTY overrides /dev/tty (used by tests).
 mac_ops_star_offer() {
   setopt LOCAL_OPTIONS LOCAL_TRAPS NO_ERR_EXIT NO_PIPE_FAIL
   trap ':' INT  # Ctrl-C at the prompt means "no"; it must not abort install
@@ -46,7 +46,7 @@ mac_ops_star_offer() {
   local marker="${MAC_OPS_HOME:-${HOME}/.mac-ops}/star-offered"
   [[ ! -e "${marker}" ]] || return 0
 
-  local tty_dev="${MAC_OPS_STAR_TTY:-/dev/tty}" from_stdin=false
+  local tty_dev="/dev/tty" from_stdin=false
   if [[ -t 0 ]]; then
     from_stdin=true
   elif ! { : <"${tty_dev}"; } 2>/dev/null; then
@@ -75,14 +75,17 @@ mac_ops_star_offer() {
     return 0
   fi
 
+  # No answer within 60 s means no. With stdin not a terminal, the question
+  # goes to the terminal too, so a redirected install log does not hide it.
   local answer=""
-  print -n "Star ${MAC_OPS_STAR_REPO} on GitHub? [y/N] "
   if [[ "${from_stdin}" == "true" ]]; then
-    read -r answer || answer=""
+    print -n "Star ${MAC_OPS_STAR_REPO} on GitHub? [y/N] "
+    read -r -t 60 answer || answer=""
   else
-    read -r answer <"${tty_dev}" || answer=""
+    print -n "Star ${MAC_OPS_STAR_REPO} on GitHub? [y/N] " >"${tty_dev}" 2>/dev/null
+    read -r -t 60 answer <"${tty_dev}" || answer=""
+    print "" >"${tty_dev}" 2>/dev/null
   fi
-  [[ "${from_stdin}" == "true" ]] || print ""
 
   if [[ "${answer}" == [yY]* ]]; then
     rc=0
