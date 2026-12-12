@@ -25,6 +25,8 @@ mac-ops install                      # 3. enable the hourly job
 
 Read the preview before step 3. Full Disk Access is optional: without it, folders macOS protects are skipped (see [Full Disk Access](#full-disk-access-optional)).
 
+When `mac-ops install` succeeds in a terminal, it asks once, default no, whether to star the repo on GitHub. Only an answer starting with `y` stars it (through your signed-in `gh`); users who already starred are not asked. If `gh` is missing or not signed in, it prints the repo link instead. It never asks again (marker `~/.mac-ops/star-offered`), and `MAC_OPS_NO_STAR=1` turns it off.
+
 From source instead of Homebrew:
 
 ```bash

@@ -37,7 +37,8 @@ mac-ops/
 │       ├── parallel.zsh           # Wait for parallel modules with a timeout
 │       ├── running.zsh            # Running process / running app detection
 │       ├── security-keywords.zsh  # Security software keywords (never touched)
-│       └── snapshot.zsh           # Disk/memory snapshot before and after a run
+│       ├── snapshot.zsh           # Disk/memory snapshot before and after a run
+│       └── star.zsh               # One-time opt-in GitHub star offer after install
 ├── config/                        # Configuration files
 │   ├── default.plist              # Every setting with its default (copy to ~/.mac-ops/config.plist)
 │   └── ignore.example             # Example ignore file template
