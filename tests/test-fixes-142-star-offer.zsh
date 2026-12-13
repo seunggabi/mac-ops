@@ -14,7 +14,7 @@ export HOME="${TEST_TMPDIR}/home"
 export MAC_OPS_HOME="${HOME}/.mac-ops"
 export TMPDIR="${TEST_TMPDIR}/tmp"
 mkdir -p "${HOME}" "${TMPDIR}" "${TEST_TMPDIR}/bin" "${TEST_TMPDIR}/emptybin"
-unset MAC_OPS_NO_STAR
+unset MAC_OPS_NO_STAR CI
 SCRIPT_DIR="${0:A:h}"
 LIB="${SCRIPT_DIR}/../lib/utils/star.zsh"
 
@@ -56,6 +56,7 @@ chmod +x "${TEST_TMPDIR}/bin/gh"
 cat > "${TEST_TMPDIR}/driver.zsh" <<EOF
 setopt ERR_EXIT PIPE_FAIL
 source '${LIB}'
+[[ -z "\${FAKE_ROOT:-}" ]] || _mac_ops_star_is_root() { return 0; }
 mac_ops_star_offer || true
 print "driver-finished"
 EOF
@@ -68,7 +69,7 @@ exit($? >> 8);
 PL
 
 ANSWER_DELAY=1.2
-# run_case <get> <put> <input|NONE> [nogh|notty|stdin-notty|nostar]
+# run_case <get> <put> <input|NONE> [nogh|notty|stdin-notty|stdout-notty|nostar|ci|root]
 #   input: bytes typed after the prompt appears (printf format); sets out
 #   Clean state each time unless KEEP=1 (marker and gh log)
 run_case() {
@@ -78,7 +79,11 @@ run_case() {
     local -a envs=(FAKE_GH_GET="$1" FAKE_GH_PUT="$2" GH_LOG="${GH_LOG}" GH_PID="${GH_PID}" PATH="${ghpath}" MAC_OPS_STAR_TIMEOUT_SECONDS="${TIMEOUT:-2}")
     [[ "${4:-}" == nostar ]] && envs+=(MAC_OPS_NO_STAR=1)
     local input="$3"; [[ "${input}" == NONE ]] && input=""
+    [[ "${4:-}" == ci ]] && envs+=(CI=true)
+    [[ "${4:-}" == root ]] && envs+=(FAKE_ROOT=1)
     case "${4:-}" in
+        stdout-notty)
+            out=$( (sleep ${ANSWER_DELAY}; printf "${input}"; sleep 1) | env "${envs[@]}" script -q /dev/null sh -c "zsh '${TEST_TMPDIR}/driver.zsh' | cat" 2>&1) ;;
         notty)
             out=$(env "${envs[@]}" /usr/bin/perl "${TEST_TMPDIR}/nosession.pl" zsh "${TEST_TMPDIR}/driver.zsh" </dev/null 2>&1) ;;
         stdin-notty)
@@ -194,6 +199,32 @@ assert_eq "$(has "${out}" 'Star ')" "no" "silent"
 assert_eq "$(has "${out}" "${LINK}")" "no" "no link line"
 assert_eq "$(CALLS)" "0" "gh not called"
 assert_eq "$(marker)" "no" "no marker"
+
+print -- "--- stdout is not a terminal (stdin is)"
+run_case notstarred ok 'y\n' stdout-notty
+assert_eq "$(has "${out}" "${FIN}")" "yes" "driver ran"
+assert_eq "$(has "${out}" 'Star ')" "no" "silent"
+assert_eq "$(has "${out}" "${LINK}")" "no" "no link line"
+assert_eq "$(CALLS)" "0" "gh not called"
+assert_eq "$(marker)" "no" "no marker"
+
+print -- "--- CI is set"
+run_case notstarred ok 'y\n' ci
+assert_eq "$(has "${out}" "${FIN}")" "yes" "driver ran"
+assert_eq "$(has "${out}" 'Star ')" "no" "silent"
+assert_eq "$(has "${out}" "${LINK}")" "no" "no link line"
+assert_eq "$(CALLS)" "0" "gh not called"
+assert_eq "$(marker)" "no" "no marker"
+
+print -- "--- running as root (check overridden)"
+run_case notstarred ok 'y\n' root
+assert_eq "$(has "${out}" "${FIN}")" "yes" "driver ran"
+assert_eq "$(has "${out}" 'Star ')" "no" "silent"
+assert_eq "$(has "${out}" "${LINK}")" "no" "no link line"
+assert_eq "$(CALLS)" "0" "gh not called"
+assert_eq "$(marker)" "no" "no marker"
+got=$(zsh -c "source '${LIB}'; _mac_ops_star_is_root && print root || print user" 2>&1)
+assert_eq "${got}" "$([[ $(id -u) == 0 ]] && print root || print user)" "real check follows the uid"
 
 # --- Teardown ---
 rm -rf -- "${TEST_TMPDIR}"

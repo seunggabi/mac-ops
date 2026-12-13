@@ -37,11 +37,21 @@ _mac_ops_star_link() {
   print "If mac-ops is useful to you, a star helps: ${MAC_OPS_STAR_URL}"
 }
 
+# True when running as root. A function so tests can override it.
+_mac_ops_star_is_root() {
+  (( EUID == 0 ))
+}
+
 mac_ops_star_offer() {
   setopt LOCAL_OPTIONS LOCAL_TRAPS NO_ERR_EXIT NO_PIPE_FAIL
   trap ':' INT  # Ctrl-C at the prompt means "no"; it must not abort install
 
   [[ -z "${MAC_OPS_NO_STAR:-}" ]] || return 0
+  # Silent (no output, no gh call, no marker) when output is not a terminal,
+  # in CI, and as root
+  [[ -t 1 ]] || return 0
+  [[ -z "${CI:-}" ]] || return 0
+  ! _mac_ops_star_is_root || return 0
 
   local marker="${MAC_OPS_HOME:-${HOME}/.mac-ops}/star-offered"
   [[ ! -e "${marker}" ]] || return 0
