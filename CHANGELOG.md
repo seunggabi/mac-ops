@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.1] - 2026-12-13
+
+### Fixed
+- `install`: the star offer now stays silent (no output, no `gh` call, no marker) when stdout is not a terminal, when `CI` is set and when running as root, like the other installers (#145)
+
 ## [2.1.0] - 2026-12-13
 
 A one-time, opt-in offer to star the repository at the end of `mac-ops install`.
