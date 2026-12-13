@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-13
+
+A one-time, opt-in offer to star the repository at the end of `mac-ops install`.
+
+### Added
+- `install`: at the end, offers once to star `seunggabi/mac-ops` on GitHub through `gh`. Nothing is shown when the account has already starred it. Only an answer starting with `y` stars it; Enter, EOF, Ctrl-C and 60 seconds without an answer all count as no. When `gh` is missing, not signed in or fails, one line with the repository link is printed instead of a question. Nothing happens without a terminal. The offer is recorded in `~/.mac-ops/star-offered` and never repeated; `MAC_OPS_NO_STAR=1` turns it off. The install result is never changed (#142)
+
 ## [2.0.1] - 2026-11-30
 
 Reports for JetBrains rollback copies and virtualenvs whose interpreter is
